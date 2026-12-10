@@ -163,3 +163,5 @@ dialog::backdrop{background:#0009}
 .scoreline .big{font-family:var(--head);font-size:44px;line-height:1;border-radius:12px;padding:4px 12px}
 .big.good{background:var(--teal);color:#06231d}.big.check{background:var(--amber);color:#2b1a00}.big.fix{background:var(--mag);color:#fff}
 .reptable td,.reptable th{padding:7px 5px;font-size:14px}
+
+.ver{margin-left:auto;font-size:12px;color:var(--mute)}

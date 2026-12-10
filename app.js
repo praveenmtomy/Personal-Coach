@@ -13,6 +13,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
+export const APP_VERSION = '4';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null };
 
@@ -23,7 +24,14 @@ async function boot() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#btn-settings').addEventListener('click', openSettings);
   $('#file-cap').addEventListener('change', onFilePicked);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+    // a new version took over: reload once so the screen runs the new code
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+  }
+  $('#ver').textContent = 'v' + APP_VERSION;
   go(location.hash.slice(1) || 'today');
 }
 function go(tab) {
@@ -551,7 +559,7 @@ function openSettings() {
     <h2>Your data</h2>
     <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
-    <p class="kv" id="usage"></p>`);
+    <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
   navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
   $('#setf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
