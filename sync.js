@@ -74,3 +74,10 @@ export async function board() {
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'board');
   await db.put('kv', { at: Date.now(), ...j }, 'board'); return j;
 }
+// Apple Watch / Apple Health days sent by the person's iPhone Shortcut
+export async function health() {
+  const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || 'health');
+  await db.put('kv', { at: Date.now(), days: j.days }, 'health'); return j.days;
+}
+export const syncUrl = () => SYNC_URL;

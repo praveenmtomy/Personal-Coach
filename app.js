@@ -14,7 +14,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '7';
+export const APP_VERSION = '8';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -367,14 +367,19 @@ async function renderHistory() {
   body.forEach((b) => { at(b.date).b = b; });
   vids.forEach((v) => at(v.date).v.push(v));
   kv.filter((x) => x?.kind === 'day').forEach((x) => { at(x.date).day = x; });
+  const hk = await db.get('kv', 'health').catch(() => null);
+  (hk?.days || []).forEach((h) => { at(h.date).hw = h; });
+  if (sync.enabled() && navigator.onLine && (!hk || Date.now() - hk.at > 30 * 60e3) && !renderHistory.busy) {
+    renderHistory.busy = true; sync.health().then(() => { renderHistory.busy = false; if (state.tab === 'history') renderHistory(); }).catch(() => { renderHistory.busy = false; });
+  }
   const m = histMonth, first = new Date(m.getFullYear(), m.getMonth(), 1), lead = (first.getDay() + 6) % 7;
   const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<span></span>');
   for (let d = 1; d <= daysIn; d++) {
     const k = ymd(new Date(m.getFullYear(), m.getMonth(), d)), x = by[k];
-    const marks = x ? [x.s.length && 'm-tr', x.day?.extra?.length && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt'].filter(Boolean) : [];
-    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length ? 'trained' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
+    const marks = x ? [x.s.length && 'm-tr', x.day?.extra?.length && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt', x.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0) && 'm-hw'].filter(Boolean) : [];
+    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length || (x?.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0)) ? 'trained' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
       <span>${d}</span><i>${marks.map((c) => `<b class="${c}"></b>`).join('')}</i></button>`);
   }
   const monthName = m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -382,7 +387,7 @@ async function renderHistory() {
   view.innerHTML = `<div class="cal-head"><button class="btn small" id="pm" aria-label="Previous month">‹</button><h2>${esc(monthName)}</h2><button class="btn small" id="nm" aria-label="Next month">›</button></div>
     <p class="kv">${trainedThisMonth} active day${trainedThisMonth === 1 ? '' : 's'} this month</p>
     <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="cal-w">${d}</span>`).join('')}${cells.join('')}</div>
-    <p class="legend"><span><b class="m-tr"></b>Workout</span><span><b class="m-ex"></b>Extra activity</span><span><b class="m-vd"></b>Video</span><span><b class="m-nt"></b>Note</span><span><b class="m-wt"></b>Weigh-in</span></p>
+    <p class="legend"><span><b class="m-tr"></b>Workout</span><span><b class="m-ex"></b>Extra activity</span><span><b class="m-vd"></b>Video</span><span><b class="m-nt"></b>Note</span><span><b class="m-wt"></b>Weigh-in</span><span><b class="m-hw"></b>Apple Watch active</span></p>
     <div id="dayv"></div>`;
   $('#pm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderHistory(); });
   $('#nm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderHistory(); });
@@ -407,6 +412,7 @@ async function renderDay(d, x) {
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || '<p class="kv">No workout logged.</p>'}
+    ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
     <h3 class="h3">Extra activity</h3>
@@ -432,6 +438,36 @@ async function renderDay(d, x) {
   });
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
+}
+
+/* ---------- Apple Watch via an iPhone Shortcut ---------- */
+function watchSteps() {
+  const code = sync.myId(), url = sync.syncUrl();
+  sheet(`<div class="sheet-head"><h2>Connect Apple Watch</h2><button class="btn small" data-close>Close</button></div>
+    <p>An iPhone Shortcut sends your daily steps, exercise minutes and workouts from Apple Health to the app each night. Only those three numbers are sent. Turn it off any time by deleting the automation.</p>
+    <p class="kv">Your personal code (the Shortcut needs it):</p>
+    <div class="codebox"><code id="wcode">${esc(code)}</code><button class="btn small" id="wcopy">Copy</button></div>
+    <p class="kv">Sheet link:</p>
+    <div class="codebox"><code id="wurl">${esc(url)}</code><button class="btn small" id="ucopy">Copy</button></div>
+    <h3 class="h3">If your coach sent you a Shortcut link</h3>
+    <ol class="steps-ol"><li>Open the link and tap <b>Add Shortcut</b>.</li><li>When it asks, paste your personal code from above.</li><li>Then set up the nightly automation (last section below).</li></ol>
+    <h3 class="h3">Build it yourself (about 5 minutes)</h3>
+    <ol class="steps-ol">
+      <li>Open the <b>Shortcuts</b> app, tap <b>+</b>, and name it <b>Coach health sync</b>.</li>
+      <li>Add <b>Text</b> and paste your personal code. Rename the result <b>Code</b>.</li>
+      <li>Add <b>Find Health Samples</b>: Type <b>Steps</b>, Start Date <b>is today</b>. Add <b>Calculate Statistics</b>: <b>Sum</b>. Rename it <b>Steps</b>.</li>
+      <li>Add <b>Find Health Samples</b>: Type <b>Exercise Minutes</b>, Start Date <b>is today</b>. Add <b>Calculate Statistics</b>: <b>Sum</b>. Rename it <b>Exercise</b>.</li>
+      <li>Add <b>Find Health Samples</b>: Type <b>Workouts</b>, Start Date <b>is today</b>. Add <b>Count</b>. Rename it <b>Workouts</b>.</li>
+      <li>Add <b>Format Date</b>: Current Date, Date Format <b>Custom</b>, <code>yyyy-MM-dd</code>.</li>
+      <li>Add <b>Get Contents of URL</b> with the Sheet link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
+      <li>Tap the run button once and allow access to Health. Your numbers show up in History tomorrow, or after you pull to refresh.</li>
+    </ol>
+    <h3 class="h3">Run it every night</h3>
+    <ol class="steps-ol"><li>In Shortcuts, open <b>Automation → +</b>, choose <b>Time of Day</b>, set <b>9:30 PM</b>, <b>Daily</b>, and <b>Run Immediately</b>.</li><li>Pick <b>Coach health sync</b>. Done.</li></ol>
+    <p class="kv">Days with 30+ exercise minutes or a workout count as active days on the friends leaderboard.</p>`);
+  const copy = (id, b) => async () => { try { await navigator.clipboard.writeText($(id).textContent); $(b).textContent = 'Copied'; } catch { $(b).textContent = 'Copy failed'; } };
+  $('#wcopy').addEventListener('click', copy('#wcode', '#wcopy'));
+  $('#ucopy').addEventListener('click', copy('#wurl', '#ucopy'));
 }
 
 /* ---------- Friends leaderboard ---------- */
@@ -462,14 +498,14 @@ async function renderFriends() {
     await sync.flush();
     try { b = await sync.board(); } catch (e) { err = 'Couldn\'t refresh. Showing the last saved board.'; }
   } else err = 'Offline. Showing the last saved board.';
-  if (state.tab === 'friends') { view.innerHTML = boardHtml(b, err); $('#leave')?.addEventListener('click', leaveBoard); }
+  if (state.tab === 'friends') { view.innerHTML = boardHtml(b, err); $('#leave')?.addEventListener('click', leaveBoard); $('#watch')?.addEventListener('click', watchSteps); }
 }
 function boardHtml(b, msg) {
   const me = sync.myId(), wk = b?.week ? parseYmd(b.week) : null;
   const days = wk ? Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); }) : [];
   const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.id === me ? 'me' : ''}">
       <span class="lb-n">${i + 1}</span>
-      <span class="lb-name"><b>${esc(x.name)}${x.id === me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk</small></span>
+      <span class="lb-name"><b>${esc(x.name)}${x.id === me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small></span>
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
   return `<p class="sub" style="margin-bottom:6px">${wk ? 'Week of ' + esc(fmtDate(b.week)) + ' · ' : ''}on track = 3+ active days</p>
@@ -477,7 +513,7 @@ function boardHtml(b, msg) {
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
     ${rows || '<p class="empty">No one on the board yet. Share the app link with your friends.</p>'}
     ${b?.at ? `<p class="kv">Updated ${esc(new Date(b.at).toLocaleString())}</p>` : ''}
-    <button class="btn small" id="leave">Leave the leaderboard</button>`;
+    <div class="row"><button class="btn small" id="watch">Connect Apple Watch</button><button class="btn small" id="leave">Leave the leaderboard</button></div>`;
 }
 async function leaveBoard() {
   sync.member(state.profile.community.name, false);
@@ -965,7 +1001,8 @@ function openSettings() {
     <button class="btn wide" id="redo">Redo setup questions</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
-      <p class="kv" id="syncst"></p>` : ''}
+      <p class="kv" id="syncst"></p>
+      <button class="btn wide" id="watchset">Connect Apple Watch</button>` : ''}
     <h2>Your data</h2>
     <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
@@ -974,6 +1011,7 @@ function openSettings() {
   const syncSt = async () => { const el = $('#syncst'); if (!el) return; const n = await sync.pending(), last = await db.get('kv', 'lastSync').catch(() => null);
     el.textContent = !state.profile.consentSync ? 'Off. Nothing is sent.' : n ? `${n} change${n > 1 ? 's' : ''} waiting to send${navigator.onLine ? '' : ' (offline)'}.` : last ? 'Up to date. Last sent ' + new Date(last).toLocaleString() + '.' : 'On.'; };
   syncSt();
+  $('#watchset')?.addEventListener('click', () => watchSteps());
   $('#syncon')?.addEventListener('change', async (e) => {
     state.profile = { ...state.profile, consentSync: e.target.checked ? Date.now() : null };
     await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);

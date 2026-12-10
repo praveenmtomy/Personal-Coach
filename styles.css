@@ -217,3 +217,7 @@ label.check input{width:24px;height:24px;flex:none;margin-top:2px;accent-color:v
 .libi{background:var(--card);border:1px solid var(--line)!important;border-radius:14px;margin:0 0 8px}
 .chev{font-size:26px;color:var(--mute);padding-right:6px}
 .libi .ex-dose{white-space:normal}
+.m-hw{background:#6b7cff}
+.codebox{display:flex;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 10px}
+.codebox code{flex:1;font-size:13px;overflow-wrap:anywhere}
+.steps-ol{padding-left:20px;margin:0 0 8px}.steps-ol li{margin:6px 0}
