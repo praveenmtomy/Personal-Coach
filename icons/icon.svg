@@ -1,7 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#0f1312"/>
-<circle cx="256" cy="256" r="170" fill="none" stroke="#1f2a27" stroke-width="34"/>
-<path d="M256 86a170 170 0 1 1-147 85" fill="none" stroke="#13b89b" stroke-width="34" stroke-linecap="round"/>
-<g fill="#eeede7"><rect x="150" y="226" width="212" height="60" rx="14"/><rect x="128" y="186" width="44" height="140" rx="14"/><rect x="340" y="186" width="44" height="140" rx="14"/></g>
-<circle cx="256" cy="256" r="18" fill="#e0115f"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#17302b"/><stop offset=".55" stop-color="#0c1a17"/><stop offset="1" stop-color="#050b0a"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5ff0d2"/><stop offset="1" stop-color="#0f9c84"/>
+    </linearGradient>
+    <linearGradient id="fig" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e4e1"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- progress ring -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#ffffff" stroke-opacity=".08" stroke-width="13"/>
+  <path d="M256 84 A172 172 0 1 1 107 342" fill="none" stroke="url(#ring)" stroke-width="13" stroke-linecap="round"/>
+  <!-- athlete in a squat, drawn as a tracked skeleton -->
+  <g transform="translate(256 256) scale(1.32) translate(-262 -262)">
+  <g fill="none" stroke="url(#fig)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M246 196 L214 270 L292 286 L278 352 L310 352"/>
+    <path d="M246 196 L286 236 L300 212"/>
+  </g>
+  <circle cx="254" cy="168" r="19" fill="url(#fig)"/>
+  <g fill="#0c1a17" stroke="#5ff0d2" stroke-width="5">
+    <circle cx="246" cy="196" r="7.5"/><circle cx="286" cy="236" r="7.5"/><circle cx="214" cy="270" r="7.5"/><circle cx="292" cy="286" r="7.5"/><circle cx="278" cy="352" r="7.5"/>
+  </g>
+  <!-- the weight -->
+  <rect x="290" y="196" width="26" height="30" rx="7" fill="#5ff0d2"/>
+  </g>
 </svg>
