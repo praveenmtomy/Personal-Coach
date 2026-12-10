@@ -18,3 +18,8 @@ To release: `python3 tools/release.py <next number>` (bumps the version and refr
 
 ## Third-party
 `vendor/mediapipe/` holds MediaPipe Tasks Vision 1.2.3 and the Pose Landmarker lite model, Apache-2.0, © Google.
+
+## Coach backup to Google Sheets (optional)
+1. Create a Google Sheet, open Extensions → Apps Script, paste `backend/google-sheet-sync.gs`, save.
+2. Deploy → New deployment → type Web app, Execute as Me, Who has access Anyone. Copy the URL.
+3. Put the URL in `config.js` as `SYNC_URL` and release. Each person must tick the backup box (setup or Settings) before anything is sent; videos never leave the phone.

@@ -1,5 +1,6 @@
 import { EXERCISES, buildPlan, needsDoctor } from './plan.js';
 import * as db from './db.js';
+import * as sync from './sync.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -13,7 +14,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '5';
+export const APP_VERSION = '6';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -23,6 +24,7 @@ async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = buildPlan(state.profile);
+  sync.init(state.profile);
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#btn-settings').addEventListener('click', openSettings);
@@ -58,7 +60,7 @@ async function loadSession(day) {
   const id = ymd() + '-' + day;
   state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
 }
-const saveSession = () => db.put('sessions', state.session).catch(() => {});
+const saveSession = () => { const s = state.session; sync.session(s, PROGRAM?.days[s.day]?.title); return db.put('sessions', s).catch(() => {}); };
 
 async function renderToday() {
   state.day ??= autoDay();
@@ -194,7 +196,7 @@ async function renderProgress() {
     e.preventDefault();
     const f = e.target, w = num(f.weight.value), c = num(f.waist.value);
     if (w == null && c == null) return;
-    await db.put('body', { date: ymd(), weight: w, waist: c });
+    const rec = { date: ymd(), weight: w, waist: c }; await db.put('body', rec); sync.body(rec);
     renderProgress();
   });
   view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await db.del('body', b.dataset.del); renderProgress(); }));
@@ -308,10 +310,10 @@ async function renderDay(d, x) {
     <h3 class="h3">Note for the week of ${esc(fmtDate(weekKey(d)))}</h3>
     <textarea class="ta" id="wnote" rows="3" placeholder="Wins, what to change next week…">${esc(wk.note)}</textarea>
     <p class="kv" id="saved" aria-live="polite"></p>`;
-  const saveDay = async () => { await db.put('kv', dayRec, dayKey(d)); };
+  const saveDay = async () => { await db.put('kv', dayRec, dayKey(d)); sync.day(dayRec); };
   const flash = () => { const s = $('#saved'); if (s) { s.textContent = 'Saved'; setTimeout(() => { if (s.isConnected) s.textContent = ''; }, 1500); } };
   $('#dnote').addEventListener('change', async (e) => { dayRec.note = e.target.value; await saveDay(); flash(); });
-  $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); flash(); });
+  $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); sync.week(wk); flash(); });
   $('#xf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
     dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value), note: f.note.value.trim() }); await saveDay(); renderHistory();
@@ -577,7 +579,8 @@ async function stopRecording() {
   showResult(id);
 }
 async function saveVideo(ex, blob, type, summary) {
-  return db.put('videos', { at: Date.now(), date: ymd(), ex, blob, type, summary: summary && JSON.parse(JSON.stringify(summary)) });
+  const v = { at: Date.now(), date: ymd(), ex, blob, type, summary: summary && JSON.parse(JSON.stringify(summary)) };
+  const id = await db.put('videos', v); sync.video(id, v); return id;
 }
 function closeRecorder() {
   cancelAnimationFrame(rec.raf); rec.stream?.getTracks().forEach((t) => t.stop()); rec.stream = null;
@@ -715,6 +718,7 @@ function drawReview(dots) {
       ${p.goal === 'fat' ? `<p class="kv">First goal: ${r1(t.goal10)} kg (10% down), at 0.5 to 1% of your weight a week.</p>` : ''}` : ''}
     <form class="form" id="agree">
       <label class="check"><input type="checkbox" name="ok" required> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
+      ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone.</span></label>` : ''}
       <p class="err" id="err" role="alert"></p>
       <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
     </form>`;
@@ -722,13 +726,22 @@ function drawReview(dots) {
   $('#agree').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!e.target.ok.checked) { $('#err').textContent = 'Please tick the box to continue.'; return; }
-    state.profile = { ...draft, agreedAt: Date.now() };
+    state.profile = { ...draft, agreedAt: Date.now(), consentSync: e.target.share?.checked ? (draft.consentSync || Date.now()) : null };
     await db.put('kv', state.profile, 'profile');
+    sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
     PROGRAM = state.plan = buildPlan(state.profile);
     if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
     draft = null; stepI = 0; state.day = null; document.body.classList.remove('setup');
     go('today');
   });
+}
+
+// Send everything already on the phone (first time someone turns backup on)
+async function backfill() {
+  sync.person(state.profile);
+  for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s)) await sync.session(s, PROGRAM?.days[s.day]?.title);
+  for (const b of await db.all('body').catch(() => [])) await sync.body(b);
+  for (const x of await db.all('kv').catch(() => [])) { if (x?.kind === 'day') await sync.day(x); if (x?.kind === 'week') await sync.week(x); }
 }
 
 /* ---------- Settings ---------- */
@@ -743,11 +756,23 @@ function openSettings() {
     <h2>Your plan</h2>
     ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
     <button class="btn wide" id="redo">Redo setup questions</button>
+    ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
+      <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
+      <p class="kv" id="syncst"></p>` : ''}
     <h2>Your data</h2>
     <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
+  const syncSt = async () => { const el = $('#syncst'); if (!el) return; const n = await sync.pending(), last = await db.get('kv', 'lastSync').catch(() => null);
+    el.textContent = !state.profile.consentSync ? 'Off. Nothing is sent.' : n ? `${n} change${n > 1 ? 's' : ''} waiting to send${navigator.onLine ? '' : ' (offline)'}.` : last ? 'Up to date. Last sent ' + new Date(last).toLocaleString() + '.' : 'On.'; };
+  syncSt();
+  $('#syncon')?.addEventListener('change', async (e) => {
+    state.profile = { ...state.profile, consentSync: e.target.checked ? Date.now() : null };
+    await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
+    if (e.target.checked) { await backfill(); sync.flush(); }
+    syncSt();
+  });
   navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
   $('#setf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;

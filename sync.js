@@ -1,0 +1,63 @@
+// Optional backup to the coach's Google Sheet. Only runs when SYNC_URL is set and the person agreed.
+// Works offline-first: changes wait in a queue on the phone and go out when there's signal.
+import { SYNC_URL } from './config.js';
+import * as db from './db.js';
+import { EXERCISES, needsDoctor } from './plan.js';
+
+let profile = null, device = null, timer = 0, busy = false;
+export const enabled = () => !!SYNC_URL;
+export async function init(p) {
+  profile = p;
+  device = await db.get('kv', 'device').catch(() => null);
+  if (!device) { device = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2)); await db.put('kv', device, 'device').catch(() => {}); }
+  addEventListener('online', () => flush());
+  flush();
+}
+export const setProfile = (p) => { profile = p; };
+const on = () => enabled() && profile?.consentSync;
+const who = () => ({ person_id: device, name: profile?.name || '' });
+
+async function enqueue(type, row) {
+  if (!on()) return;
+  const q = (await db.get('kv', 'syncq').catch(() => null)) || {};
+  q[type + ':' + row.id] = { type, row, at: Date.now() };
+  await db.put('kv', q, 'syncq');
+  clearTimeout(timer); timer = setTimeout(flush, 1500);
+}
+export async function flush() {
+  if (!on() || busy || !navigator.onLine) return;
+  const q = (await db.get('kv', 'syncq').catch(() => null)) || {};
+  const keys = Object.keys(q).slice(0, 40); if (!keys.length) return;
+  busy = true;
+  try {
+    // text/plain + no-cors: Google Apps Script accepts it without a CORS preflight
+    await fetch(SYNC_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    const now = (await db.get('kv', 'syncq').catch(() => null)) || {};
+    for (const k of keys) if (now[k]?.at === q[k].at) delete now[k];
+    await db.put('kv', now, 'syncq');
+    if (Object.keys(now).length) setTimeout(flush, 500);
+    await db.put('kv', Date.now(), 'lastSync');
+  } catch { /* offline or blocked: try again later */ }
+  busy = false;
+}
+export async function pending() { return Object.keys((await db.get('kv', 'syncq').catch(() => null)) || {}).length; }
+
+export function person(p) {
+  return enqueue('people', { id: device, name: p.name || '', age: p.age, sex: p.sex, height_cm: p.height, start_weight_kg: p.weight, goal: p.goal, experience: p.exp,
+    days_per_week: p.days, minutes: p.minutes, trains_at: p.place, pain_areas: (p.injuries || []).join(', '), health_condition: p.conditions ? 'yes' : 'no',
+    doctor_check_needed: needsDoctor(p) ? 'yes' : 'no', consent_at: p.consentSync ? new Date(p.consentSync).toISOString() : '' });
+}
+export function session(s, title) {
+  const ex = Object.entries(s.log || {}).filter(([, sets]) => sets.some((t) => t.done || t.kg || t.reps));
+  return enqueue('workouts', { id: device + ':' + s.id, ...who(), date: s.date, session: title || s.day,
+    exercises: ex.map(([id]) => EXERCISES[id]?.name || id).join(', '),
+    sets_done: ex.map(([id, sets]) => `${EXERCISES[id]?.name || id}: ${sets.filter((t) => t.done || t.kg || t.reps).map((t) => `${t.kg || 0}kg x ${t.reps || '?'}`).join(', ')}`).join(' | '),
+    back_pain: s.pain ?? '', notes: [s.notes, ...Object.entries(s.exNotes || {}).filter(([, n]) => n).map(([id, n]) => `${EXERCISES[id]?.name || id}: ${n}`)].filter(Boolean).join(' | ') });
+}
+export const body = (b) => enqueue('body', { id: device + ':' + b.date, ...who(), date: b.date, weight_kg: b.weight ?? '', waist_cm: b.waist ?? '' });
+export const day = (d) => enqueue('activities', { id: device + ':' + d.date, ...who(), date: d.date,
+  extra_activity: (d.extra || []).map((e) => `${e.what}${e.mins ? ' ' + e.mins + ' min' : ''}${e.note ? ' (' + e.note + ')' : ''}`).join(' | '), day_note: d.note || '' });
+export const week = (w) => enqueue('weeks', { id: device + ':' + w.week, ...who(), week_of: w.week, note: w.note || '' });
+export const video = (id, v) => enqueue('videos', { id: device + ':' + id, ...who(), date: v.date, exercise: EXERCISES[v.ex]?.name || v.ex,
+  reps: v.summary?.reps?.length ?? '', score: v.summary?.score ?? '', tracking: v.summary?.tracking != null ? Math.round(v.summary.tracking * 100) + '%' : '',
+  back_warnings: (v.summary?.warns || []).join(' | ') });
