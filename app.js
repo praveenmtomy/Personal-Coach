@@ -1,0 +1,481 @@
+import { EXERCISES, PROGRAM } from './plan.js';
+import * as db from './db.js';
+import { loadPose, RepCounter, drawPose, wholeBody } from './pose.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+const r1 = (n) => Math.round(n * 10) / 10;
+const view = $('#view');
+
+const state = { tab: 'today', day: null, open: null, settings: {}, session: null };
+
+/* ---------- boot ---------- */
+async function boot() {
+  try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
+  db.persist();
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#file-cap').addEventListener('change', onFilePicked);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  go(location.hash.slice(1) || 'today');
+}
+function go(tab) {
+  if (!['today', 'progress', 'videos'].includes(tab)) tab = 'today';
+  state.tab = tab;
+  history.replaceState(null, '', '#' + tab);
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#title').textContent = { today: 'Today', progress: 'Progress', videos: 'Videos' }[tab];
+  ({ today: renderToday, progress: renderProgress, videos: renderVideos })[tab]();
+  scrollTo(0, 0);
+}
+
+/* ---------- Today ---------- */
+const autoDay = () => PROGRAM.schedule[new Date().getDay()] || 'rest';
+const demoImg = (id) => `<img src="demos/${id}.svg" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Demo coming soon'}))">`;
+const dose = (it) => `${it.sets} × ${it.reps}${it.unit === 'reps' ? '' : ' ' + it.unit}${it.each ? ' each' : ''}`;
+
+async function loadSession(day) {
+  const id = ymd() + '-' + day;
+  state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
+}
+const saveSession = () => db.put('sessions', state.session).catch(() => {});
+
+async function renderToday() {
+  state.day ??= autoDay();
+  const day = state.day;
+  await loadSession(day);
+  const chips = [['A', 'Day A'], ['B', 'Day B'], ['C', 'Day C'], ['rest', 'Walk + back'], ['back', 'Back routine']]
+    .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
+  const d = PROGRAM.days[day];
+  let body;
+  if (d) {
+    body = `<p class="lead">${esc(d.title)}</p>
+      <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}</p>
+      <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
+      ${d.items.map(exCard).join('')}
+      ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
+      <div class="note">${esc(PROGRAM.note)}</div>
+      <button class="btn primary wide" id="finish">${state.session.pain != null ? 'Session saved · edit' : 'Finish session'}</button>`;
+  } else if (day === 'rest') {
+    body = `<p class="lead">Walk and recover</p><p class="sub">${esc(PROGRAM.restDay)}</p>
+      <h2>Back routine</h2>${PROGRAM.backRoutine.map(exCard).join('')}`;
+  } else {
+    body = `<p class="lead">Back routine</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
+  }
+  view.innerHTML = `<div class="day-pick">${chips}</div>${body}`;
+  view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
+  view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
+  view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
+  view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); saveSession(); renderToday(); }));
+  view.querySelectorAll('.set input').forEach((i) => i.addEventListener('change', () => { setLog(i.dataset.ex)[i.dataset.i][i.dataset.k] = i.value; saveSession(); }));
+  view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
+    const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; saveSession(); renderToday();
+  }));
+  $('#finish')?.addEventListener('click', openFinish);
+}
+function planItem(id) {
+  const d = PROGRAM.days[state.day];
+  return (d ? d.items : PROGRAM.backRoutine).find((x) => x.id === id);
+}
+function setLog(id) {
+  const it = planItem(id);
+  state.session.log[id] ??= Array.from({ length: it.sets }, () => ({ kg: '', reps: '', done: false }));
+  return state.session.log[id];
+}
+function exCard(it) {
+  const ex = EXERCISES[it.id], log = state.session.log[it.id] || [];
+  const done = log.length && log.filter((s) => s.done).length >= it.sets;
+  const open = state.open === it.id;
+  const unitLabel = it.unit === 'reps' ? 'reps' : it.unit;
+  const sets = open ? setLog(it.id) : [];
+  return `<article class="ex ${done ? 'done' : ''}">
+    <button class="ex-head" data-id="${it.id}" aria-expanded="${open}">
+      <span class="ex-thumb">${demoImg(it.id)}</span>
+      <span><span class="ex-name">${esc(ex.name)}</span><br><span class="ex-dose">${dose(it)}</span></span>
+      <span class="tick" aria-label="${done ? 'Done' : 'Not done'}">✓</span>
+    </button>
+    ${open ? `<div class="sets">
+      <div class="demo">${demoImg(it.id)}</div>
+      <ul class="cues">${ex.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+      <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
+      ${sets.map((s, i) => `<div class="set">
+        <span class="n">${i + 1}</span>
+        <label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="0" aria-label="Set ${i + 1} weight"><span>kg</span></label>
+        <label class="field"><input inputmode="numeric" data-ex="${it.id}" data-i="${i}" data-k="reps" value="${esc(s.reps)}" placeholder="${it.reps}" aria-label="Set ${i + 1} ${unitLabel}"><span>${unitLabel}</span></label>
+        <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
+      </div>`).join('')}
+      <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
+      <button class="btn" data-addset="${it.id}">+ Set</button></div>
+    </div>` : ''}
+  </article>`;
+}
+function openFinish() {
+  const s = state.session;
+  sheet(`<div class="sheet-head"><h2>How was it?</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="fin">
+      <label>Back pain right now (0 to 10): <output id="painv">${s.pain ?? 0}</output>
+        <input type="range" min="0" max="10" step="1" name="pain" value="${s.pain ?? 0}"></label>
+      <p class="kv">Up to 3 that settles by tomorrow morning is OK. Sharper pain, pain that builds during a set or spreads down a leg: stop that move and check with your doctor or physio.</p>
+      <label>Notes<textarea name="notes" rows="3" style="border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px">${esc(s.notes)}</textarea></label>
+      <button class="btn primary wide">Save session</button>
+    </form>`);
+  const f = $('#fin');
+  f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(); renderToday(); });
+}
+
+/* ---------- Progress ---------- */
+async function renderProgress() {
+  const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date));
+  const sessions = await db.all('sessions').catch(() => []);
+  const st = state.settings, today = rows.find((r) => r.date === ymd()) || {};
+  const ws = rows.filter((r) => r.weight != null), wa = rows.filter((r) => r.waist != null);
+  const last7 = ws.filter((r) => (Date.now() - parseYmd(r.date)) / 864e5 < 7);
+  const avg7 = last7.length ? last7.reduce((t, r) => t + r.weight, 0) / last7.length : null;
+  const start = num(st.startWeight) ?? ws[0]?.weight ?? null;
+  const g1 = start ? start * 0.9 : null, g2 = start ? start * 0.85 : null;
+  const lost = start && avg7 ? start - avg7 : null;
+  const pct = lost != null ? (lost / start) * 100 : null;
+  const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
+  view.innerHTML = `
+    <form class="form note" id="logf">
+      <strong>Log for ${esc(fmtDate(ymd()))}</strong>
+      <div class="row" style="flex-wrap:nowrap">
+        <label class="field" style="flex:1"><input name="weight" inputmode="decimal" placeholder="Weight" value="${today.weight ?? ''}" aria-label="Morning weight"><span>kg</span></label>
+        <label class="field" style="flex:1"><input name="waist" inputmode="decimal" placeholder="Waist" value="${today.waist ?? ''}" aria-label="Waist at navel"><span>cm</span></label>
+      </div>
+      <button class="btn primary">Save</button>
+      <span class="kv" style="margin:0">Weigh each morning after the toilet, before food. Waist at the belly button, relaxed, once a week.</span>
+    </form>
+    <div class="stats">
+      <div class="stat"><div class="l">7-day average</div><div class="v">${avg7 ? r1(avg7) + ' kg' : '–'}</div>
+        <div class="d ${lost > 0 ? 'down' : lost < 0 ? 'up' : ''}">${lost != null ? (lost >= 0 ? '−' : '+') + r1(Math.abs(lost)) + ' kg since start' : 'Log a few mornings'}</div></div>
+      <div class="stat"><div class="l">Waist</div><div class="v">${waistNow ? r1(waistNow) + ' cm' : '–'}</div>
+        <div class="d ${waistFirst - waistNow > 0 ? 'down' : ''}">${waistNow && waistFirst !== waistNow ? (waistFirst - waistNow >= 0 ? '−' : '+') + r1(Math.abs(waistFirst - waistNow)) + ' cm since first' : 'Weekly'}</div></div>
+    </div>
+    ${start ? `<div class="note"><b>${pct != null ? r1(Math.max(0, pct)) : 0}% lost</b> of ${r1(start)} kg start
+      <div class="bar"><i style="width:${Math.min(100, Math.max(0, (pct || 0) / 15 * 100))}%"></i></div>
+      <span class="kv">10% goal ${r1(g1)} kg · 15% goal ${r1(g2)} kg</span></div>` : `<div class="note">Add your start weight in <button class="btn small" id="go-set">Settings</button> to see % lost toward your goals.</div>`}
+    <div class="chart" id="chart" aria-label="Weight chart"></div>
+    <h2>Weekly averages</h2>${weekTable(ws, wa, sessions)}
+    <h2>Entries</h2>
+    ${rows.length ? `<table><thead><tr><th>Date</th><th class="num">kg</th><th class="num">cm</th><th></th></tr></thead><tbody>
+      ${rows.slice().reverse().slice(0, 60).map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${r.weight ?? ''}</td><td class="num">${r.waist ?? ''}</td>
+      <td class="num"><button class="btn small" data-del="${esc(r.date)}" aria-label="Delete ${esc(r.date)}">Delete</button></td></tr>`).join('')}</tbody></table>`
+      : '<p class="empty">No entries yet.</p>'}`;
+  $('#go-set')?.addEventListener('click', openSettings);
+  $('#logf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target, w = num(f.weight.value), c = num(f.waist.value);
+    if (w == null && c == null) return;
+    await db.put('body', { date: ymd(), weight: w, waist: c });
+    renderProgress();
+  });
+  view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await db.del('body', b.dataset.del); renderProgress(); }));
+  drawChart($('#chart'), ws, g1, g2);
+}
+function weekKey(s) { const d = parseYmd(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); }
+function weekTable(ws, wa, sessions) {
+  const w = {};
+  const at = (k) => (w[k] ??= { wt: [], waist: null, n: 0 });
+  ws.forEach((r) => at(weekKey(r.date)).wt.push(r.weight));
+  wa.forEach((r) => { at(weekKey(r.date)).waist = r.waist; });
+  sessions.filter((s) => s.pain != null || Object.values(s.log).some((l) => l.some((x) => x.done))).forEach((s) => at(weekKey(s.date)).n++);
+  const keys = Object.keys(w).sort().reverse();
+  if (!keys.length) return '<p class="empty">Your weekly trend shows here.</p>';
+  return `<table><thead><tr><th>Week of</th><th class="num">Avg kg</th><th class="num">Waist</th><th class="num">Sessions</th></tr></thead><tbody>
+    ${keys.map((k) => { const x = w[k]; const a = x.wt.length ? r1(x.wt.reduce((t, v) => t + v, 0) / x.wt.length) : '';
+      return `<tr><td>${esc(fmtDate(k))}</td><td class="num">${a}</td><td class="num">${x.waist ?? ''}</td><td class="num">${x.n}</td></tr>`; }).join('')}</tbody></table>`;
+}
+let chartRO;
+function drawChart(el, ws, g1, g2) {
+  const draw = () => {
+    const W = el.clientWidth, H = el.clientHeight;
+    if (ws.length < 2) { el.innerHTML = `<p class="empty" style="padding-top:80px">Two or more weigh-ins draw your trend.</p>`; return; }
+    const t0 = parseYmd(ws[0].date).getTime(), t1 = parseYmd(ws.at(-1).date).getTime() || t0 + 1;
+    const vals = ws.map((r) => r.weight).concat(g1 && g1 > Math.min(...ws.map((r) => r.weight)) - 3 ? [g1] : []);
+    const lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
+    const L = 40, R = 12, T = 14, B = 26;
+    const x = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R), y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    const avg = ws.map((r, i) => { const win = ws.filter((q) => { const dd = (parseYmd(r.date) - parseYmd(q.date)) / 864e5; return dd >= 0 && dd < 7; });
+      return [x(parseYmd(r.date).getTime()), y(win.reduce((t, q) => t + q.weight, 0) / win.length)]; });
+    const ticks = []; const step = Math.max(1, Math.round((hi - lo) / 4));
+    for (let v = lo; v <= hi; v += step) ticks.push(v);
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily weight with 7-day average">
+      ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}</text>`).join('')}
+      ${g1 && g1 >= lo ? `<line x1="${L}" x2="${W - R}" y1="${y(g1)}" y2="${y(g1)}" stroke="var(--teal)" stroke-dasharray="5 5"/><text x="${W - R}" y="${y(g1) - 5}" text-anchor="end" font-size="12" fill="var(--teal-ink)">10% goal</text>` : ''}
+      ${ws.map((r) => `<circle cx="${x(parseYmd(r.date).getTime())}" cy="${y(r.weight)}" r="3" fill="var(--mute)" opacity=".6"/>`).join('')}
+      <polyline points="${avg.map((p) => p.join(',')).join(' ')}" fill="none" stroke="var(--teal)" stroke-width="3" stroke-linejoin="round"/>
+      <text x="${L}" y="${H - 6}" font-size="12" fill="var(--mute)">${esc(fmtDate(ws[0].date))}</text>
+      <text x="${W - R}" y="${H - 6}" font-size="12" fill="var(--mute)" text-anchor="end">${esc(fmtDate(ws.at(-1).date))}</text></svg>`;
+  };
+  chartRO?.disconnect(); chartRO = new ResizeObserver(draw); chartRO.observe(el);
+}
+
+/* ---------- Videos ---------- */
+const urls = [];
+async function renderVideos() {
+  urls.splice(0).forEach(URL.revokeObjectURL);
+  const vids = (await db.all('videos').catch(() => [])).sort((a, b) => b.id - a.id);
+  view.innerHTML = `<div class="row" style="margin-bottom:14px">
+      <button class="btn" id="up">Analyse a video from Photos</button></div>
+    ${vids.length ? vids.map((v) => { const u = URL.createObjectURL(v.blob); urls.push(u);
+      return `<article class="vid"><video src="${u}#t=0.1" controls playsinline preload="metadata"></video>
+        <h3>${esc(EXERCISES[v.ex]?.name || 'Workout clip')}</h3><p class="kv" style="margin:0">${esc(new Date(v.at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p>
+        ${summaryHtml(v.summary, v.ex)}
+        <div class="row"><button class="btn small" data-share="${v.id}">Share or save</button><button class="btn small" data-vdel="${v.id}">Delete</button></div></article>`; }).join('')
+      : '<p class="empty">No recordings yet. Open an exercise on Today and tap Record a set.</p>'}`;
+  $('#up').addEventListener('click', () => { pendingEx = null; pickFile(false); });
+  view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => shareVideo(vids.find((v) => v.id === +b.dataset.share))));
+  view.querySelectorAll('[data-vdel]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.sure) { await db.del('videos', +b.dataset.vdel); renderVideos(); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
+  }));
+}
+function summaryHtml(s, exId) {
+  if (!s) return '';
+  const track = EXERCISES[exId]?.track;
+  const out = [];
+  if (s.reps && s.fatigue && !s.reps.fatigue) s.reps.fatigue = s.fatigue;
+  if (track && s.reps) {
+    out.push(`<p style="margin:8px 0 0"><b>${s.reps.length} reps</b> counted · tracking ${Math.round(s.tracking * 100)}%</p>`);
+    out.push(`<div class="reps">${s.reps.map((r) => `<span class="rep ${r.flag}" title="${esc(r.notes.join(', '))}">${r.n} · ${r1(r.dur)}s</span>`).join('')}</div>`);
+    const notes = [...new Set(s.reps.flatMap((r) => r.notes))];
+    if (notes.length) out.push(`<p class="kv">Watch: ${esc(notes.join('; '))}.</p>`);
+    if (s.reps.fatigue?.slow > 1.3) out.push(`<p class="kv">Last reps were ${Math.round((s.reps.fatigue.slow - 1) * 100)}% slower than the first: that set was close to your limit.</p>`);
+    if (s.reps.fatigue?.romDrop > 0.2) out.push(`<p class="kv">Range of motion shrank ${Math.round(s.reps.fatigue.romDrop * 100)}% by the end.</p>`);
+  } else out.push(`<p style="margin:8px 0 0">Tracking ${Math.round((s.tracking || 0) * 100)}%</p>`);
+  if (s.fullBody < 0.9) out.push(`<p class="kv">Your whole body was in frame ${Math.round(s.fullBody * 100)}% of the time. Step back so head to feet stay in view.</p>`);
+  return out.join('');
+}
+async function shareVideo(v) {
+  const ext = v.type?.includes('mp4') ? 'mp4' : 'webm';
+  const file = new File([v.blob], `${v.ex || 'set'}-${v.date}.${ext}`, { type: v.type || 'video/mp4' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: EXERCISES[v.ex]?.name || 'Workout clip' }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  document.body.append(a); a.click(); a.remove();
+}
+
+/* ---------- Recorder ---------- */
+const rec = { stream: null, facing: 'environment', counter: null, mr: null, chunks: [], recording: false, t0: 0, raf: 0, ex: null, lm: null, wake: null, ac: null };
+let pendingEx = null;
+
+async function openRecorder(exId) {
+  rec.ex = exId;
+  const ex = EXERCISES[exId];
+  rec.counter = ex.track ? new RepCounter(ex.track) : null;
+  $('#rec-name').textContent = ex.name;
+  $('#rec-reps').textContent = ex.track ? '0' : '–';
+  $('#rec-time').textContent = '0:00';
+  $('#rec-go').classList.remove('on');
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { pendingEx = exId; return pickFile(true); }
+  $('#rec').hidden = false; document.body.style.overflow = 'hidden';
+  hint('Starting camera…');
+  try { await startCam(); } catch (e) {
+    closeRecorder(); pendingEx = exId;
+    toastSheet('Camera not available', `The app couldn't open the camera (${esc(e.message || e.name)}). Allow camera access for this site in Settings › Safari › Camera, or record with your camera app instead.`,
+      `<button class="btn primary wide" id="usecam">Use camera app</button>`);
+    $('#usecam').addEventListener('click', () => { closeSheet(); pickFile(true); });
+    return;
+  }
+  try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {}
+  hint('Loading pose tracker…');
+  loadPose().then((pl) => { rec.pl = pl; loop(); }).catch((e) => { console.warn(e); hint('Pose tracking unavailable. You can still record.', 'warn'); });
+}
+async function startCam() {
+  rec.stream?.getTracks().forEach((t) => t.stop());
+  rec.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: rec.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  const v = $('#cam'); v.srcObject = rec.stream; await v.play().catch(() => {});
+  const m = rec.facing === 'user'; v.classList.toggle('mirror', m); $('#overlay').classList.toggle('mirror', m);
+}
+function hint(t, cls = '') { const h = $('#rec-hint'); h.textContent = t; h.className = 'rec-hint ' + cls; h.hidden = !t; }
+let lastT = -1;
+function loop() {
+  const v = $('#cam'), c = $('#overlay');
+  if ($('#rec').hidden) return;
+  if (v.readyState >= 2 && v.currentTime !== lastT && rec.pl) {
+    lastT = v.currentTime;
+    const vw = v.videoWidth, vh = v.videoHeight;
+    // fit canvas to the displayed video box (object-fit: contain)
+    const W = c.clientWidth, H = c.clientHeight, s = Math.min(W / vw, H / vh), dw = vw * s, dh = vh * s;
+    const dpr = devicePixelRatio || 1;
+    if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    const now = performance.now();
+    let res; try { res = rec.pl.detectForVideo(v, now); } catch (e) { console.warn(e); }
+    const lm = res?.landmarks?.[0];
+    ctx.translate((W - dw) / 2, (H - dh) / 2);
+    if (lm) drawPose(ctx, lm, dw, dh, wholeBody(lm) ? '#13b89b' : '#f2a31b');
+    if (rec.recording && rec.counter) {
+      const u = rec.counter.update(lm, now);
+      if (u?.rep) { $('#rec-reps').textContent = rec.counter.reps.length; beep(); }
+    }
+    if (!rec.recording && $('#rec-count').hidden) {
+      if (!lm) hint('Step into view');
+      else if (!wholeBody(lm)) hint('Move back: head to feet in frame', 'warn');
+      else hint('Ready. Tap the red button', 'ok');
+    } else if (rec.recording) hint('');
+  }
+  if (rec.recording) { const s = Math.floor((Date.now() - rec.t0) / 1000); $('#rec-time').textContent = `${Math.floor(s / 60)}:${pad(s % 60)}`; }
+  rec.raf = requestAnimationFrame(loop);
+}
+function beep(f = 880, d = 0.08) {
+  try { const ac = rec.ac ??= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = f; g.gain.value = 0.15; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch {}
+}
+async function toggleRecord() {
+  if (rec.recording) return stopRecording();
+  if (!rec.stream) return;
+  try { rec.ac ??= new AudioContext(); rec.ac.resume(); } catch {}
+  const cnt = $('#rec-count'); cnt.hidden = false; hint('');
+  for (const n of [3, 2, 1]) { cnt.textContent = n; beep(660); await new Promise((r) => setTimeout(r, 1000)); if ($('#rec').hidden) return; }
+  cnt.hidden = true; beep(990, 0.15);
+  const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+  rec.chunks = []; rec.mr = new MediaRecorder(rec.stream, type ? { mimeType: type, videoBitsPerSecond: 4e6 } : undefined);
+  rec.mr.ondataavailable = (e) => e.data.size && rec.chunks.push(e.data);
+  rec.mr.start(1000); rec.recording = true; rec.t0 = Date.now(); rec.counter?.reset();
+  $('#rec-reps').textContent = rec.counter ? '0' : '–';
+  $('#rec-go').classList.add('on'); $('#rec-go').setAttribute('aria-label', 'Stop recording');
+}
+async function stopRecording() {
+  rec.recording = false; $('#rec-go').classList.remove('on'); $('#rec-go').setAttribute('aria-label', 'Start recording');
+  const done = new Promise((r) => (rec.mr.onstop = r)); rec.mr.stop(); await done;
+  const type = rec.mr.mimeType || 'video/mp4';
+  const blob = new Blob(rec.chunks, { type });
+  const summary = rec.counter ? rec.counter.summary() : { tracking: null };
+  const id = await saveVideo(rec.ex, blob, type, summary);
+  closeRecorder();
+  showResult(id);
+}
+async function saveVideo(ex, blob, type, summary) {
+  const v = { at: Date.now(), date: ymd(), ex, blob, type, summary: serial(summary) };
+  return db.put('videos', v);
+}
+const serial = (s) => s && JSON.parse(JSON.stringify({ ...s, reps: s.reps ? [...s.reps] : s.reps, fatigue: s.reps?.fatigue }));
+function closeRecorder() {
+  cancelAnimationFrame(rec.raf); rec.stream?.getTracks().forEach((t) => t.stop()); rec.stream = null;
+  if (rec.mr?.state === 'recording') rec.mr.stop();
+  rec.recording = false; rec.wake?.release?.().catch(() => {}); rec.wake = null;
+  $('#rec').hidden = true; $('#rec-count').hidden = true; document.body.style.overflow = '';
+}
+async function showResult(id) {
+  const v = await db.get('videos', id); if (!v) return;
+  const u = URL.createObjectURL(v.blob);
+  sheet(`<div class="sheet-head"><h2>${esc(EXERCISES[v.ex]?.name || 'Clip')}</h2><button class="btn small" data-close>Done</button></div>
+    <video src="${u}" controls playsinline style="width:100%;border-radius:12px;background:#000;max-height:45vh"></video>
+    ${summaryHtml(v.summary, v.ex)}
+    <p class="kv">This is a quick on-phone check. For a full form check, share the clip to your coach chat.</p>
+    <div class="row"><button class="btn primary" id="sh">Share or save</button><button class="btn" id="again">Record another</button></div>`);
+  $('#sh').addEventListener('click', () => shareVideo(v));
+  $('#again').addEventListener('click', () => { closeSheet(); openRecorder(v.ex); });
+  if (state.tab === 'videos') renderVideos();
+}
+
+/* ---------- Fallback: camera app / Photos, analysed after ---------- */
+function pickFile(camera) {
+  const f = $('#file-cap');
+  if (camera) f.setAttribute('capture', 'environment'); else f.removeAttribute('capture');
+  f.value = ''; f.click();
+}
+async function onFilePicked(e) {
+  const file = e.target.files?.[0]; if (!file) return;
+  let ex = pendingEx;
+  if (!ex) {
+    ex = await chooseExercise(); if (!ex) return;
+  }
+  toastSheet('Analysing your set…', '<span id="prog">Loading pose tracker…</span>', '');
+  let summary = null;
+  try { summary = await analyseFile(file, EXERCISES[ex].track, (t) => { const p = $('#prog'); if (p) p.textContent = t; }); }
+  catch (err) { console.warn(err); }
+  const id = await saveVideo(ex, file, file.type, summary);
+  closeSheet(); showResult(id);
+}
+function chooseExercise() {
+  return new Promise((res) => {
+    sheet(`<div class="sheet-head"><h2>Which exercise?</h2><button class="btn small" data-close>Cancel</button></div>
+      <div class="form">${Object.entries(EXERCISES).map(([k, x]) => `<button class="btn" data-pick="${k}">${esc(x.name)}</button>`).join('')}</div>`, () => res(null));
+    document.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.pick; closeSheet(true); res(k); }));
+  });
+}
+async function analyseFile(file, track, onProg) {
+  const pl = await loadPose(onProg);
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
+  await new Promise((r, j) => { v.onloadeddata = r; v.onerror = j; });
+  const counter = new RepCounter(track || { joint: 'knee', reach: 0, back: 1 });
+  const fps = 15, dur = v.duration;
+  for (let t = 0, i = 0; t < dur; t += 1 / fps, i++) {
+    v.currentTime = t; await new Promise((r) => (v.onseeked = r));
+    const res = pl.detectForVideo(v, t * 1000 + 1);
+    counter.update(res.landmarks?.[0], t * 1000);
+    if (i % 15 === 0) onProg(`Analysing… ${Math.round((t / dur) * 100)}%`);
+  }
+  URL.revokeObjectURL(v.src);
+  const s = counter.summary();
+  return track ? s : { tracking: s.tracking, fullBody: s.fullBody };
+}
+
+/* ---------- Settings ---------- */
+function openSettings() {
+  const s = state.settings;
+  sheet(`<div class="sheet-head"><h2>Settings</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="setf">
+      <label>Start weight<span class="field"><input name="startWeight" inputmode="decimal" value="${esc(s.startWeight ?? '')}"><span>kg</span></span></label>
+      <label>Start date<span class="field"><input name="startDate" type="date" value="${esc(s.startDate ?? '')}"></span></label>
+      <button class="btn primary wide">Save</button>
+    </form>
+    <h2>Your data</h2>
+    <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
+    <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
+    <p class="kv" id="usage"></p>`);
+  navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
+  $('#setf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target;
+    state.settings = { ...s, startWeight: num(f.startWeight.value), startDate: f.startDate.value };
+    await db.put('kv', state.settings, 'settings'); closeSheet(); go(state.tab);
+  });
+  $('#exp').addEventListener('click', async () => {
+    const data = { app: 'repcoach', v: 1, at: new Date().toISOString(), settings: state.settings, body: await db.all('body'), sessions: await db.all('sessions') };
+    const file = new File([JSON.stringify(data, null, 1)], `repcoach-backup-${ymd()}.json`, { type: 'application/json' });
+    try { if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove();
+  });
+  $('#imp').addEventListener('change', async (e) => {
+    try {
+      const d = JSON.parse(await e.target.files[0].text());
+      if (d.app !== 'repcoach') throw new Error('Not a backup file');
+      for (const r of d.body || []) await db.put('body', r);
+      for (const r of d.sessions || []) await db.put('sessions', r);
+      if (d.settings) { state.settings = d.settings; await db.put('kv', d.settings, 'settings'); }
+      closeSheet(); go(state.tab);
+    } catch (err) { $('#usage').textContent = 'Could not restore: ' + err.message; }
+  });
+}
+
+/* ---------- sheet helper ---------- */
+let onSheetClose = null;
+function sheet(html, onClose) {
+  const d = $('#sheet'); $('#sheet-body').innerHTML = html; onSheetClose = onClose || null;
+  d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
+  if (!d.open) d.showModal();
+}
+function closeSheet(silent) {
+  const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause());
+  if (d.open) d.close();
+  if (!silent) onSheetClose?.(); onSheetClose = null;
+}
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+function toastSheet(title, body, actions) {
+  sheet(`<div class="sheet-head"><h2>${esc(title)}</h2></div><p>${body}</p>${actions}`);
+}
+
+$('#rec-close').addEventListener('click', closeRecorder);
+$('#rec-go').addEventListener('click', toggleRecord);
+$('#rec-flip').addEventListener('click', async () => { if (rec.recording) return; rec.facing = rec.facing === 'user' ? 'environment' : 'user'; try { await startCam(); } catch {} });
+
+boot();

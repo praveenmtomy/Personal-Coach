@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rep Coach</title>
+<meta name="theme-color" content="#101413">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rep Coach">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="title">Today</h1>
+  <button class="icon-btn" id="btn-settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Zm7.4-2.5a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.7 7.7 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.7 7.7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.2-1.6Z"/></svg>
+  </button>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<nav class="tabs" aria-label="Main">
+  <button data-tab="today" class="on">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h3v4H3zM18 10h3v4h-3zM6 7h3v10H6zM15 7h3v10h-3zM9 11h6v2H9z" fill="currentColor"/></svg>Today</button>
+  <button data-tab="progress">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18v2H3zM4 15l5-5 4 3 7-7 1.4 1.4-8.3 8.3-4-3-3.7 3.7z" fill="currentColor"/></svg>Progress</button>
+  <button data-tab="videos">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12a2 2 0 0 1 2 2v1.5l4-2.5v10l-4-2.5V16a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" fill="currentColor"/></svg>Videos</button>
+</nav>
+
+<!-- Full-screen camera recorder -->
+<section id="rec" class="rec" hidden aria-label="Record a set">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div class="rec-top">
+    <button class="pill" id="rec-close">Close</button>
+    <div class="rec-name" id="rec-name"></div>
+    <button class="pill" id="rec-flip">Flip</button>
+  </div>
+  <div class="rec-hint" id="rec-hint">Starting camera…</div>
+  <div class="rec-count" id="rec-count" hidden></div>
+  <div class="rec-bottom">
+    <div class="rec-stat"><span id="rec-reps">0</span><small>reps</small></div>
+    <button class="shutter" id="rec-go" aria-label="Start recording"><span></span></button>
+    <div class="rec-stat"><span id="rec-time">0:00</span><small>time</small></div>
+  </div>
+</section>
+
+<!-- Generic sheet for dialogs -->
+<dialog id="sheet"><div id="sheet-body"></div></dialog>
+
+<input type="file" id="file-cap" accept="video/*" capture="environment" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>

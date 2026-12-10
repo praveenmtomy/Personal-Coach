@@ -1,0 +1,20 @@
+# Rep Coach
+
+A simple personal-trainer web app for the phone. Install it to the home screen and it works like an app.
+
+- **Today**: the session for the day, animated demos and cues for every exercise, and set logging (kg and reps).
+- **Record a set**: films the set inside the app with the phone camera, draws a live skeleton, counts reps, and gives a quick form read (tempo, depth, torso lean, slowdown). Pose tracking runs on the phone with MediaPipe; nothing is uploaded.
+- **Progress**: morning weight and weekly waist, 7-day average, % lost toward 10% and 15% goals, weekly table.
+- **Videos**: every recorded set with its summary, and a Share button to send the clip for a full form check.
+
+All data (logs, sessions, videos) is stored only on the device, in the browser (IndexedDB). Settings has backup and restore.
+
+## Run locally
+Any static server works, e.g. `python3 -m http.server`, then open http://localhost:8000. The camera needs HTTPS or localhost.
+
+## Change the program
+Edit `plan.js`: exercises, cues, rep-counting settings, and the weekly schedule. Demos are SVGs in `demos/<exercise-id>.svg`.
+After a release, bump `VERSION` in `sw.js` so installed copies update.
+
+## Third-party
+`vendor/mediapipe/` holds MediaPipe Tasks Vision 1.2.3 and the Pose Landmarker lite model, Apache-2.0, © Google.
