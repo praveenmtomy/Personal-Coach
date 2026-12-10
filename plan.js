@@ -125,6 +125,7 @@ export function buildPlan(p) {
   const injuries = p.injuries || [];
   const careful = p.exp !== 'regular' || p.age >= 45 || injuries.length > 0;
   const strength = p.goal === 'strength' && p.exp === 'regular';
+  const deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
   const perDay = p.minutes <= 30 ? 4 : p.minutes <= 45 ? 5 : 6;
   const banned = EQUIP_OK[place] || [];
   const fix = (items) => {
@@ -138,7 +139,7 @@ export function buildPlan(p) {
       if (banned.includes(id) || out.some((o) => o.id === id)) continue;
       if (id !== it.id && DOSE[id]) { const [r, u = 'reps', e = false] = DOSE[id]; it = { ...it, reps: r, unit: u, each: e }; }
       const reps = it.unit !== 'reps' ? it.reps : strength ? Math.max(6, it.reps - 4) : it.reps;
-      out.push({ ...it, id, reps, sets: careful ? 2 : 3 });
+      out.push({ ...it, id, reps, sets: deload ? 2 : careful && !p.extraSet ? 2 : 3 });
     }
     return out.slice(0, perDay);
   };
@@ -154,7 +155,7 @@ export function buildPlan(p) {
   const daily = back
     ? [s('cat-cow', 1, 8), s('bird-dog', 3, 5, 'reps', true), s('side-plank-knees', 3, 10, 's', true), s('curl-up', 3, 5)]
     : [s('cat-cow', 1, 8), s('bird-dog', 2, 5, 'reps', true), s('dead-bug', 2, 6, 'reps', true)];
-  const notes = [careful ? 'Weeks 1 to 2: 2 sets. From week 3, add a 3rd set if everything feels good.' : '3 sets per move.',
+  const notes = [deload ? 'Lighter week: same moves, 2 sets, about 60% of your usual weights. Then back to normal.' : careful && !p.extraSet ? 'Weeks 1 to 2: 2 sets. Your check-in will add a 3rd set when you\'re ready.' : '3 sets per move.',
     strength ? 'Rest 2 min. Leave 2 to 3 reps in the tank.' : 'Rest 60 to 90 s. Leave 3 to 4 reps in the tank.'];
   if (injuries.length) notes.push(`Swapped moves to go easy on your ${injuries.join(', ')}. Up to 3/10 discomfort that settles by next morning is OK; sharper pain means stop that move.`);
   return {
@@ -167,13 +168,17 @@ export function buildPlan(p) {
   };
 }
 
+function ymdLocal(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+// Weight step for progressive overload: bigger jumps for big leg moves
+export const STEP = (id) => (['leg-press'].includes(id) ? 5 : 2.5);
+
 export function targets(p) {
   const w = +p.weight, h = +p.height, a = +p.age;
   if (!w || !h || !a) return null;
   const bmr = 10 * w + 6.25 * h - 5 * a + (p.sex === 'female' ? -161 : 5);
   const tdee = bmr * (p.days >= 4 ? 1.465 : 1.375);
   const floor = p.sex === 'female' ? 1200 : 1500;
-  const kcal = p.goal === 'fat' ? Math.max(floor, tdee - 500) : tdee;
+  const kcal = Math.max(floor, (p.goal === 'fat' ? tdee - 500 : tdee) + (+p.kcalAdj || 0));
   const goalW = p.goal === 'fat' ? w * 0.9 : w;
   return {
     maintain: Math.round(tdee / 50) * 50, kcal: Math.round(kcal / 50) * 50,
@@ -184,3 +189,20 @@ export function targets(p) {
 
 // Doctor check: true when the person should see their doctor before starting.
 export const needsDoctor = (p) => p.age >= 45 || (p.injuries || []).length > 0 || p.conditions === true;
+
+// Library filters: main muscles and equipment for each exercise
+const M = (muscles, equip) => ({ muscles, equip });
+export const META = {
+  'goblet-box-squat': M(['Legs', 'Glutes'], 'Dumbbell or kettlebell'), 'bw-box-squat': M(['Legs', 'Glutes'], 'Bodyweight'),
+  'step-up': M(['Legs', 'Glutes'], 'Bodyweight'), 'reverse-lunge': M(['Legs', 'Glutes'], 'Bodyweight'), 'leg-press': M(['Legs', 'Glutes'], 'Machine'),
+  'hamstring-curl': M(['Legs'], 'Machine'), 'glute-bridge': M(['Glutes'], 'Bodyweight'), 'hip-hinge': M(['Glutes', 'Back'], 'Bodyweight'),
+  'db-rdl': M(['Glutes', 'Legs', 'Back'], 'Dumbbell or kettlebell'),
+  'chest-press': M(['Chest', 'Arms'], 'Machine'), 'db-incline-press': M(['Chest', 'Shoulders'], 'Dumbbell or kettlebell'),
+  'db-floor-press': M(['Chest', 'Arms'], 'Dumbbell or kettlebell'), 'incline-push-up': M(['Chest', 'Arms'], 'Bodyweight'),
+  'half-kneeling-press': M(['Shoulders', 'Core'], 'Dumbbell or kettlebell'),
+  'chest-supported-row': M(['Back', 'Arms'], 'Dumbbell or kettlebell'), 'seated-cable-row': M(['Back', 'Arms'], 'Machine'),
+  'lat-pulldown': M(['Back', 'Arms'], 'Machine'), 'db-row': M(['Back', 'Arms'], 'Dumbbell or kettlebell'), 'inverted-row': M(['Back', 'Arms'], 'Bodyweight'),
+  'farmer-carry': M(['Core', 'Grip'], 'Dumbbell or kettlebell'), 'suitcase-carry': M(['Core', 'Grip'], 'Dumbbell or kettlebell'),
+  'pallof-press': M(['Core'], 'Machine'), 'dead-bug': M(['Core'], 'Bodyweight'), 'bird-dog': M(['Core', 'Back'], 'Bodyweight'),
+  'plank': M(['Core'], 'Bodyweight'), 'side-plank-knees': M(['Core'], 'Bodyweight'), 'curl-up': M(['Core'], 'Bodyweight'), 'cat-cow': M(['Mobility'], 'Bodyweight'),
+};

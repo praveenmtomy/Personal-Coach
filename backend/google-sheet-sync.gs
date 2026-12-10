@@ -13,6 +13,9 @@ const TABS = {
   activities: ['id', 'person_id', 'name', 'date', 'extra_activity', 'day_note', 'updated'],
   weeks: ['id', 'person_id', 'name', 'week_of', 'note', 'updated'],
   videos: ['id', 'person_id', 'name', 'date', 'exercise', 'reps', 'score', 'tracking', 'back_warnings', 'updated'],
+  // Friends leaderboard: only a display name and which days someone was active. No weights or health answers.
+  members: ['id', 'display_name', 'active', 'updated'],
+  days: ['id', 'person_id', 'date', 'workout', 'activity', 'updated'],
 };
 
 function doPost(e) {
@@ -29,7 +32,39 @@ function doPost(e) {
     lock.releaseLock();
   }
 }
-function doGet() { return out({ ok: true, app: 'personal-coach-sync' }); }
+function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'board') return out(board());
+  return out({ ok: true, app: 'personal-coach-sync' });
+}
+
+// Leaderboard: active days this week (Mon to Sun) and streak of weeks with 3+ active days.
+function board() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rows = (name) => { const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(); const h = v.shift(); return v.map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
+  const tz = ss.getSpreadsheetTimeZone();
+  const fmt = (d) => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  const monday = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return fmt(x); };
+  const thisWeek = monday(new Date());
+  const members = rows('members').filter((m) => String(m.active) !== 'no');
+  const byPerson = {};
+  rows('days').forEach((d) => {
+    const date = d.date instanceof Date ? fmt(d.date) : String(d.date);
+    const wk = monday(new Date(date + 'T12:00:00'));
+    if (!byPerson[d.person_id]) byPerson[d.person_id] = {};
+    if (!byPerson[d.person_id][wk]) byPerson[d.person_id][wk] = new Set();
+    byPerson[d.person_id][wk].add(date);
+  });
+  const weeksBack = (n) => { const x = new Date(); x.setDate(x.getDate() - 7 * n); return monday(x); };
+  const people = members.map((m) => {
+    const w = byPerson[m.id] || {};
+    const week = w[thisWeek] ? [...w[thisWeek]].sort() : [];
+    let streak = 0; for (let i = 1; i < 52; i++) { if ((w[weeksBack(i)] || new Set()).size >= 3) streak++; else break; }
+    if (week.length >= 3) streak++;
+    const last4 = [1, 2, 3, 4].reduce((t, i) => t + (w[weeksBack(i)] || new Set()).size, 0);
+    return { id: m.id, name: m.display_name, days: week, count: week.length, streak, avg4: Math.round((last4 / 4) * 10) / 10 };
+  }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
+  return { ok: true, week: thisWeek, people };
+}
 
 function upsert(r) {
   const cols = TABS[r.type];

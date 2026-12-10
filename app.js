@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, needsDoctor } from './plan.js';
+import { EXERCISES, buildPlan, needsDoctor, STEP, META } from './plan.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
@@ -14,7 +14,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '6';
+export const APP_VERSION = '7';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -42,12 +42,13 @@ async function boot() {
 }
 function go(tab) {
   if (!state.profile) return renderSetup();
-  if (!['today', 'history', 'progress', 'videos'].includes(tab)) tab = 'today';
+  if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }
+  if (!['today', 'history', 'progress', 'friends', 'library'].includes(tab)) tab = 'today';
   state.tab = tab;
   history.replaceState(null, '', '#' + tab);
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#title').textContent = { today: 'Today', history: 'History', progress: 'Progress', videos: 'Videos' }[tab];
-  ({ today: renderToday, history: renderHistory, progress: renderProgress, videos: renderVideos })[tab]();
+  $('#title').textContent = { today: 'Today', history: 'History', progress: 'Progress', friends: 'Friends', library: 'Library' }[tab];
+  ({ today: renderToday, history: renderHistory, progress: renderProgress, friends: renderFriends, library: renderLibrary })[tab]();
   scrollTo(0, 0);
 }
 
@@ -60,9 +61,10 @@ async function loadSession(day) {
   const id = ymd() + '-' + day;
   state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
 }
-const saveSession = () => { const s = state.session; sync.session(s, PROGRAM?.days[s.day]?.title); return db.put('sessions', s).catch(() => {}); };
+const saveSession = () => { const s = state.session; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), PROGRAM?.days[s.day]?.title); return db.put('sessions', s).catch(() => {}); };
 
 async function renderToday() {
+  if (!pastCache) await loadPast();
   state.day ??= autoDay();
   const day = state.day;
   await loadSession(day);
@@ -107,7 +109,7 @@ function setLog(id) {
   return state.session.log[id];
 }
 function exCard(it) {
-  const ex = EXERCISES[it.id], log = state.session.log[it.id] || [];
+  const ex = EXERCISES[it.id], log = state.session.log[it.id] || [], sg = suggest(it);
   const done = log.length && log.filter((s) => s.done).length >= it.sets;
   const open = state.open === it.id;
   const unitLabel = it.unit === 'reps' ? 'reps' : it.unit;
@@ -115,7 +117,7 @@ function exCard(it) {
   return `<article class="ex ${done ? 'done' : ''}">
     <button class="ex-head" data-id="${it.id}" aria-expanded="${open}">
       <span class="ex-thumb">${demoImg(it.id)}</span>
-      <span><span class="ex-name">${esc(ex.name)}</span><br><span class="ex-dose">${dose(it)}</span></span>
+      <span><span class="ex-name">${esc(ex.name)}</span><br><span class="ex-dose">${dose(it)}</span>${sg ? `<span class="sg">Last: ${esc(sg.lastTxt)}<br><b>${esc(sg.why)}</b></span>` : ''}</span>
       <span class="tick" aria-label="${done ? 'Done' : 'Not done'}">✓</span>
     </button>
     ${open ? `<div class="sets">
@@ -124,7 +126,7 @@ function exCard(it) {
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
       ${sets.map((s, i) => `<div class="set">
         <span class="n">${i + 1}</span>
-        <label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="0" aria-label="Set ${i + 1} weight"><span>kg</span></label>
+        <label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="${sg?.kg ?? 0}" aria-label="Set ${i + 1} weight"><span>kg</span></label>
         <label class="field"><input inputmode="numeric" data-ex="${it.id}" data-i="${i}" data-k="reps" value="${esc(s.reps)}" placeholder="${it.reps}" aria-label="Set ${i + 1} ${unitLabel}"><span>${unitLabel}</span></label>
         <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
       </div>`).join('')}
@@ -149,6 +151,114 @@ function openFinish() {
   f.addEventListener('submit', async (e) => { e.preventDefault(); s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(); renderToday(); });
 }
 
+/* ---------- Progressive overload: what to lift today ---------- */
+let pastCache = null;
+async function loadPast() {
+  const [ss, vids] = await Promise.all([db.all('sessions').catch(() => []), db.all('videos').catch(() => [])]);
+  pastCache = { ss: ss.filter((s) => s.date < ymd()).sort((a, b) => b.date.localeCompare(a.date)), vids };
+}
+function lastTime(id) {
+  for (const s of pastCache?.ss || []) {
+    const sets = (s.log?.[id] || []).filter((t) => t.done || t.kg || t.reps);
+    if (sets.length) return { date: s.date, sets };
+  }
+  return null;
+}
+function suggest(it) {
+  const last = lastTime(it.id); if (!last) return null;
+  const kgs = last.sets.map((t) => num(t.kg) || 0), top = Math.max(...kgs);
+  const allClean = last.sets.length >= it.sets && last.sets.every((t) => t.done && (num(t.reps) ?? 0) >= it.reps);
+  const recent = (pastCache.vids || []).filter((v) => v.ex === it.id && v.summary?.score != null && (Date.now() - v.at) / 864e5 < 21);
+  const form = recent.length ? recent.reduce((t, v) => t + v.summary.score, 0) / recent.length : null;
+  const lastTxt = last.sets.map((t) => `${t.kg || 0}×${t.reps || '?'}`).join(', ');
+  if (form != null && form < 70) return { lastTxt, kg: top || null, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
+  if (!allClean) return { lastTxt, kg: top || null, why: `Same again: hit ${it.reps} clean reps on every set` };
+  if (it.unit !== 'reps') return { lastTxt, kg: top ? top + STEP(it.id) : null, why: top ? `Try ${top + STEP(it.id)} kg` : 'Go a little further or heavier' };
+  if (!top) return { lastTxt, kg: null, why: `All clean: aim for ${it.reps + 2} reps` };
+  return { lastTxt, kg: top + STEP(it.id), why: `All reps clean: try ${top + STEP(it.id)} kg` };
+}
+
+/* ---------- Check-in every 2 weeks ---------- */
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+async function checkinData() {
+  const p = state.profile, start = state.settings.startDate || ymd(new Date(p.agreedAt || Date.now()));
+  const from = start > daysAgo(13) ? start : daysAgo(13);
+  const [ss, body, vids] = await Promise.all([db.all('sessions'), db.all('body'), db.all('videos')].map((x) => x.catch(() => [])));
+  // planned vs done sessions in the window
+  let planned = 0; for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()]) planned++;
+  const done = new Set(ss.filter((s) => s.date >= from && PROGRAM.days[s.day] && sessionDone(s)).map((s) => s.date)).size;
+  const adherence = planned ? Math.min(1, done / planned) : null;
+  // weight trend: this week vs last week
+  const w = body.filter((b) => b.weight != null), avg = (a) => a.reduce((t, b) => t + b.weight, 0) / a.length;
+  const wNow = w.filter((b) => b.date > daysAgo(7)), wPrev = w.filter((b) => b.date <= daysAgo(7) && b.date > daysAgo(14));
+  const wkChange = wNow.length >= 3 && wPrev.length >= 3 ? ((avg(wNow) - avg(wPrev)) / avg(wPrev)) * 100 : null;
+  const waists = body.filter((b) => b.waist != null && b.date > daysAgo(28)).sort((a, b) => a.date.localeCompare(b.date));
+  const waistChange = waists.length >= 2 ? waists.at(-1).waist - waists[0].waist : null;
+  // lifts: top kg per exercise, last 7 days vs the 7 before
+  const top = (lo, hi) => { const m = {}; ss.filter((s) => s.date > lo && s.date <= hi).forEach((s) => Object.entries(s.log || {}).forEach(([id, sets]) => sets.forEach((t) => { const k = num(t.kg); if (t.done && k) m[id] = Math.max(m[id] || 0, k); }))); return m; };
+  const a = top(daysAgo(7), ymd()), b = top(daysAgo(14), daysAgo(7));
+  const both = Object.keys(a).filter((k) => b[k]); const up = both.filter((k) => a[k] > b[k]).length;
+  const scores = vids.filter((v) => v.date >= from && v.summary?.score != null).map((v) => v.summary.score);
+  const pains = ss.filter((s) => s.date >= from && s.pain != null).map((s) => s.pain);
+  const weeks = Math.floor((Date.now() - parseYmd(start)) / (7 * 864e5));
+  return { from, planned, done, adherence, wkChange, waistChange, lifts: both.length ? `${up} of ${both.length} lifts went up` : null,
+    form: scores.length ? Math.round(scores.reduce((t, x) => t + x, 0) / scores.length) : null,
+    pain: pains.length ? pains.reduce((t, x) => t + x, 0) / pains.length : null, weeks, weighIns: wNow.length };
+}
+function checkinAdvice(c) {
+  const p = state.profile, out = [];
+  const set = (patch) => async () => { state.profile = { ...state.profile, ...patch }; await db.put('kv', state.profile, 'profile'); PROGRAM = state.plan = buildPlan(state.profile); sync.setProfile(state.profile); sync.person(state.profile); };
+  if (c.pain != null && c.pain > 3) out.push({ id: 'pain', t: `Back pain averaged ${r1(c.pain)}/10. Keep the same weights, and see your doctor or physio if it isn't settling.`, safety: true });
+  if (c.adherence != null && c.adherence < 0.7) {
+    out.push({ id: 'sched', t: `You did ${c.done} of ${c.planned} planned sessions. Fix the schedule before changing anything else.` +
+      (p.days > 2 ? ` Try ${p.days - 1} days a week so it fits your life.` : ' Pick 2 fixed times and put them in your calendar.'), apply: p.days > 2 ? set({ days: p.days - 1 }) : null, label: `Switch to ${p.days - 1} days` });
+  } else {
+    if (p.goal === 'fat' && c.wkChange != null) {
+      if (c.wkChange > -0.25) out.push({ id: 'kcal-', t: `Weight is flat (${c.wkChange >= 0 ? '+' : ''}${r1(c.wkChange)}% this week) while you're training well. Eat about 200 kcal less a day and add 2,000 steps.`, apply: set({ kcalAdj: (+p.kcalAdj || 0) - 200 }), label: 'Lower my calories' });
+      else if (c.wkChange < -1) out.push({ id: 'kcal+', t: `You're losing fast (${r1(c.wkChange)}% this week). Add about 150 kcal a day to protect muscle and energy.`, apply: set({ kcalAdj: (+p.kcalAdj || 0) + 150 }), label: 'Raise my calories' });
+      else out.push({ id: 'ok', t: `Weight is moving at ${r1(Math.abs(c.wkChange))}% a week, right in the 0.5 to 1% target. Keep everything the same.` });
+    } else if (p.goal === 'fat') out.push({ id: 'weigh', t: `Only ${c.weighIns} weigh-in${c.weighIns === 1 ? '' : 's'} this week. Weigh most mornings so the check-in can read your trend.` });
+    const careful = buildPlan({ ...p, extraSet: 0 }).days[Object.keys(PROGRAM.days)[0]].items[0]?.sets === 2;
+    if (careful && !p.extraSet && c.weeks >= 2 && (c.pain == null || c.pain <= 3)) out.push({ id: 'sets', t: 'Sessions are on track and pain is low. Time to add a 3rd set to each exercise.', apply: set({ extraSet: 1 }), label: 'Add the 3rd set' });
+  }
+  if (c.form != null && c.form < 70) out.push({ id: 'form', t: `Average form score was ${c.form}. Keep the same weights for 2 weeks and film a set of each lift to clean them up.` });
+  if (c.weeks >= 5 && (!p.lastDeload || (Date.now() - parseYmd(p.lastDeload)) / 864e5 > 35)) out.push({ id: 'deload', t: `${c.weeks} weeks of steady training. Take a lighter week: 2 sets at about 60% of your weights, then back to normal.`,
+    apply: set({ deloadUntil: daysAgo(-7), lastDeload: ymd() }), label: 'Start a lighter week' });
+  return out;
+}
+async function checkinCard() {
+  if (!state.profile) return '';
+  const all = (await db.all('kv').catch(() => [])).filter((x) => x?.kind === 'checkin').sort((a, b) => b.date.localeCompare(a.date));
+  const start = state.settings.startDate || ymd(new Date(state.profile.agreedAt || Date.now()));
+  const due = (Date.now() - parseYmd(all[0]?.date || start)) / 864e5 >= 14;
+  return `<div class="note ci"><div class="ci-h"><b>${due ? 'Your 2-week check-in is ready' : 'Progress check-in'}</b>
+    <button class="btn small ${due ? 'primary' : ''}" id="ci-run">${due ? 'Open' : 'Check now'}</button></div>
+    <span class="kv">${all[0] ? 'Last one ' + esc(fmtDate(all[0].date)) + '. ' : ''}Every 2 weeks the app checks sessions done, weight and waist, lifts and form, then suggests changes.</span></div>`;
+}
+async function openCheckin() {
+  const c = await checkinData(), adv = checkinAdvice(c);
+  const pct = (x) => Math.round(x * 100) + '%';
+  sheet(`<div class="sheet-head"><h2>Check-in</h2><button class="btn small" data-close>Close</button></div>
+    <p class="kv">Since ${esc(fmtDate(c.from))}</p>
+    <div class="stats">
+      <div class="stat"><div class="l">Sessions</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
+      <div class="stat"><div class="l">Weight this week</div><div class="v">${c.wkChange != null ? (c.wkChange > 0 ? '+' : '') + r1(c.wkChange) + '%' : '–'}</div><div class="d">target −0.5 to −1%</div></div>
+      <div class="stat"><div class="l">Waist (4 wks)</div><div class="v">${c.waistChange != null ? (c.waistChange > 0 ? '+' : '') + r1(c.waistChange) + ' cm' : '–'}</div><div class="d">measure weekly</div></div>
+      <div class="stat"><div class="l">Form score</div><div class="v">${c.form ?? '–'}</div><div class="d">${c.lifts ? esc(c.lifts) : 'log kg to track lifts'}</div></div>
+    </div>
+    <h3 class="h3">Suggestions</h3>
+    ${adv.map((a) => `<div class="sugg ${a.safety ? 'safety' : ''}"><p>${esc(a.t)}</p>${a.apply ? `<button class="btn small primary" data-acc="${a.id}">${esc(a.label)}</button>` : ''}</div>`).join('') || '<p class="kv">Log a few sessions and weigh-ins, and suggestions will appear here.</p>'}
+    <button class="btn wide" id="ci-save">Done, save this check-in</button>`);
+  const accepted = [];
+  document.querySelectorAll('[data-acc]').forEach((b) => b.addEventListener('click', async () => {
+    const a = adv.find((x) => x.id === b.dataset.acc); await a.apply(); accepted.push(a.id); b.textContent = 'Done ✓'; b.disabled = true;
+  }));
+  $('#ci-save').addEventListener('click', async () => {
+    await db.put('kv', { kind: 'checkin', date: ymd(), stats: { ...c }, accepted }, 'checkin:' + ymd());
+    closeSheet(); go(state.tab);
+  });
+}
+
 /* ---------- Progress ---------- */
 async function renderProgress() {
   const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date));
@@ -163,7 +273,8 @@ async function renderProgress() {
   const lost = start && avg7 ? start - avg7 : null;
   const pct = lost != null ? (lost / start) * 100 : null;
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
-  view.innerHTML = `
+  const ci = await checkinCard();
+  view.innerHTML = `${ci}
     <form class="form note" id="logf">
       <strong>Log for ${esc(fmtDate(ymd()))}</strong>
       <div class="row" style="flex-wrap:nowrap">
@@ -192,6 +303,7 @@ async function renderProgress() {
       <td class="num"><button class="btn small" data-del="${esc(r.date)}" aria-label="Delete ${esc(r.date)}">Delete</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No entries yet.</p>'}`;
   $('#go-set')?.addEventListener('click', openSettings);
+  $('#ci-run')?.addEventListener('click', openCheckin);
   $('#logf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target, w = num(f.weight.value), c = num(f.waist.value);
@@ -322,12 +434,107 @@ async function renderDay(d, x) {
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
 }
 
+/* ---------- Friends leaderboard ---------- */
+async function renderFriends() {
+  const p = state.profile;
+  if (!sync.enabled()) { view.innerHTML = '<p class="empty">The friends leaderboard turns on once your coach connects the group\'s Google Sheet.</p>'; return; }
+  if (!p.community) {
+    view.innerHTML = `<p class="lead">Train with friends</p>
+      <p class="sub">See how many days everyone was active this week, and keep each other on track.</p>
+      <div class="note"><b>What friends see:</b> your display name, and which days you trained or logged an activity. Never your weight, measurements, lifts, notes or health answers.</div>
+      <form class="form" id="join"><label>Display name<span class="field"><input name="dn" value="${esc(p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
+      <p class="err" id="err"></p><button class="btn primary wide">Join the leaderboard</button></form>`;
+    $('#join').addEventListener('submit', async (e) => {
+      e.preventDefault(); const dn = e.target.dn.value.trim();
+      if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
+      state.profile = { ...p, community: { name: dn, joinedAt: Date.now() } };
+      await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile); sync.member(dn, true);
+      // share past active days (dates only)
+      for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s) && PROGRAM.days[s.day]) await sync.activeDay(s.date, true, '');
+      for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) await sync.activeDay(x.date, false, x.extra.map((t) => t.what).join(', '));
+      sync.flush(); renderFriends();
+    });
+    return;
+  }
+  let b = await db.get('kv', 'board').catch(() => null), err = '';
+  view.innerHTML = boardHtml(b, 'Loading…');
+  if (navigator.onLine) {
+    await sync.flush();
+    try { b = await sync.board(); } catch (e) { err = 'Couldn\'t refresh. Showing the last saved board.'; }
+  } else err = 'Offline. Showing the last saved board.';
+  if (state.tab === 'friends') { view.innerHTML = boardHtml(b, err); $('#leave')?.addEventListener('click', leaveBoard); }
+}
+function boardHtml(b, msg) {
+  const me = sync.myId(), wk = b?.week ? parseYmd(b.week) : null;
+  const days = wk ? Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); }) : [];
+  const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.id === me ? 'me' : ''}">
+      <span class="lb-n">${i + 1}</span>
+      <span class="lb-name"><b>${esc(x.name)}${x.id === me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk</small></span>
+      <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
+      <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
+  return `<p class="sub" style="margin-bottom:6px">${wk ? 'Week of ' + esc(fmtDate(b.week)) + ' · ' : ''}on track = 3+ active days</p>
+    ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
+    <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
+    ${rows || '<p class="empty">No one on the board yet. Share the app link with your friends.</p>'}
+    ${b?.at ? `<p class="kv">Updated ${esc(new Date(b.at).toLocaleString())}</p>` : ''}
+    <button class="btn small" id="leave">Leave the leaderboard</button>`;
+}
+async function leaveBoard() {
+  sync.member(state.profile.community.name, false);
+  state.profile = { ...state.profile, community: null }; await db.put('kv', state.profile, 'profile');
+  await sync.flush(); sync.setProfile(state.profile); renderFriends();
+}
+
+/* ---------- Library: every exercise, plus your videos ---------- */
+const lib = { mode: 'ex', q: '', muscle: 'All', equip: 'All' };
+async function renderLibrary() {
+  const seg = `<div class="seg" role="tablist"><button role="tab" aria-selected="${lib.mode === 'ex'}" class="${lib.mode === 'ex' ? 'on' : ''}" data-mode="ex">Exercises</button>
+    <button role="tab" aria-selected="${lib.mode === 'vid'}" class="${lib.mode === 'vid' ? 'on' : ''}" data-mode="vid">My videos</button></div>`;
+  if (lib.mode === 'vid') { await renderVideos(seg); bindSeg(); return; }
+  const muscles = ['All', ...new Set(Object.values(META).flatMap((m) => m.muscles))];
+  const equips = ['All', ...new Set(Object.values(META).map((m) => m.equip))];
+  view.innerHTML = `${seg}
+    <label class="field search"><input id="lq" type="search" placeholder="Search exercises" value="${esc(lib.q)}" aria-label="Search exercises"></label>
+    <div class="day-pick">${muscles.map((m) => `<button class="chip ${lib.muscle === m ? 'on' : ''}" data-mu="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+    <select id="leq" aria-label="Equipment" style="width:100%;margin:0 0 12px">${equips.map((e) => `<option ${lib.equip === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+    <div id="lres"></div>`;
+  const draw = () => {
+    const q = lib.q.toLowerCase();
+    const list = Object.entries(EXERCISES).filter(([id, x]) => {
+      const m = META[id] || { muscles: [], equip: '' };
+      return (!q || x.name.toLowerCase().includes(q) || m.muscles.join(' ').toLowerCase().includes(q))
+        && (lib.muscle === 'All' || m.muscles.includes(lib.muscle)) && (lib.equip === 'All' || m.equip === lib.equip);
+    }).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    $('#lres').innerHTML = `<p class="kv">${list.length} exercise${list.length === 1 ? '' : 's'}</p>` + (list.map(([id, x]) => `<button class="ex-head libi" data-lib="${id}">
+      <span class="ex-thumb">${demoImg(id)}</span><span><span class="ex-name">${esc(x.name)}</span><br><span class="ex-dose">${esc((META[id]?.muscles || []).join(', '))} · ${esc(META[id]?.equip || '')}</span></span><span class="chev">›</span></button>`).join('') || '<p class="empty">No exercises match.</p>');
+    view.querySelectorAll('[data-lib]').forEach((b) => b.addEventListener('click', () => openExercise(b.dataset.lib)));
+  };
+  draw(); bindSeg();
+  $('#lq').addEventListener('input', (e) => { lib.q = e.target.value; draw(); });
+  $('#leq').addEventListener('change', (e) => { lib.equip = e.target.value; draw(); });
+  view.querySelectorAll('[data-mu]').forEach((b) => b.addEventListener('click', () => { lib.muscle = b.dataset.mu; renderLibrary(); }));
+}
+function bindSeg() { view.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { lib.mode = b.dataset.mode; renderLibrary(); })); }
+async function openExercise(id) {
+  const x = EXERCISES[id], m = META[id] || {};
+  const vids = (await db.all('videos').catch(() => [])).filter((v) => v.ex === id);
+  const best = vids.filter((v) => v.summary?.score != null).sort((a, b) => b.summary.score - a.summary.score)[0];
+  sheet(`<div class="sheet-head"><h2>${esc(x.name)}</h2><button class="btn small" data-close>Close</button></div>
+    <div class="demo">${demoImg(id)}</div>
+    <p class="kv">${esc((m.muscles || []).join(', '))} · ${esc(m.equip || '')}</p>
+    <ul class="cues">${x.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+    <p class="kv">Film it: ${esc(x.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
+    ${vids.length ? `<p class="kv">${vids.length} recorded set${vids.length > 1 ? 's' : ''}${best ? ` · best form score ${best.summary.score}` : ''}</p>` : ''}
+    <button class="btn recbtn wide" id="lrec"><span class="dot"></span>Record a set</button>`);
+  $('#lrec').addEventListener('click', () => { closeSheet(); openRecorder(id); });
+}
+
 /* ---------- Videos ---------- */
 const urls = [];
-async function renderVideos() {
+async function renderVideos(seg = '') {
   urls.splice(0).forEach(URL.revokeObjectURL);
   const vids = (await db.all('videos').catch(() => [])).sort((a, b) => b.id - a.id);
-  view.innerHTML = `<div class="row" style="margin-bottom:14px">
+  view.innerHTML = `${seg}<div class="row" style="margin-bottom:14px">
       <button class="btn" id="up">Analyse a video from Photos</button></div>
     ${vids.length ? vids.map((v) => { const u = URL.createObjectURL(v.blob); urls.push(u);
       return `<article class="vid" data-vid="${v.id}">${player(u)}
@@ -339,7 +546,7 @@ async function renderVideos() {
   view.querySelectorAll('[data-vid]').forEach((a) => { const v = vids.find((x) => x.id === +a.dataset.vid); attachReplay(a.querySelector('video'), a.querySelector('canvas'), v?.summary?.log); });
   view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => shareVideo(vids.find((v) => v.id === +b.dataset.share))));
   view.querySelectorAll('[data-vdel]').forEach((b) => b.addEventListener('click', async () => {
-    if (b.dataset.sure) { await db.del('videos', +b.dataset.vdel); renderVideos(); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
+    if (b.dataset.sure) { await db.del('videos', +b.dataset.vdel); renderLibrary(); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
   }));
 }
 function summaryHtml(s, exId) {
@@ -599,7 +806,7 @@ async function showResult(id) {
   const pl = $('#sheet .player'); attachReplay(pl.querySelector('video'), pl.querySelector('canvas'), v.summary?.log);
   $('#sh').addEventListener('click', () => shareVideo(v));
   $('#again').addEventListener('click', () => { closeSheet(); openRecorder(v.ex); });
-  if (state.tab === 'videos') renderVideos();
+  if (state.tab === 'library' && lib.mode === 'vid') renderLibrary();
 }
 
 /* ---------- Fallback: camera app / Photos, analysed after ---------- */
@@ -731,7 +938,7 @@ function drawReview(dots) {
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
     PROGRAM = state.plan = buildPlan(state.profile);
     if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
-    draft = null; stepI = 0; state.day = null; document.body.classList.remove('setup');
+    draft = null; stepI = 0; state.day = null; pastCache = null; document.body.classList.remove('setup');
     go('today');
   });
 }

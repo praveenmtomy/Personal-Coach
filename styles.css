@@ -23,7 +23,7 @@ h1,h2,h3{font-family:var(--head);line-height:1.05;margin:0;letter-spacing:.2px}
 .top h1{font-size:32px}
 .icon-btn{width:44px;height:44px;border:0;background:none;border-radius:12px;display:grid;place-items:center;color:var(--mute)}
 main{padding:16px 16px calc(96px + var(--safe-b));max-width:640px;margin:0 auto;outline:none}
-.tabs{position:fixed;inset:auto 0 0 0;z-index:6;display:grid;grid-template-columns:repeat(4,1fr);
+.tabs{position:fixed;inset:auto 0 0 0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);
   background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
 .tabs button{border:0;background:none;padding:8px 0 10px;display:grid;justify-items:center;gap:2px;font-size:13px;color:var(--mute);min-height:56px}
 .tabs svg{width:26px;height:26px}
@@ -195,3 +195,25 @@ label.check input{width:24px;height:24px;flex:none;margin-top:2px;accent-color:v
 .xform{margin-top:8px}
 .ta{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px;font-size:16px;resize:vertical}
 .sets .ta{margin-top:4px}
+.sg{display:block;font-size:13px;color:var(--mute);margin-top:2px;line-height:1.35}.sg b{color:var(--teal-ink);font-weight:600}
+.ci{border-color:var(--teal)}.ci-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.sugg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px}.sugg p{margin:0 0 8px}.sugg p:last-child{margin:0}
+.sugg.safety{border:2px solid var(--mag);background:#e0115f14}
+.tabs button{font-size:12px}
+/* friends */
+.lb,.lb-head{display:grid;grid-template-columns:24px minmax(0,1fr) auto 36px;gap:8px;align-items:center}
+.lb{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:0 0 6px}
+.lb.me{border:2px solid var(--teal)}
+.lb-head{padding:0 11px 4px;font-size:12px;color:var(--mute)}
+.lb-n{font-family:var(--head);font-size:22px;text-align:center}
+.lb-name b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lb-name small{color:var(--mute);font-size:12px}
+.lb-days{display:grid;grid-template-columns:repeat(7,12px);gap:3px}.lb-days i{width:12px;height:12px;border-radius:3px;background:var(--line)}.lb-days i.on{background:var(--teal)}
+.lb-days em{font-style:normal;text-align:center;font-size:11px}
+.lb-c{font-family:var(--head);font-size:24px;text-align:center;border-radius:8px}.lb-c.ok{background:var(--teal);color:#06231d}
+/* library */
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px;margin:0 0 12px}
+.seg button{border:0;background:none;border-radius:9px;min-height:40px;font-weight:600;color:var(--mute)}.seg .on{background:var(--ink);color:var(--bg)}
+.search{margin:0 0 10px}
+.libi{background:var(--card);border:1px solid var(--line)!important;border-radius:14px;margin:0 0 8px}
+.chev{font-size:26px;color:var(--mute);padding-right:6px}
+.libi .ex-dose{white-space:normal}
