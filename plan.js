@@ -59,22 +59,128 @@ export const EXERCISES = {
   'cat-cow': { name: 'Cat-cow', view: 'Side-on', cues: ['Slow and easy', 'Move one segment at a time'], track: { pattern: 'core' } },
   'side-plank-knees': { name: 'Side plank on knees', view: 'Front-on', cues: ['Knees, hips and shoulders in a line', 'Hold 10 s'], track: { pattern: 'core' } },
   'curl-up': { name: 'Curl-up', view: 'Side-on', cues: ['One knee bent, hands under low back', 'Lift head and shoulders just off the floor', 'Hold 8 s, breathe'], track: { pattern: 'core' } },
+  'bw-box-squat': { name: 'Box squat (bodyweight)', view: 'Side-on, 45° from the front',
+    cues: ['Sit to a chair or box, stand straight back up', 'Arms forward for balance', 'Knees follow your toes'],
+    track: { joint: 'knee', mode: 'flex', reach: 115, back: 155, lean: true, pattern: 'squat', work: 'hi', point: 'hip' } },
+  'incline-push-up': { name: 'Incline push-up', view: 'Side-on',
+    cues: ['Hands on a bench or kitchen bench', 'Body in one straight line', 'Chest to the edge, push away'],
+    track: { joint: 'elbow', mode: 'flex', reach: 100, back: 150, pattern: 'press', work: 'hi', point: 'wrist' } },
+  'db-row': { name: 'One-arm dumbbell row', view: 'Side-on',
+    cues: ['Hand and knee on a bench, back flat', 'Pull the dumbbell to your hip', 'Lower slowly'],
+    track: { joint: 'elbow', mode: 'flex', reach: 105, back: 150, lean: true, pattern: 'pull', work: 'lo', point: 'wrist' } },
+  'db-floor-press': { name: 'Dumbbell floor press', view: 'Side-on',
+    cues: ['Lie on the floor, knees bent', 'Lower until elbows touch the floor', 'Press up, don\'t bounce'],
+    track: { joint: 'elbow', mode: 'flex', reach: 100, back: 150, pattern: 'press', work: 'hi', point: 'wrist' } },
+  'db-rdl': { name: 'Dumbbell Romanian deadlift', view: 'Side-on',
+    cues: ['Soft knees, push hips back', 'Dumbbells slide down the thighs', 'Stop when hamstrings are tight, back flat'],
+    track: { joint: 'hip', mode: 'flex', reach: 130, back: 160, lean: true, pattern: 'hinge', work: 'hi', point: 'wrist' } },
+  'reverse-lunge': { name: 'Reverse lunge', view: 'Side-on',
+    cues: ['Step back, drop the back knee gently', 'Front knee over the middle of the foot', 'Push through the front heel'],
+    track: { joint: 'knee', mode: 'flex', reach: 115, back: 155, pattern: 'squat', work: 'hi', point: 'hip' } },
+  'inverted-row': { name: 'Table or bar row', view: 'Side-on',
+    cues: ['Under a sturdy table or low bar, body straight', 'Pull chest to the edge', 'Lower with control'],
+    track: { joint: 'elbow', mode: 'flex', reach: 105, back: 150, pattern: 'pull', work: 'lo', point: 'wrist' } },
+  'plank': { name: 'Plank', view: 'Side-on', cues: ['Elbows under shoulders', 'Squeeze glutes, ribs down', 'Breathe, hold 20 to 30 s'], track: { pattern: 'core' } },
 };
 
+
+/* ---------- Plan builder: runs on the phone from the setup answers ---------- */
 // Units: reps, or metres / seconds for carries and holds.
 const s = (id, sets, reps, unit = 'reps', each = false) => ({ id, sets, reps, unit, each });
 
-export const PROGRAM = {
-  name: 'Back-friendly starter',
-  note: 'Weeks 1 to 2. Leave 3 to 4 reps in the tank. Rest 60 to 90 s. Week 2: add a 3rd set if your back is calm.',
-  warmup: '5 min bike or rower, then the 5-minute back routine.',
-  backRoutine: [s('cat-cow', 1, 8), s('bird-dog', 3, 5, 'reps', true), s('side-plank-knees', 3, 10, 's', true), s('curl-up', 3, 5)],
-  days: {
-    A: { title: 'Day A', items: [s('goblet-box-squat', 2, 10), s('chest-press', 2, 10), s('chest-supported-row', 2, 12), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)] },
-    B: { title: 'Day B', items: [s('step-up', 2, 8, 'reps', true), s('lat-pulldown', 2, 10), s('db-incline-press', 2, 10), s('hip-hinge', 2, 8), s('pallof-press', 2, 10, 'reps', true)], finisher: 'Bike: 10 min easy' },
-    C: { title: 'Day C', items: [s('leg-press', 2, 12), s('seated-cable-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('hamstring-curl', 2, 12), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)] },
+// Three full-body templates per training place. Gym is the back-friendly starter.
+const TEMPLATES = {
+  gym: {
+    A: [s('goblet-box-squat', 2, 10), s('chest-press', 2, 10), s('chest-supported-row', 2, 12), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
+    B: [s('step-up', 2, 8, 'reps', true), s('lat-pulldown', 2, 10), s('db-incline-press', 2, 10), s('hip-hinge', 2, 8), s('pallof-press', 2, 10, 'reps', true)],
+    C: [s('leg-press', 2, 12), s('seated-cable-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('hamstring-curl', 2, 12), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
+    finisher: { B: 'Bike: 10 min easy' }, warmup: '5 min bike or rower, then the daily routine below.',
   },
-  // getDay(): 0 Sun ... 6 Sat
-  schedule: { 1: 'A', 3: 'B', 5: 'C' },
-  restDay: 'Walk 30 to 40 min at a pace where you can still talk, plus the back routine.',
+  dumbbells: {
+    A: [s('goblet-box-squat', 2, 10), s('db-floor-press', 2, 10), s('db-row', 2, 10, 'reps', true), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
+    B: [s('step-up', 2, 8, 'reps', true), s('db-row', 2, 12, 'reps', true), s('db-incline-press', 2, 10), s('db-rdl', 2, 8), s('plank', 2, 20, 's')],
+    C: [s('reverse-lunge', 2, 8, 'reps', true), s('chest-supported-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('glute-bridge', 2, 15), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
+    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then the daily routine below.',
+  },
+  bodyweight: {
+    A: [s('bw-box-squat', 2, 12), s('incline-push-up', 2, 10), s('inverted-row', 2, 8), s('glute-bridge', 2, 15), s('dead-bug', 2, 6, 'reps', true)],
+    B: [s('step-up', 2, 10, 'reps', true), s('incline-push-up', 2, 12), s('inverted-row', 2, 10), s('hip-hinge', 2, 10), s('plank', 2, 20, 's')],
+    C: [s('reverse-lunge', 2, 8, 'reps', true), s('inverted-row', 2, 8), s('incline-push-up', 2, 10), s('glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
+    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then the daily routine below.',
+  },
 };
+// Swaps when an area hurts. First match that isn't already in the day wins.
+const SWAPS = {
+  back: { 'db-rdl': ['hip-hinge', 'glute-bridge'], 'reverse-lunge': ['step-up', 'goblet-box-squat'], plank: ['dead-bug', 'bird-dog'] },
+  knee: { 'step-up': ['glute-bridge', 'hip-hinge'], 'reverse-lunge': ['glute-bridge', 'hip-hinge'], 'leg-press': ['hamstring-curl', 'glute-bridge'] },
+  shoulder: { 'half-kneeling-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'db-incline-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'lat-pulldown': ['seated-cable-row', 'chest-supported-row'], plank: ['dead-bug'] },
+};
+const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', true], 'goblet-box-squat': [10], 'hamstring-curl': [12], 'chest-press': [10],
+  'db-floor-press': [10], 'incline-push-up': [10], 'seated-cable-row': [12], 'chest-supported-row': [12], 'dead-bug': [6, 'reps', true], 'bird-dog': [5, 'reps', true] };
+const EQUIP_OK = { gym: null, dumbbells: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl'], bodyweight: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', 'db-floor-press', 'db-incline-press', 'db-row', 'db-rdl', 'half-kneeling-press', 'chest-supported-row', 'farmer-carry', 'suitcase-carry', 'goblet-box-squat'] };
+const DAY_SETS = { 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 5, 6] }; // weekday numbers, 0 = Sunday
+
+export function buildPlan(p) {
+  const place = TEMPLATES[p.place] ? p.place : 'gym', T = TEMPLATES[place];
+  const injuries = p.injuries || [];
+  const careful = p.exp !== 'regular' || p.age >= 45 || injuries.length > 0;
+  const strength = p.goal === 'strength' && p.exp === 'regular';
+  const perDay = p.minutes <= 30 ? 4 : p.minutes <= 45 ? 5 : 6;
+  const banned = EQUIP_OK[place] || [];
+  const fix = (items) => {
+    const out = [];
+    for (let it of items) {
+      let id = it.id;
+      for (const area of injuries) {
+        const alt = SWAPS[area]?.[id];
+        if (alt) id = alt.find((a) => !banned.includes(a) && !out.some((o) => o.id === a)) || id;
+      }
+      if (banned.includes(id) || out.some((o) => o.id === id)) continue;
+      if (id !== it.id && DOSE[id]) { const [r, u = 'reps', e = false] = DOSE[id]; it = { ...it, reps: r, unit: u, each: e }; }
+      const reps = it.unit !== 'reps' ? it.reps : strength ? Math.max(6, it.reps - 4) : it.reps;
+      out.push({ ...it, id, reps, sets: careful ? 2 : 3 });
+    }
+    return out.slice(0, perDay);
+  };
+  const n = Math.min(5, Math.max(2, p.days || 3));
+  const keys = ['A', 'B', 'C'].slice(0, Math.min(3, n));
+  const days = {};
+  for (const k of keys) days[k] = { title: 'Day ' + k, items: fix(T[k]), finisher: T.finisher[k] };
+  if (n >= 4) days.D = { title: 'Day D', items: fix([...T.A.slice(0, 3), ...T.C.slice(3)]), finisher: 'Easy cardio: 15 min, can still talk' };
+  if (n >= 5) days.E = { title: 'Cardio', items: fix([s('dead-bug', 2, 6, 'reps', true), s('bird-dog', 2, 5, 'reps', true)]), finisher: 'Easy cardio 30 to 40 min: bike, swim or brisk walk' };
+  const order = Object.keys(days), schedule = {};
+  DAY_SETS[n].forEach((wd, i) => { schedule[wd] = order[i]; });
+  const back = injuries.includes('back');
+  const daily = back
+    ? [s('cat-cow', 1, 8), s('bird-dog', 3, 5, 'reps', true), s('side-plank-knees', 3, 10, 's', true), s('curl-up', 3, 5)]
+    : [s('cat-cow', 1, 8), s('bird-dog', 2, 5, 'reps', true), s('dead-bug', 2, 6, 'reps', true)];
+  const notes = [careful ? 'Weeks 1 to 2: 2 sets. From week 3, add a 3rd set if everything feels good.' : '3 sets per move.',
+    strength ? 'Rest 2 min. Leave 2 to 3 reps in the tank.' : 'Rest 60 to 90 s. Leave 3 to 4 reps in the tank.'];
+  if (injuries.length) notes.push(`Swapped moves to go easy on your ${injuries.join(', ')}. Up to 3/10 discomfort that settles by next morning is OK; sharper pain means stop that move.`);
+  return {
+    name: `${n}-day ${place === 'gym' ? 'gym' : place === 'dumbbells' ? 'dumbbell' : 'bodyweight'} plan`,
+    note: notes.join(' '), warmup: T.warmup,
+    dailyTitle: back ? 'Back routine' : 'Daily core and mobility', backRoutine: daily,
+    days, schedule,
+    restDay: 'Walk 30 to 40 min at a pace where you can still talk. Build toward 8,000 to 10,000 steps a day.',
+    targets: targets(p),
+  };
+}
+
+export function targets(p) {
+  const w = +p.weight, h = +p.height, a = +p.age;
+  if (!w || !h || !a) return null;
+  const bmr = 10 * w + 6.25 * h - 5 * a + (p.sex === 'female' ? -161 : 5);
+  const tdee = bmr * (p.days >= 4 ? 1.465 : 1.375);
+  const floor = p.sex === 'female' ? 1200 : 1500;
+  const kcal = p.goal === 'fat' ? Math.max(floor, tdee - 500) : tdee;
+  const goalW = p.goal === 'fat' ? w * 0.9 : w;
+  return {
+    maintain: Math.round(tdee / 50) * 50, kcal: Math.round(kcal / 50) * 50,
+    protein: Math.round((1.6 * goalW) / 5) * 5,
+    bmi: w / (h / 100) ** 2, goal10: w * 0.9, goal15: w * 0.85,
+  };
+}
+
+// Doctor check: true when the person should see their doctor before starting.
+export const needsDoctor = (p) => p.age >= 45 || (p.injuries || []).length > 0 || p.conditions === true;

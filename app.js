@@ -1,4 +1,4 @@
-import { EXERCISES, PROGRAM } from './plan.js';
+import { EXERCISES, buildPlan, needsDoctor } from './plan.js';
 import * as db from './db.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
@@ -13,18 +13,21 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '4';
+export const APP_VERSION = '5';
 
-const state = { tab: 'today', day: null, open: null, settings: {}, session: null };
+const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
+let PROGRAM = null;
 
 /* ---------- boot ---------- */
 async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
+  try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
+  if (state.profile) PROGRAM = state.plan = buildPlan(state.profile);
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#btn-settings').addEventListener('click', openSettings);
   $('#file-cap').addEventListener('change', onFilePicked);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  if ('serviceWorker' in navigator && window.isSecureContext) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
     // a new version took over: reload once so the screen runs the new code
@@ -32,15 +35,17 @@ async function boot() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
   }
   $('#ver').textContent = 'v' + APP_VERSION;
+  if (!state.profile) return renderSetup();
   go(location.hash.slice(1) || 'today');
 }
 function go(tab) {
-  if (!['today', 'progress', 'videos'].includes(tab)) tab = 'today';
+  if (!state.profile) return renderSetup();
+  if (!['today', 'history', 'progress', 'videos'].includes(tab)) tab = 'today';
   state.tab = tab;
   history.replaceState(null, '', '#' + tab);
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#title').textContent = { today: 'Today', progress: 'Progress', videos: 'Videos' }[tab];
-  ({ today: renderToday, progress: renderProgress, videos: renderVideos })[tab]();
+  $('#title').textContent = { today: 'Today', history: 'History', progress: 'Progress', videos: 'Videos' }[tab];
+  ({ today: renderToday, history: renderHistory, progress: renderProgress, videos: renderVideos })[tab]();
   scrollTo(0, 0);
 }
 
@@ -59,7 +64,8 @@ async function renderToday() {
   state.day ??= autoDay();
   const day = state.day;
   await loadSession(day);
-  const chips = [['A', 'Day A'], ['B', 'Day B'], ['C', 'Day C'], ['rest', 'Walk + back'], ['back', 'Back routine']]
+  if (!PROGRAM.days[day] && !['rest', 'back'].includes(day)) state.day = 'rest';
+  const chips = [...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title]), ['rest', 'Walk'], ['back', PROGRAM.dailyTitle]]
     .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
   const d = PROGRAM.days[day];
   let body;
@@ -73,15 +79,16 @@ async function renderToday() {
       <button class="btn primary wide" id="finish">${state.session.pain != null ? 'Session saved · edit' : 'Finish session'}</button>`;
   } else if (day === 'rest') {
     body = `<p class="lead">Walk and recover</p><p class="sub">${esc(PROGRAM.restDay)}</p>
-      <h2>Back routine</h2>${PROGRAM.backRoutine.map(exCard).join('')}`;
+      <h2>${esc(PROGRAM.dailyTitle)}</h2>${PROGRAM.backRoutine.map(exCard).join('')}`;
   } else {
-    body = `<p class="lead">Back routine</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
+    body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
   }
   view.innerHTML = `<div class="day-pick">${chips}</div>${body}`;
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
   view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
   view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); saveSession(); renderToday(); }));
+  view.querySelectorAll('[data-exnote]').forEach((t) => t.addEventListener('change', () => { (state.session.exNotes ??= {})[t.dataset.exnote] = t.value.trim(); saveSession(); }));
   view.querySelectorAll('.set input').forEach((i) => i.addEventListener('change', () => { setLog(i.dataset.ex)[i.dataset.i][i.dataset.k] = i.value; saveSession(); }));
   view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
     const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; saveSession(); renderToday();
@@ -121,6 +128,7 @@ function exCard(it) {
       </div>`).join('')}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
       <button class="btn" data-addset="${it.id}">+ Set</button></div>
+      <textarea class="ta" data-exnote="${it.id}" rows="2" placeholder="Note for this exercise: seat height, weight to try next time, how it felt…" aria-label="Exercise note">${esc(state.session.exNotes?.[it.id] || '')}</textarea>
     </div>` : ''}
   </article>`;
 }
@@ -147,7 +155,8 @@ async function renderProgress() {
   const ws = rows.filter((r) => r.weight != null), wa = rows.filter((r) => r.waist != null);
   const last7 = ws.filter((r) => (Date.now() - parseYmd(r.date)) / 864e5 < 7);
   const avg7 = last7.length ? last7.reduce((t, r) => t + r.weight, 0) / last7.length : null;
-  const start = num(st.startWeight) ?? ws[0]?.weight ?? null;
+  const start = num(st.startWeight) ?? num(state.profile?.weight) ?? ws[0]?.weight ?? null;
+  const tg = state.plan?.targets;
   const g1 = start ? start * 0.9 : null, g2 = start ? start * 0.85 : null;
   const lost = start && avg7 ? start - avg7 : null;
   const pct = lost != null ? (lost / start) * 100 : null;
@@ -171,6 +180,8 @@ async function renderProgress() {
     ${start ? `<div class="note"><b>${pct != null ? r1(Math.max(0, pct)) : 0}% lost</b> of ${r1(start)} kg start
       <div class="bar"><i style="width:${Math.min(100, Math.max(0, (pct || 0) / 15 * 100))}%"></i></div>
       <span class="kv">10% goal ${r1(g1)} kg · 15% goal ${r1(g2)} kg</span></div>` : `<div class="note">Add your start weight in <button class="btn small" id="go-set">Settings</button> to see % lost toward your goals.</div>`}
+    ${tg ? `<div class="note"><b>Daily targets:</b> about ${tg.kcal.toLocaleString()} kcal and ${tg.protein} g protein.
+      <span class="kv" style="display:block;margin:4px 0 0">Estimated from your setup (maintenance about ${tg.maintain.toLocaleString()} kcal). After 2 weeks, adjust from your real weight trend: aim to lose 0.5 to 1% of body weight a week.</span></div>` : ''}
     <div class="chart" id="chart" aria-label="Weight chart"></div>
     <h2>Weekly averages</h2>${weekTable(ws, wa, sessions)}
     <h2>Entries</h2>
@@ -195,7 +206,7 @@ function weekTable(ws, wa, sessions) {
   const at = (k) => (w[k] ??= { wt: [], waist: null, n: 0 });
   ws.forEach((r) => at(weekKey(r.date)).wt.push(r.weight));
   wa.forEach((r) => { at(weekKey(r.date)).waist = r.waist; });
-  sessions.filter((s) => s.pain != null || Object.values(s.log).some((l) => l.some((x) => x.done))).forEach((s) => at(weekKey(s.date)).n++);
+  sessions.filter(sessionDone).forEach((s) => at(weekKey(s.date)).n++);
   const keys = Object.keys(w).sort().reverse();
   if (!keys.length) return '<p class="empty">Your weekly trend shows here.</p>';
   return `<table><thead><tr><th>Week of</th><th class="num">Avg kg</th><th class="num">Waist</th><th class="num">Sessions</th></tr></thead><tbody>
@@ -225,6 +236,88 @@ function drawChart(el, ws, g1, g2) {
       <text x="${W - R}" y="${H - 6}" font-size="12" fill="var(--mute)" text-anchor="end">${esc(fmtDate(ws.at(-1).date))}</text></svg>`;
   };
   chartRO?.disconnect(); chartRO = new ResizeObserver(draw); chartRO.observe(el);
+}
+
+/* ---------- History: calendar, notes and extra activities ---------- */
+const ACTIVITIES = ['Walk', 'Run', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Other'];
+const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
+let histMonth = null, histSel = null;
+async function renderHistory() {
+  histSel ??= ymd();
+  const sel = parseYmd(histSel);
+  histMonth ??= new Date(sel.getFullYear(), sel.getMonth(), 1);
+  const [sessions, body, vids, kv] = await Promise.all([db.all('sessions'), db.all('body'), db.all('videos'), db.all('kv')].map((p) => p.catch(() => [])));
+  const by = {};
+  const at = (d) => (by[d] ??= { s: [], b: null, v: [], day: null });
+  sessions.filter(sessionDone).forEach((s) => at(s.date).s.push(s));
+  body.forEach((b) => { at(b.date).b = b; });
+  vids.forEach((v) => at(v.date).v.push(v));
+  kv.filter((x) => x?.kind === 'day').forEach((x) => { at(x.date).day = x; });
+  const m = histMonth, first = new Date(m.getFullYear(), m.getMonth(), 1), lead = (first.getDay() + 6) % 7;
+  const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span></span>');
+  for (let d = 1; d <= daysIn; d++) {
+    const k = ymd(new Date(m.getFullYear(), m.getMonth(), d)), x = by[k];
+    const marks = x ? [x.s.length && 'm-tr', x.day?.extra?.length && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt'].filter(Boolean) : [];
+    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length ? 'trained' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
+      <span>${d}</span><i>${marks.map((c) => `<b class="${c}"></b>`).join('')}</i></button>`);
+  }
+  const monthName = m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const trainedThisMonth = Object.entries(by).filter(([k, x]) => k.startsWith(ymd(first).slice(0, 7)) && (x.s.length || x.day?.extra?.length)).length;
+  view.innerHTML = `<div class="cal-head"><button class="btn small" id="pm" aria-label="Previous month">‹</button><h2>${esc(monthName)}</h2><button class="btn small" id="nm" aria-label="Next month">›</button></div>
+    <p class="kv">${trainedThisMonth} active day${trainedThisMonth === 1 ? '' : 's'} this month</p>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="cal-w">${d}</span>`).join('')}${cells.join('')}</div>
+    <p class="legend"><span><b class="m-tr"></b>Workout</span><span><b class="m-ex"></b>Extra activity</span><span><b class="m-vd"></b>Video</span><span><b class="m-nt"></b>Note</span><span><b class="m-wt"></b>Weigh-in</span></p>
+    <div id="dayv"></div>`;
+  $('#pm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderHistory(); });
+  $('#nm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderHistory(); });
+  view.querySelectorAll('.cal-d').forEach((b) => b.addEventListener('click', () => { histSel = b.dataset.d; renderHistory(); }));
+  renderDay(histSel, by[histSel] || { s: [], b: null, v: [], day: null });
+}
+const sessionDone = (s) => s.pain != null || s.notes || Object.values(s.log || {}).some((l) => l.some((x) => x.done)) || Object.values(s.exNotes || {}).some(Boolean);
+async function renderDay(d, x) {
+  const dayRec = x.day || { kind: 'day', date: d, note: '', extra: [] };
+  const wk = (await db.get('kv', weekNoteKey(d)).catch(() => null)) || { kind: 'week', week: weekKey(d), note: '' };
+  const sess = x.s.map((s) => {
+    const plan = PROGRAM?.days[s.day];
+    const rows = Object.entries(s.log || {}).map(([id, sets]) => {
+      const done = sets.filter((t) => t.done || t.kg || t.reps);
+      const note = s.exNotes?.[id];
+      if (!done.length && !note) return '';
+      return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(t.kg || 0)} kg × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
+    }).join('');
+    return `<div class="note"><b>${esc(plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
+      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}</div>`;
+  }).join('');
+  const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
+  $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
+    ${sess || '<p class="kv">No workout logged.</p>'}
+    ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
+    ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
+    <h3 class="h3">Extra activity</h3>
+    ${dayRec.extra.map((e, i) => `<div class="xrow"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+    <form class="form xform" id="xf">
+      <div class="row" style="flex-wrap:nowrap"><select name="what" aria-label="Activity" style="flex:1">${ACTIVITIES.map((a) => `<option>${a}</option>`).join('')}</select>
+      <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="0" aria-label="Minutes"><span>min</span></label></div>
+      <label class="field"><input name="note" placeholder="Details, e.g. 5 km easy, felt good" aria-label="Activity details"></label>
+      <button class="btn">Add activity</button>
+    </form>
+    <h3 class="h3">Day note</h3>
+    <textarea class="ta" id="dnote" rows="3" placeholder="How did today go? Sleep, energy, food, pain…">${esc(dayRec.note)}</textarea>
+    <h3 class="h3">Note for the week of ${esc(fmtDate(weekKey(d)))}</h3>
+    <textarea class="ta" id="wnote" rows="3" placeholder="Wins, what to change next week…">${esc(wk.note)}</textarea>
+    <p class="kv" id="saved" aria-live="polite"></p>`;
+  const saveDay = async () => { await db.put('kv', dayRec, dayKey(d)); };
+  const flash = () => { const s = $('#saved'); if (s) { s.textContent = 'Saved'; setTimeout(() => { if (s.isConnected) s.textContent = ''; }, 1500); } };
+  $('#dnote').addEventListener('change', async (e) => { dayRec.note = e.target.value; await saveDay(); flash(); });
+  $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); flash(); });
+  $('#xf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target;
+    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value), note: f.note.value.trim() }); await saveDay(); renderHistory();
+  });
+  view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
+  view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
 }
 
 /* ---------- Videos ---------- */
@@ -547,6 +640,97 @@ async function analyseFile(file, track, onProg) {
 }
 
 
+/* ---------- Setup (first run, or redo from Settings) ---------- */
+const STEPS = [
+  { title: 'About you', sub: 'Used to set your plan and daily targets. Stays on this phone.', fields: [
+    { k: 'name', label: 'First name (optional)', type: 'text' },
+    { k: 'age', label: 'Age', type: 'num', unit: 'years', req: true, min: 16, max: 90 },
+    { k: 'sex', label: 'Sex (for the calorie estimate)', type: 'pick', opts: [['male', 'Male'], ['female', 'Female']], req: true },
+    { k: 'height', label: 'Height', type: 'num', unit: 'cm', req: true, min: 120, max: 230 },
+    { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300 },
+  ] },
+  { title: 'Your goal', sub: 'Pick what matters most right now.', fields: [
+    { k: 'goal', label: 'Main goal', type: 'pick', req: true, opts: [['fat', 'Lose fat'], ['strength', 'Get stronger'], ['fitness', 'General fitness']] },
+    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['new', 'New to it'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
+  ] },
+  { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
+    { k: 'days', label: 'Days a week', type: 'pick', req: true, opts: [[2, '2'], [3, '3'], [4, '4'], [5, '5']] },
+    { k: 'minutes', label: 'Minutes per session', type: 'pick', req: true, opts: [[30, '30'], [45, '45'], [60, '60']] },
+    { k: 'place', label: 'Where you train', type: 'pick', req: true, opts: [['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bodyweight', 'Bodyweight only']] },
+  ] },
+  { title: 'Health and safety', sub: 'So the plan goes easy where it needs to.', fields: [
+    { k: 'injuries', label: 'Any pain or injury in these areas? Tick all that apply.', type: 'multi', opts: [['back', 'Lower back'], ['knee', 'Knees'], ['shoulder', 'Shoulders']] },
+    { k: 'conditions', label: 'Do you have a heart condition, high blood pressure, diabetes, are pregnant, or take regular medication?', type: 'pick', req: true, opts: [[false, 'No'], [true, 'Yes']] },
+  ] },
+];
+let draft = null, stepI = 0;
+function renderSetup(redo) {
+  draft = redo ? { ...state.profile } : (draft || { injuries: [] }); stepI = redo ? 0 : stepI;
+  document.body.classList.add('setup');
+  $('#title').textContent = 'Set up your plan';
+  drawStep();
+}
+function drawStep() {
+  const last = stepI === STEPS.length;
+  const dots = `<div class="steps">${[...STEPS, 0].map((_, i) => `<i class="${i <= stepI ? 'on' : ''}"></i>`).join('')}</div>`;
+  if (last) return drawReview(dots);
+  const st = STEPS[stepI];
+  view.innerHTML = `${dots}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
+    <form class="form" id="stepf" novalidate>
+      ${st.fields.map((f) => {
+        if (f.type === 'num' || f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" ${f.type === 'num' ? 'inputmode="decimal"' : 'autocomplete="given-name"'} value="${esc(draft[f.k] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</span></label>`;
+        const multi = f.type === 'multi';
+        return `<fieldset class="pick"><legend>${esc(f.label)}</legend><div class="row">${f.opts.map(([v, l]) => {
+          const on = multi ? (draft[f.k] || []).includes(v) : draft[f.k] === v;
+          return `<button type="button" class="chip ${on ? 'on' : ''}" data-k="${f.k}" data-v='${JSON.stringify(v)}' data-multi="${multi}" aria-pressed="${on}">${esc(l)}</button>`; }).join('')}</div></fieldset>`;
+      }).join('')}
+      <p class="err" id="err" role="alert"></p>
+      <div class="row">${stepI ? '<button type="button" class="btn" id="back">Back</button>' : ''}<button class="btn primary" style="flex:1">Next</button></div>
+    </form>`;
+  view.querySelectorAll('.chip[data-k]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.k, v = JSON.parse(b.dataset.v);
+    if (b.dataset.multi === 'true') { const a = new Set(draft[k] || []); a.has(v) ? a.delete(v) : a.add(v); draft[k] = [...a]; }
+    else draft[k] = v;
+    readInputs(); drawStep();
+  }));
+  $('#back')?.addEventListener('click', () => { readInputs(); stepI--; drawStep(); });
+  $('#stepf').addEventListener('submit', (e) => {
+    e.preventDefault(); readInputs();
+    const miss = st.fields.find((f) => f.req && (draft[f.k] == null || draft[f.k] === '' || (f.type === 'num' && !(draft[f.k] >= f.min && draft[f.k] <= f.max))));
+    if (miss) { $('#err').textContent = `Please check: ${miss.label}.`; return; }
+    stepI++; drawStep(); scrollTo(0, 0);
+  });
+}
+function readInputs() {
+  view.querySelectorAll('#stepf input').forEach((i) => { draft[i.name] = i.inputMode === 'decimal' ? num(i.value) : i.value.trim(); });
+}
+function drawReview(dots) {
+  const p = draft, plan = buildPlan(p), t = plan.targets, doc = needsDoctor(p);
+  view.innerHTML = `${dots}<p class="lead">${p.name ? esc(p.name) + ', here' : 'Here'}'s your plan</p>
+    <p class="sub">${esc(plan.name)} · ${Object.keys(plan.days).length} sessions a week</p>
+    ${doc ? `<div class="warnbox"><b>Check with your doctor first</b><br>${p.age >= 45 ? 'Because you\'re 45 or over' : ''}${p.age >= 45 && (p.injuries?.length || p.conditions) ? ', and ' : ''}${p.injuries?.length ? 'because of the pain you mentioned' : ''}${p.injuries?.length && p.conditions ? ' and ' : ''}${p.conditions ? 'because of your health condition' : ''}, please get the all-clear from your doctor or physio before you start.</div>` : ''}
+    ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
+    ${t ? `<div class="stats"><div class="stat"><div class="l">Daily calories</div><div class="v">${t.kcal.toLocaleString()}</div><div class="d">about</div></div>
+      <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
+      ${p.goal === 'fat' ? `<p class="kv">First goal: ${r1(t.goal10)} kg (10% down), at 0.5 to 1% of your weight a week.</p>` : ''}` : ''}
+    <form class="form" id="agree">
+      <label class="check"><input type="checkbox" name="ok" required> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
+      <p class="err" id="err" role="alert"></p>
+      <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
+    </form>`;
+  $('#back').addEventListener('click', () => { stepI--; drawStep(); });
+  $('#agree').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!e.target.ok.checked) { $('#err').textContent = 'Please tick the box to continue.'; return; }
+    state.profile = { ...draft, agreedAt: Date.now() };
+    await db.put('kv', state.profile, 'profile');
+    PROGRAM = state.plan = buildPlan(state.profile);
+    if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
+    draft = null; stepI = 0; state.day = null; document.body.classList.remove('setup');
+    go('today');
+  });
+}
+
 /* ---------- Settings ---------- */
 function openSettings() {
   const s = state.settings;
@@ -556,10 +740,14 @@ function openSettings() {
       <label>Start date<span class="field"><input name="startDate" type="date" value="${esc(s.startDate ?? '')}"></span></label>
       <button class="btn primary wide">Save</button>
     </form>
+    <h2>Your plan</h2>
+    ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    <button class="btn wide" id="redo">Redo setup questions</button>
     <h2>Your data</h2>
     <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
+  $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
   $('#setf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
@@ -567,7 +755,7 @@ function openSettings() {
     await db.put('kv', state.settings, 'settings'); closeSheet(); go(state.tab);
   });
   $('#exp').addEventListener('click', async () => {
-    const data = { app: 'repcoach', v: 1, at: new Date().toISOString(), settings: state.settings, body: await db.all('body'), sessions: await db.all('sessions') };
+    const data = { app: 'repcoach', v: 1, at: new Date().toISOString(), settings: state.settings, profile: state.profile, body: await db.all('body'), sessions: await db.all('sessions') };
     const file = new File([JSON.stringify(data, null, 1)], `repcoach-backup-${ymd()}.json`, { type: 'application/json' });
     try { if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove();
@@ -579,6 +767,7 @@ function openSettings() {
       for (const r of d.body || []) await db.put('body', r);
       for (const r of d.sessions || []) await db.put('sessions', r);
       if (d.settings) { state.settings = d.settings; await db.put('kv', d.settings, 'settings'); }
+      if (d.profile) { state.profile = d.profile; await db.put('kv', d.profile, 'profile'); PROGRAM = state.plan = buildPlan(d.profile); document.body.classList.remove('setup'); }
       closeSheet(); go(state.tab);
     } catch (err) { $('#usage').textContent = 'Could not restore: ' + err.message; }
   });

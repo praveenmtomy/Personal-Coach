@@ -14,7 +14,7 @@ Any static server works, e.g. `python3 -m http.server`, then open http://localho
 
 ## Change the program
 Edit `plan.js`: exercises, cues, rep-counting settings, and the weekly schedule. Demos are SVGs in `demos/<exercise-id>.svg`.
-After a release, bump `VERSION` in `sw.js` so installed copies update.
+To release: `python3 tools/release.py <next number>` (bumps the version and refreshes the offline file list), then push.
 
 ## Third-party
 `vendor/mediapipe/` holds MediaPipe Tasks Vision 1.2.3 and the Pose Landmarker lite model, Apache-2.0, © Google.
