@@ -1,5 +1,5 @@
 // Offline cache for the app shell and the pose tracker. Bump VERSION on every release.
-const VERSION = 'rc-v1';
+const VERSION = 'rc-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'plan.js', 'pose.js', 'db.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png'];
 const HEAVY = ['vendor/mediapipe/vision_bundle.mjs', 'vendor/mediapipe/wasm/vision_wasm_internal.js', 'vendor/mediapipe/wasm/vision_wasm_internal.wasm', 'vendor/mediapipe/pose_landmarker_lite.task'];
 self.addEventListener('install', (e) => {

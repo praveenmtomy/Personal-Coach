@@ -1,6 +1,8 @@
 import { EXERCISES, PROGRAM } from './plan.js';
 import * as db from './db.js';
-import { loadPose, RepCounter, drawPose, wholeBody } from './pose.js';
+import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
+let mpTs = 0; // MediaPipe needs ever-increasing timestamps
+const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -225,12 +227,13 @@ async function renderVideos() {
   view.innerHTML = `<div class="row" style="margin-bottom:14px">
       <button class="btn" id="up">Analyse a video from Photos</button></div>
     ${vids.length ? vids.map((v) => { const u = URL.createObjectURL(v.blob); urls.push(u);
-      return `<article class="vid"><video src="${u}#t=0.1" controls playsinline preload="metadata"></video>
+      return `<article class="vid" data-vid="${v.id}">${player(u)}
         <h3>${esc(EXERCISES[v.ex]?.name || 'Workout clip')}</h3><p class="kv" style="margin:0">${esc(new Date(v.at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p>
         ${summaryHtml(v.summary, v.ex)}
         <div class="row"><button class="btn small" data-share="${v.id}">Share or save</button><button class="btn small" data-vdel="${v.id}">Delete</button></div></article>`; }).join('')
       : '<p class="empty">No recordings yet. Open an exercise on Today and tap Record a set.</p>'}`;
   $('#up').addEventListener('click', () => { pendingEx = null; pickFile(false); });
+  view.querySelectorAll('[data-vid]').forEach((a) => { const v = vids.find((x) => x.id === +a.dataset.vid); attachReplay(a.querySelector('video'), a.querySelector('canvas'), v?.summary?.log); });
   view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => shareVideo(vids.find((v) => v.id === +b.dataset.share))));
   view.querySelectorAll('[data-vdel]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.sure) { await db.del('videos', +b.dataset.vdel); renderVideos(); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
@@ -238,20 +241,52 @@ async function renderVideos() {
 }
 function summaryHtml(s, exId) {
   if (!s) return '';
-  const track = EXERCISES[exId]?.track;
   const out = [];
-  if (s.reps && s.fatigue && !s.reps.fatigue) s.reps.fatigue = s.fatigue;
-  if (track && s.reps) {
-    out.push(`<p style="margin:8px 0 0"><b>${s.reps.length} reps</b> counted · tracking ${Math.round(s.tracking * 100)}%</p>`);
-    out.push(`<div class="reps">${s.reps.map((r) => `<span class="rep ${r.flag}" title="${esc(r.notes.join(', '))}">${r.n} · ${r1(r.dur)}s</span>`).join('')}</div>`);
+  const pct = (x) => Math.round((x || 0) * 100) + '%';
+  if (s.v !== 2) { // older clips
+    out.push(`<p style="margin:8px 0 0">${s.reps?.length ?? 0} reps · tracking ${pct(s.tracking)}</p>`);
+    return out.join('');
+  }
+  // Back-safety first
+  const back = [...new Set([...(s.warns || []), ...s.reps.flatMap((r) => r.back.map((b) => `Rep ${r.n}: ${b}`))])];
+  if (back.length) out.push(`<div class="warnbox"><b>Back safety first</b><ul>${back.slice(0, 5).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+    <span>Pain that builds during a set or spreads down a leg: stop this move.</span></div>`);
+  if (s.reps.length) {
+    out.push(`<div class="scoreline"><span class="big ${s.score >= 80 ? 'good' : s.score >= 60 ? 'check' : 'fix'}">${s.score}</span><span><b>${s.reps.length} reps</b> · set score out of 100<br><span class="kv">Tracking ${pct(s.tracking)} · full body in frame ${pct(s.fullBody)}</span></span></div>`);
+    out.push(`<div class="scroll"><table class="reptable"><thead><tr><th>Rep</th><th class="num">Score</th><th class="num">${esc(s.reps[0].depthLabel)}</th><th class="num">Down</th><th class="num">Up</th><th class="num">Peak</th><th class="num">Hold</th></tr></thead><tbody>
+      ${s.reps.map((r) => `<tr><td><span class="rep ${r.flag}">${r.n}</span></td><td class="num"><b>${r.score}</b></td><td class="num">${Math.round(r.depth)}°</td><td class="num">${r1(r.down)} s</td><td class="num">${r1(r.up)} s</td><td class="num">${r.peak ? r.peak.toFixed(2) + ' m/s' : '–'}</td><td class="num">${r1(r.hold)} s</td></tr>`).join('')}</tbody></table></div>`);
     const notes = [...new Set(s.reps.flatMap((r) => r.notes))];
-    if (notes.length) out.push(`<p class="kv">Watch: ${esc(notes.join('; '))}.</p>`);
-    if (s.reps.fatigue?.slow > 1.3) out.push(`<p class="kv">Last reps were ${Math.round((s.reps.fatigue.slow - 1) * 100)}% slower than the first: that set was close to your limit.</p>`);
-    if (s.reps.fatigue?.romDrop > 0.2) out.push(`<p class="kv">Range of motion shrank ${Math.round(s.reps.fatigue.romDrop * 100)}% by the end.</p>`);
-  } else out.push(`<p style="margin:8px 0 0">Tracking ${Math.round((s.tracking || 0) * 100)}%</p>`);
-  if (s.fullBody < 0.9) out.push(`<p class="kv">Your whole body was in frame ${Math.round(s.fullBody * 100)}% of the time. Step back so head to feet stay in view.</p>`);
+    if (notes.length) out.push(`<p class="kv"><b>Fix next:</b> ${esc(notes.slice(0, 3).join('; '))}.</p>`);
+    if (s.velLoss > 0.3) out.push(`<p class="kv">Bar speed dropped ${Math.round(s.velLoss * 100)}% from the first reps to the last: that set was close to your limit. Keep 3 to 4 reps in the tank.</p>`);
+    else if (s.slow > 1.3) out.push(`<p class="kv">Last reps were ${Math.round((s.slow - 1) * 100)}% slower than the first: you were close to your limit.</p>`);
+  } else {
+    out.push(`<p style="margin:8px 0 0">Tracking ${pct(s.tracking)} · full body in frame ${pct(s.fullBody)}</p>`);
+    if (EXERCISES[exId]?.track?.joint) out.push('<p class="kv">No reps counted. Film side-on with head to feet in frame, and use the full range.</p>');
+  }
+  if (s.fullBody < 0.9) out.push(`<p class="kv">Step back so head to feet stay in view the whole set.</p>`);
   return out.join('');
 }
+
+// Replay: draw the saved analysis over a video while it plays
+function attachReplay(video, canvas, log) {
+  if (!log?.length) return;
+  const ctx = canvas.getContext('2d');
+  const draw = () => {
+    const W = canvas.clientWidth, H = canvas.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !W) return;
+    const dpr = devicePixelRatio || 1;
+    if (canvas.width !== Math.round(W * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    const s = Math.min(W / vw, H / vh), dw = vw * s, dh = vh * s;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.translate((W - dw) / 2, (H - dh) / 2);
+    const t = video.currentTime * 1000;
+    let lo = 0, hi = log.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (log[m].t <= t) lo = m; else hi = m - 1; }
+    const f = expandFrame(log[lo]); if (f) drawPose(ctx, f.lm, dw, dh, f.S, f.o);
+  };
+  const tick = () => { draw(); if (!video.paused && !video.ended && video.isConnected) requestAnimationFrame(tick); };
+  video.addEventListener('play', tick); video.addEventListener('seeked', draw); video.addEventListener('loadeddata', draw);
+}
+const player = (u, cls = '') => `<div class="player ${cls}"><video src="${u}#t=0.05" controls playsinline preload="metadata"></video><canvas></canvas></div>`;
+
 async function shareVideo(v) {
   const ext = v.type?.includes('mp4') ? 'mp4' : 'webm';
   const file = new File([v.blob], `${v.ex || 'set'}-${v.date}.${ext}`, { type: v.type || 'video/mp4' });
@@ -263,17 +298,18 @@ async function shareVideo(v) {
 }
 
 /* ---------- Recorder ---------- */
-const rec = { stream: null, facing: 'environment', counter: null, mr: null, chunks: [], recording: false, t0: 0, raf: 0, ex: null, lm: null, wake: null, ac: null };
+const rec = { stream: null, facing: 'environment', an: null, mr: null, chunks: [], recording: false, t0: 0, raf: 0, ex: null, wake: null, ac: null, hud: true };
 let pendingEx = null;
 
 async function openRecorder(exId) {
   rec.ex = exId;
   const ex = EXERCISES[exId];
-  rec.counter = ex.track ? new RepCounter(ex.track) : null;
+  rec.an = new Analyzer(ex.track);
   $('#rec-name').textContent = ex.name;
-  $('#rec-reps').textContent = ex.track ? '0' : '–';
+  $('#rec-reps').textContent = ex.track?.joint ? '0' : '–';
   $('#rec-time').textContent = '0:00';
   $('#rec-go').classList.remove('on');
+  buildHud(ex);
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { pendingEx = exId; return pickFile(true); }
   $('#rec').hidden = false; document.body.style.overflow = 'hidden';
   hint('Starting camera…');
@@ -286,15 +322,102 @@ async function openRecorder(exId) {
   }
   try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {}
   hint('Loading pose tracker…');
-  loadPose().then((pl) => { rec.pl = pl; loop(); }).catch((e) => { console.warn(e); hint('Pose tracking unavailable. You can still record.', 'warn'); });
+  loadPose().then((pl) => { rec.pl = pl; cancelAnimationFrame(rec.raf); loop(); }).catch((e) => { console.warn(e); hint('Pose tracking unavailable. You can still record.', 'warn'); });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function getCam(facing) {
+  const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: { exact: facing } } }); }
+  catch (e) {
+    // Some phones reject "exact": pick the camera by its label instead
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const want = facing === 'user' ? /front|user|facetime/i : /back|rear|environment/i;
+    const dev = cams.find((d) => want.test(d.label));
+    if (dev) return navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, deviceId: { exact: dev.deviceId } } });
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: facing } });
+  }
 }
 async function startCam() {
-  rec.stream?.getTracks().forEach((t) => t.stop());
-  rec.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: rec.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
-  const v = $('#cam'); v.srcObject = rec.stream; await v.play().catch(() => {});
+  const v = $('#cam');
+  // iOS needs the old camera fully released before it opens the other one
+  rec.stream?.getTracks().forEach((t) => t.stop()); rec.stream = null; v.srcObject = null;
+  await sleep(150);
+  rec.stream = await getCam(rec.facing);
+  rec.facing = rec.stream.getVideoTracks()[0]?.getSettings?.().facingMode || rec.facing;
+  v.srcObject = rec.stream; await v.play().catch(() => {});
   const m = rec.facing === 'user'; v.classList.toggle('mirror', m); $('#overlay').classList.toggle('mirror', m);
+  lastT = -1; rec.an?.reset();
+}
+async function flipCam() {
+  if (rec.recording) return;
+  const prev = rec.facing;
+  rec.facing = prev === 'user' ? 'environment' : 'user';
+  hint('Switching camera…');
+  try { await startCam(); } catch (e) {
+    console.warn(e); rec.facing = prev;
+    try { await startCam(); } catch {}
+    hint('Couldn\'t switch camera on this phone', 'warn');
+  }
 }
 function hint(t, cls = '') { const h = $('#rec-hint'); h.textContent = t; h.className = 'rec-hint ' + cls; h.hidden = !t; }
+
+function buildHud(ex) {
+  const tr = ex.track || {};
+  $('#hud').innerHTML = `
+    <div class="hud-sec"><div class="hud-h">${tr.point === 'wrist' ? 'Hands' : tr.point === 'ankle' ? 'Feet' : 'Hips'} height vs start</div><canvas id="hud-chart"></canvas></div>
+    <div class="hud-speed"><b id="h-speed">–</b><span>m/s<br><i id="h-dir">speed now</i></span></div>
+    <div class="hud-sec"><div class="hud-h">Live</div>
+      ${JOINTS.map((j) => `<div class="hud-row"><span class="jn" id="jn-${j.k}">${j.n}</span><span>${j.label}</span><b id="ja-${j.k}">–</b></div>`).join('')}</div>
+    <div class="hud-sec" id="hud-rep"><div class="hud-h">Rep numbers</div><div class="hud-sub">${tr.joint ? 'Appear after your first rep' : 'Form check only for this move'}</div></div>`;
+  $('#rec').classList.toggle('hud-off', !rec.hud);
+}
+function updateHud(r) {
+  if (!rec.hud) return;
+  const sp = $('#h-speed'), dir = $('#h-dir');
+  sp.textContent = r.speed != null ? r.speed.toFixed(2) : '–';
+  dir.textContent = r.dir === 'up' ? '▲ lifting' : r.dir === 'down' ? '▼ lowering' : r.dir === 'hold' ? '■ holding' : 'speed now';
+  for (const j of JOINTS) {
+    const a = r.A?.[j.k], s = r.S?.[j.k] || 'none';
+    $('#ja-' + j.k).textContent = a == null ? '–' : Math.round(a) + '°';
+    $('#jn-' + j.k).className = 'jn ' + s;
+  }
+  drawHudChart();
+}
+function repHud(rep) {
+  $('#hud-rep').innerHTML = `<div class="hud-h">Rep ${rep.n} numbers <span class="sc ${rep.flag}">${rep.score}</span></div>
+    <div class="hud-grid">
+      <div><small>${esc(rep.depthLabel)}</small><b>${Math.round(rep.depth)}°</b></div>
+      <div><small>Lift time</small><b>${r1(rep.up)} s</b></div>
+      <div><small>Lowering</small><b>${r1(rep.down)} s</b></div>
+      <div><small>Peak speed</small><b>${rep.peak ? rep.peak.toFixed(2) : '–'} m/s</b></div>
+      <div><small>Avg speed up</small><b>${rep.avgUp ? rep.avgUp.toFixed(2) : '–'} m/s</b></div>
+      <div><small>Hold at top</small><b>${r1(rep.hold)} s</b></div>
+    </div>
+    ${rep.back.length || rep.notes.length ? `<div class="hud-note ${rep.back.length ? 'fix' : ''}">${esc((rep.back.length ? 'Back: ' + rep.back[0] : rep.notes[0]))}</div>` : ''}`;
+}
+function drawHudChart() {
+  const c = $('#hud-chart'); if (!c) return;
+  const W = c.clientWidth, H = c.clientHeight, dpr = devicePixelRatio || 1;
+  if (!W) return;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const hs = rec.an.hist; if (hs.length < 2) return;
+  const tEnd = hs.at(-1).t, x = (t) => W - ((tEnd - t) / 8000) * W;
+  const hv = hs.filter((p) => p.h != null).map((p) => p.h);
+  const lo = Math.min(-10, ...hv), hi = Math.max(10, ...hv);
+  const Ht = H * 0.66, y = (v) => 4 + (1 - (v - lo) / (hi - lo)) * (Ht - 8);
+  ctx.strokeStyle = '#ffffff33'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, y(0)); ctx.lineTo(W, y(0)); ctx.stroke();
+  ctx.strokeStyle = '#3fe0c2'; ctx.lineWidth = 2; ctx.beginPath();
+  let first = true; for (const p of hs) { if (p.h == null) { first = true; continue; } first ? ctx.moveTo(x(p.t), y(p.h)) : ctx.lineTo(x(p.t), y(p.h)); first = false; }
+  ctx.stroke();
+  // speed bars underneath
+  const vmax = Math.max(0.5, ...hs.map((p) => p.v || 0));
+  ctx.fillStyle = '#e0115f';
+  for (const p of hs) if (p.v) { const bh = (p.v / vmax) * (H - Ht - 4); ctx.fillRect(x(p.t) - 1, H - bh, 2, bh); }
+  ctx.fillStyle = '#ffffffaa'; ctx.font = '11px system-ui'; ctx.textBaseline = 'top';
+  ctx.fillText(`${hi > 0 ? '+' : ''}${Math.round(hi)} cm`, 2, 2); ctx.textBaseline = 'bottom'; ctx.fillText('m/s', 2, H);
+}
+
 let lastT = -1;
 function loop() {
   const v = $('#cam'), c = $('#overlay');
@@ -302,23 +425,22 @@ function loop() {
   if (v.readyState >= 2 && v.currentTime !== lastT && rec.pl) {
     lastT = v.currentTime;
     const vw = v.videoWidth, vh = v.videoHeight;
-    // fit canvas to the displayed video box (object-fit: contain)
     const W = c.clientWidth, H = c.clientHeight, s = Math.min(W / vw, H / vh), dw = vw * s, dh = vh * s;
     const dpr = devicePixelRatio || 1;
-    if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
     const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
     const now = performance.now();
-    let res; try { res = rec.pl.detectForVideo(v, now); } catch (e) { console.warn(e); }
-    const lm = res?.landmarks?.[0];
+    let res; try { res = detect(rec.pl, v); } catch (e) { console.warn(e); }
+    const lm = res?.landmarks?.[0], world = res?.worldLandmarks?.[0];
+    const r = rec.an.frame(lm, world, now, vw, vh);
     ctx.translate((W - dw) / 2, (H - dh) / 2);
-    if (lm) drawPose(ctx, lm, dw, dh, wholeBody(lm) ? '#13b89b' : '#f2a31b');
-    if (rec.recording && rec.counter) {
-      const u = rec.counter.update(lm, now);
-      if (u?.rep) { $('#rec-reps').textContent = rec.counter.reps.length; beep(); }
-    }
+    if (lm) drawPose(ctx, lm, dw, dh, r.S, r.side);
+    updateHud(r);
+    if (r.rep && rec.recording) { $('#rec-reps').textContent = rec.an.reps.length; repHud(r.rep); beep(r.rep.flag === 'good' ? 880 : r.rep.flag === 'check' ? 660 : 440); }
+    const w = $('#rec-warn'); w.hidden = !r.warn; if (r.warn) w.textContent = r.warn;
     if (!rec.recording && $('#rec-count').hidden) {
       if (!lm) hint('Step into view');
-      else if (!wholeBody(lm)) hint('Move back: head to feet in frame', 'warn');
+      else if (!r.full) hint('Move back: head to feet in frame', 'warn');
       else hint('Ready. Tap the red button', 'ok');
     } else if (rec.recording) hint('');
   }
@@ -334,13 +456,13 @@ async function toggleRecord() {
   if (!rec.stream) return;
   try { rec.ac ??= new AudioContext(); rec.ac.resume(); } catch {}
   const cnt = $('#rec-count'); cnt.hidden = false; hint('');
-  for (const n of [3, 2, 1]) { cnt.textContent = n; beep(660); await new Promise((r) => setTimeout(r, 1000)); if ($('#rec').hidden) return; }
+  for (const n of [3, 2, 1]) { cnt.textContent = n; beep(660); await sleep(1000); if ($('#rec').hidden) return; }
   cnt.hidden = true; beep(990, 0.15);
   const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
   rec.chunks = []; rec.mr = new MediaRecorder(rec.stream, type ? { mimeType: type, videoBitsPerSecond: 4e6 } : undefined);
   rec.mr.ondataavailable = (e) => e.data.size && rec.chunks.push(e.data);
-  rec.mr.start(1000); rec.recording = true; rec.t0 = Date.now(); rec.counter?.reset();
-  $('#rec-reps').textContent = rec.counter ? '0' : '–';
+  rec.mr.start(1000); rec.recording = true; rec.t0 = Date.now(); rec.an.reset();
+  $('#rec-reps').textContent = rec.an.counts ? '0' : '–';
   $('#rec-go').classList.add('on'); $('#rec-go').setAttribute('aria-label', 'Stop recording');
 }
 async function stopRecording() {
@@ -348,30 +470,29 @@ async function stopRecording() {
   const done = new Promise((r) => (rec.mr.onstop = r)); rec.mr.stop(); await done;
   const type = rec.mr.mimeType || 'video/mp4';
   const blob = new Blob(rec.chunks, { type });
-  const summary = rec.counter ? rec.counter.summary() : { tracking: null };
+  const summary = rec.an.summary();
   const id = await saveVideo(rec.ex, blob, type, summary);
   closeRecorder();
   showResult(id);
 }
 async function saveVideo(ex, blob, type, summary) {
-  const v = { at: Date.now(), date: ymd(), ex, blob, type, summary: serial(summary) };
-  return db.put('videos', v);
+  return db.put('videos', { at: Date.now(), date: ymd(), ex, blob, type, summary: summary && JSON.parse(JSON.stringify(summary)) });
 }
-const serial = (s) => s && JSON.parse(JSON.stringify({ ...s, reps: s.reps ? [...s.reps] : s.reps, fatigue: s.reps?.fatigue }));
 function closeRecorder() {
   cancelAnimationFrame(rec.raf); rec.stream?.getTracks().forEach((t) => t.stop()); rec.stream = null;
   if (rec.mr?.state === 'recording') rec.mr.stop();
   rec.recording = false; rec.wake?.release?.().catch(() => {}); rec.wake = null;
-  $('#rec').hidden = true; $('#rec-count').hidden = true; document.body.style.overflow = '';
+  $('#rec').hidden = true; $('#rec-count').hidden = true; $('#rec-warn').hidden = true; document.body.style.overflow = '';
 }
 async function showResult(id) {
   const v = await db.get('videos', id); if (!v) return;
   const u = URL.createObjectURL(v.blob);
   sheet(`<div class="sheet-head"><h2>${esc(EXERCISES[v.ex]?.name || 'Clip')}</h2><button class="btn small" data-close>Done</button></div>
-    <video src="${u}" controls playsinline style="width:100%;border-radius:12px;background:#000;max-height:45vh"></video>
+    ${player(u, 'tall')}
     ${summaryHtml(v.summary, v.ex)}
-    <p class="kv">This is a quick on-phone check. For a full form check, share the clip to your coach chat.</p>
+    <p class="kv">Quick on-phone check: angles are from one camera, so treat them as estimates. For a full form check, share the clip to your coach chat.</p>
     <div class="row"><button class="btn primary" id="sh">Share or save</button><button class="btn" id="again">Record another</button></div>`);
+  const pl = $('#sheet .player'); attachReplay(pl.querySelector('video'), pl.querySelector('canvas'), v.summary?.log);
   $('#sh').addEventListener('click', () => shareVideo(v));
   $('#again').addEventListener('click', () => { closeSheet(); openRecorder(v.ex); });
   if (state.tab === 'videos') renderVideos();
@@ -386,9 +507,7 @@ function pickFile(camera) {
 async function onFilePicked(e) {
   const file = e.target.files?.[0]; if (!file) return;
   let ex = pendingEx;
-  if (!ex) {
-    ex = await chooseExercise(); if (!ex) return;
-  }
+  if (!ex) { ex = await chooseExercise(); if (!ex) return; }
   toastSheet('Analysing your set…', '<span id="prog">Loading pose tracker…</span>', '');
   let summary = null;
   try { summary = await analyseFile(file, EXERCISES[ex].track, (t) => { const p = $('#prog'); if (p) p.textContent = t; }); }
@@ -407,18 +526,18 @@ async function analyseFile(file, track, onProg) {
   const pl = await loadPose(onProg);
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
   await new Promise((r, j) => { v.onloadeddata = r; v.onerror = j; });
-  const counter = new RepCounter(track || { joint: 'knee', reach: 0, back: 1 });
+  const an = new Analyzer(track);
   const fps = 15, dur = v.duration;
   for (let t = 0, i = 0; t < dur; t += 1 / fps, i++) {
     v.currentTime = t; await new Promise((r) => (v.onseeked = r));
-    const res = pl.detectForVideo(v, t * 1000 + 1);
-    counter.update(res.landmarks?.[0], t * 1000);
+    const res = detect(pl, v);
+    an.frame(res.landmarks?.[0], res.worldLandmarks?.[0], t * 1000, v.videoWidth, v.videoHeight);
     if (i % 15 === 0) onProg(`Analysing… ${Math.round((t / dur) * 100)}%`);
   }
   URL.revokeObjectURL(v.src);
-  const s = counter.summary();
-  return track ? s : { tracking: s.tracking, fullBody: s.fullBody };
+  return an.summary();
 }
+
 
 /* ---------- Settings ---------- */
 function openSettings() {
@@ -476,6 +595,7 @@ function toastSheet(title, body, actions) {
 
 $('#rec-close').addEventListener('click', closeRecorder);
 $('#rec-go').addEventListener('click', toggleRecord);
-$('#rec-flip').addEventListener('click', async () => { if (rec.recording) return; rec.facing = rec.facing === 'user' ? 'environment' : 'user'; try { await startCam(); } catch {} });
+$('#rec-flip').addEventListener('click', flipCam);
+$('#rec-hud').addEventListener('click', () => { rec.hud = !rec.hud; $('#rec').classList.toggle('hud-off', !rec.hud); $('#rec-hud').textContent = rec.hud ? 'Data on' : 'Data off'; });
 
 boot();

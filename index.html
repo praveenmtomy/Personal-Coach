@@ -40,8 +40,10 @@
   <div class="rec-top">
     <button class="pill" id="rec-close">Close</button>
     <div class="rec-name" id="rec-name"></div>
-    <button class="pill" id="rec-flip">Flip</button>
+    <div class="row" style="flex-wrap:nowrap"><button class="pill" id="rec-hud">Data on</button><button class="pill" id="rec-flip">Flip</button></div>
   </div>
+  <div class="rec-warn" id="rec-warn" hidden role="alert"></div>
+  <aside class="hud" id="hud" aria-live="off"></aside>
   <div class="rec-hint" id="rec-hint">Starting camera…</div>
   <div class="rec-count" id="rec-count" hidden></div>
   <div class="rec-bottom">
