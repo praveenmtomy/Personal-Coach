@@ -1,4 +1,4 @@
-# Personal Coach
+# Fitkin
 
 A simple personal-trainer web app for the phone. Install it to the home screen and it works like an app.
 

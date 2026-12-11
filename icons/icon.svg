@@ -1,30 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
-      <stop offset="0" stop-color="#17302b"/><stop offset=".55" stop-color="#0c1a17"/><stop offset="1" stop-color="#050b0a"/>
-    </radialGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5ff0d2"/><stop offset="1" stop-color="#0f9c84"/>
-    </linearGradient>
-    <linearGradient id="fig" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e4e1"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" fill="url(#bg)"/>
-  <!-- progress ring -->
-  <circle cx="256" cy="256" r="172" fill="none" stroke="#ffffff" stroke-opacity=".08" stroke-width="13"/>
-  <path d="M256 84 A172 172 0 1 1 107 342" fill="none" stroke="url(#ring)" stroke-width="13" stroke-linecap="round"/>
-  <!-- athlete in a squat, drawn as a tracked skeleton -->
-  <g transform="translate(256 256) scale(1.32) translate(-262 -262)">
-  <g fill="none" stroke="url(#fig)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M246 196 L214 270 L292 286 L278 352 L310 352"/>
-    <path d="M246 196 L286 236 L300 212"/>
-  </g>
-  <circle cx="254" cy="168" r="19" fill="url(#fig)"/>
-  <g fill="#0c1a17" stroke="#5ff0d2" stroke-width="5">
-    <circle cx="246" cy="196" r="7.5"/><circle cx="286" cy="236" r="7.5"/><circle cx="214" cy="270" r="7.5"/><circle cx="292" cy="286" r="7.5"/><circle cx="278" cy="352" r="7.5"/>
-  </g>
-  <!-- the weight -->
-  <rect x="290" y="196" width="26" height="30" rx="7" fill="#5ff0d2"/>
-  </g>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17c9a8"/><stop offset="1" stop-color="#0a7d69"/></linearGradient></defs>
+<rect width="512" height="512" rx="112" fill="url(#g)"/>
+<circle cx="190" cy="158" r="44" fill="#fff"/>
+<circle cx="322" cy="158" r="44" fill="#ffb627"/>
+<path d="M256 418 C 200 372 112 318 112 248 C 112 220 134 206 160 214 C 200 226 232 262 256 300" fill="none" stroke="#fff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M256 418 C 312 372 400 318 400 248 C 400 220 378 206 352 214 C 312 226 280 262 256 300" fill="none" stroke="#ffb627" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

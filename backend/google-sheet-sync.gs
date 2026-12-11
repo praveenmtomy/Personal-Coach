@@ -1,5 +1,5 @@
 /**
- * Personal Coach: Google Sheet backup.
+ * Fitkin (formerly Personal Coach): Google Sheet backup. Folder names below keep the old name so existing backups still work.
  * Paste this into Extensions > Apps Script of a new Google Sheet, then Deploy > New deployment > Web app
  * (Execute as: Me, Who has access: Anyone). Copy the web app URL into the app's config.js as SYNC_URL.
  *

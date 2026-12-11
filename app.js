@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '17';
+export const APP_VERSION = '18';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -552,7 +552,7 @@ let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
 function installHtml() {
   if (STANDALONE) return '';
-  if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add Personal Coach to your home screen</button>';
+  if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add Fitkin to your home screen</button>';
   if (IOS) return '<h2>Install</h2><p class="kv">In Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens full screen like an app and works offline.</p>';
   if (ANDROID) return '<h2>Install</h2><p class="kv">In Chrome, tap the ⋮ menu, then <b>Add to Home screen</b> (or <b>Install app</b>). It then opens full screen like an app and works offline.</p>';
   return '';
@@ -900,7 +900,7 @@ function inviteSheet(g) {
     <p class="kv">Invite code: <b class="code">${esc(g.id)}</b>. If someone already has the app on their home screen, they can tap <b>Join with code</b> in Friends and type it in.</p>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share">Share link</button>' : ''}<button class="btn" id="inv-copy">Copy link</button></div>
     <p class="kv">They open it on their phone, set up the app if they're new, and land in this group. They won't see your other groups.</p>`);
-  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Personal Coach', text: `Join my group "${g.name}" on Personal Coach and let's keep each other on track. Already have the app? Friends → Join with code: ${g.id}`, url }).catch(() => {}));
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Fitkin', text: `Join my group "${g.name}" on Fitkin and let's keep each other on track. Already have the app? Friends → Join with code: ${g.id}`, url }).catch(() => {}));
   $('#inv-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); $('#inv-copy').textContent = 'Copied'; } catch { $('#inv-copy').textContent = 'Copy failed'; } });
 }
 function challengeSheet(g, cur) {
@@ -1355,8 +1355,9 @@ function drawStep() {
   const dots = `<div class="steps">${[...STEPS, 0].map((_, i) => `<i class="${i <= stepI ? 'on' : ''}"></i>`).join('')}</div>`;
   if (last) return drawReview(dots);
   const st = STEPS[stepI];
+  const brand = stepI === 0 && !state.profile ? `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>fitkin</b><span>Get fit with your people</span></div></div>` : '';
   const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
-  view.innerHTML = `${dots}${signLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
+  view.innerHTML = `${brand}${dots}${signLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.fields.map((f) => {
         if (f.type === 'num' || f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" ${f.type === 'num' ? 'inputmode="decimal"' : 'autocomplete="given-name"'} value="${esc(draft[f.k] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</span></label>`;
@@ -1495,7 +1496,7 @@ function openSettings() {
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
-    <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
+    <p class="kv" id="usage"></p><p class="kv">Fitkin version ${APP_VERSION}</p>`);
   $('#delme').addEventListener('click', deleteEverything);
   $('#sheet-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
     setTheme(b.dataset.theme); $('#sheet-body').querySelectorAll('[data-theme]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
@@ -1565,7 +1566,7 @@ function openPrivacy() {
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet and Google Drive folder run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Drive (never public) and deleted after 7 days, or sooner if you delete it. The app has no save or share button for friends' photos, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet, the backup folder and this phone.</p>
-    <h3>Your health</h3><p>Personal Coach gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
+    <h3>Your health</h3><p>Fitkin gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>

@@ -282,3 +282,4 @@ button.feed-i.photo{width:100%;text-align:left;background:none;border:0;border-b
 @media (prefers-contrast: more){:root{--mute:light-dark(#333,#ccc);--line:light-dark(#999,#666)}}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 .seg.theme{grid-template-columns:repeat(3,1fr)}
+.brand{display:flex;align-items:center;gap:14px;margin:6px 0 14px}.brand img{border-radius:15px}.brand b{display:block;font:700 2.4rem/1 var(--head);letter-spacing:.5px}.brand span{color:var(--mute)}
