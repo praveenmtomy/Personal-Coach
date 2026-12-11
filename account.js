@@ -41,6 +41,7 @@ export async function snapshot() {
     profile: await db.get('kv', 'profile'), settings: await db.get('kv', 'settings'),
     sessions: await db.all('sessions'), body: await db.all('body'),
     notes: kv.filter((x) => ['day', 'week', 'checkin'].includes(x?.kind)),
+    groups: await db.get('kv', 'groups').catch(() => null), groupTags: await db.get('kv', 'groupTags').catch(() => null), badges: await db.get('kv', 'badges').catch(() => null),
   };
 }
 const keyFor = (x) => x.kind === 'day' ? 'day:' + x.date : x.kind === 'week' ? 'week:' + x.week : 'checkin:' + x.date;
@@ -52,6 +53,7 @@ async function restore(personId, b) {
   for (const s of b.sessions || []) await db.put('sessions', s);
   for (const r of b.body || []) await db.put('body', r);
   for (const x of b.notes || []) await db.put('kv', x, keyFor(x));
+  for (const k of ['groups', 'groupTags', 'badges']) if (b[k]) await db.put('kv', b[k], k);
 }
 let t = 0, last = 0;
 export function scheduleBackup() {

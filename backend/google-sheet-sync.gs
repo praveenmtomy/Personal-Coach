@@ -260,6 +260,14 @@ function groupAction(b) {
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (b.action === 'group_mine') {
+    // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
+    const list = members.filter((m) => String(m.person_id) === me && String(m.active) === 'yes').map((m) => {
+      const g = groups.filter((x) => String(x.id) === String(m.group_id))[0];
+      return g ? { id: String(g.id), name: g.name, owner: String(g.owner_id) === me } : null;
+    }).filter(Boolean);
+    return { ok: true, groups: list };
+  }
   if (b.action === 'set_avatar') {
     const av = cleanAvatar(b.avatar); if (b.avatar && !av) return { ok: false, error: 'That picture is too big' };
     members.forEach((m) => { if (String(m.person_id) === me) ms.getRange(m._row, 7).setValue(av); });
@@ -316,7 +324,6 @@ function groupAction(b) {
     setMember(g.id, dn, true);
     return { ok: true, group: { id: g.id, name: g.name, owner } };
   }
-  if (b.action === 'group_mine') return { ok: true }; // kept for older phones
   if (!inGroup) return { ok: false, error: 'You\'re not in this group' };
   if (b.action === 'group_leave') { setMember(g.id, mine.display_name, false); return { ok: true }; }
   if (b.action === 'group_board') {
