@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '26';
+export const APP_VERSION = '27';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -39,9 +39,15 @@ async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
-  sync.init(state.profile);
+  const syncReady = sync.init(state.profile);
+  // being in a group shares active days (fixes phones where the old sharing flag was lost); share past days once
+  syncReady.then(async () => {
+    if (!state.profile || !(await myGroups()).length) return;
+    sync.setInGroups(true);
+    if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
+  }).catch(() => {});
   const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device']);
-  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !String(key).startsWith('gboard:')) account.scheduleBackup(); });
+  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -906,7 +912,7 @@ async function refreshMyGroups(force) {
 }
 async function saveGroups(list) {
   await db.put('kv', list, 'groups');
-  const on = list.length > 0;
+  const on = list.length > 0; sync.setInGroups(on);
   if (on && !state.profile.community) state.profile = { ...state.profile, community: { name: state.profile.name || '', joinedAt: Date.now() } };
   if (!on && state.profile.community) state.profile = { ...state.profile, community: null };
   await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
@@ -1814,5 +1820,23 @@ $('#rec-close').addEventListener('click', closeRecorder);
 $('#rec-go').addEventListener('click', toggleRecord);
 $('#rec-flip').addEventListener('click', flipCam);
 $('#rec-hud').addEventListener('click', () => { rec.hud = !rec.hud; $('#rec').classList.toggle('hud-off', !rec.hud); $('#rec-hud').textContent = rec.hud ? 'Data on' : 'Data off'; });
+
+// iPhone keyboard fix: while typing, hide the tab bar (it would float above the keyboard), and when the
+// keyboard closes, nudge the page so iOS puts fixed and sticky bars back where they belong.
+{
+  const typing = (el) => !!el?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select');
+  let kbT = 0;
+  const settle = () => {
+    clearTimeout(kbT);
+    kbT = setTimeout(() => {
+      if (typing(document.activeElement)) return;
+      document.body.classList.remove('kb');
+      const y = window.scrollY; window.scrollTo(window.scrollX, y + 1); window.scrollTo(window.scrollX, y);
+    }, 120);
+  };
+  document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); } });
+  document.addEventListener('focusout', settle);
+  window.visualViewport?.addEventListener('resize', () => { if (!typing(document.activeElement)) settle(); });
+}
 
 boot();

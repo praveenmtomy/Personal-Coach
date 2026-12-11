@@ -14,8 +14,10 @@ export async function init(p) {
   flush();
 }
 export const setProfile = (p) => { profile = p; };
-const on = (type) => enabled() && (type === 'members' || type === 'days' ? !!profile?.community : !!profile?.consentSync);
-const anyOn = () => enabled() && (profile?.consentSync || profile?.community);
+let inGroups = false;
+export const setInGroups = (v) => { inGroups = !!v; };
+const on = (type) => enabled() && (type === 'members' || type === 'days' ? !!(profile?.community || inGroups) : !!profile?.consentSync);
+const anyOn = () => enabled() && (profile?.consentSync || profile?.community || inGroups);
 const who = () => ({ person_id: device, name: profile?.name || '' });
 
 async function enqueue(type, row) {
@@ -49,7 +51,7 @@ export function person(p) {
     doctor_check_needed: needsDoctor(p) ? 'yes' : 'no', consent_at: p.consentSync ? new Date(p.consentSync).toISOString() : '' });
 }
 export function session(s, title) {
-  if (profile?.community && s.__done) activeDay(s.date, true, '');
+  if (s.__done) activeDay(s.date, true, '');
   const ex = Object.entries(s.log || {}).filter(([, sets]) => sets.some((t) => t.done || t.kg || t.reps));
   return enqueue('workouts', { id: device + ':' + s.id, ...who(), date: s.date, session: title || s.day,
     exercises: ex.map(([id]) => EXERCISES[id]?.name || id).join(', '),
@@ -57,7 +59,7 @@ export function session(s, title) {
     back_pain: s.pain ?? '', notes: [s.notes, ...Object.entries(s.exNotes || {}).filter(([, n]) => n).map(([id, n]) => `${EXERCISES[id]?.name || id}: ${n}`)].filter(Boolean).join(' | ') });
 }
 export const body = (b) => enqueue('body', { id: device + ':' + b.date, ...who(), date: b.date, weight_kg: b.weight ?? '', waist_cm: b.waist ?? '' });
-export const day = (d) => { if (profile?.community && d.extra?.length) activeDay(d.date, false, d.extra.map((e) => e.what).join(', ')); return dayRow(d); };
+export const day = (d) => { activeDay(d.date, false, (d.extra || []).map((e) => e.what).join(', '), true); return dayRow(d); };
 const dayRow = (d) => enqueue('activities', { id: device + ':' + d.date, ...who(), date: d.date,
   extra_activity: (d.extra || []).map((e) => `${e.what}${e.mins ? ' ' + e.mins + ' min' : ''}${e.note ? ' (' + e.note + ')' : ''}`).join(' | '), day_note: d.note || '' });
 export const week = (w) => enqueue('weeks', { id: device + ':' + w.week, ...who(), week_of: w.week, note: w.note || '' });
@@ -67,7 +69,15 @@ export const video = (id, v) => enqueue('videos', { id: device + ':' + id, ...wh
 
 // Friends leaderboard: a display name and the dates someone was active. Nothing else.
 export const member = (name, active = true) => enqueue('members', { id: device, display_name: name, active: active ? 'yes' : 'no' });
-export const activeDay = (date, workout, activity) => enqueue('days', { id: device + ':' + date, person_id: device, date, workout: workout ? 'yes' : '', activity: activity || '' });
+// One row per day: a workout and an activity on the same day are merged, never overwrite each other
+export async function activeDay(date, workout, activity, setActivity = false) {
+  if (!on('days')) return;
+  const k = 'dayShared:' + date, prev = (await db.get('kv', k).catch(() => null)) || {};
+  if (setActivity && !activity && !prev.activity) return;
+  const next = { workout: !!(workout || prev.workout), activity: setActivity ? (activity || '') : (activity || prev.activity || '') };
+  await db.put('kv', next, k).catch(() => {});
+  return enqueue('days', { id: device + ':' + date, person_id: device, date, workout: next.workout ? 'yes' : '', activity: next.activity });
+}
 export const myId = () => device;
 export async function board() {
   const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=board', { cache: 'no-store' });
