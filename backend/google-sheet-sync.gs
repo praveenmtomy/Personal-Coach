@@ -43,16 +43,80 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const body = JSON.parse(e.postData.contents);
-    if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) return out(groupAction(body));
+    if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) { const r = groupAction(body); usersSoon(); return out(r); }
     if (body && body.action) return out(account(body));
     const records = Array.isArray(body) ? body : [body];
     records.forEach(upsert);
+    usersSoon();
     return out({ ok: true, n: records.length });
   } catch (err) {
     return out({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
   }
+}
+/* ---------- Owner's view: a "Users" tab listing everyone who uses the app ----------
+   Rebuilt automatically at most every 10 minutes while people use the app, or any time from the
+   Fitkin menu → Refresh Users tab. Only people with edit access to this Sheet (you) can see it. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Fitkin').addItem('Refresh Users tab', 'buildUsers').addToUi();
+}
+function usersSoon() {
+  try {
+    const c = CacheService.getScriptCache(); if (c.get('usersAt')) return;
+    c.put('usersAt', '1', 600); buildUsers();
+  } catch (e) { /* never block the app */ }
+}
+function buildUsers() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone(), d = (v) => (v ? ymd2(v, tz) : '');
+  const today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const now = new Date(), mon = new Date(now); mon.setDate(now.getDate() - ((now.getDay() + 6) % 7)); const weekStart = Utilities.formatDate(mon, tz, 'yyyy-MM-dd');
+  const weekAgo = Utilities.formatDate(new Date(Date.now() - 6 * 864e5), tz, 'yyyy-MM-dd');
+  const P = {}; const get = (id) => (P[id] = P[id] || { names: [], groups: [], first: '', last: '', days: {}, wk: 0, wkDays: {}, total: 0, signin: false, backup: false });
+  const seen = (u, date) => { if (!date) return; if (!u.first || date < u.first) u.first = date; if (!u.last || date > u.last) u.last = date; };
+  const groupName = {}; rowsOf('groups').forEach((g) => { groupName[String(g.id)] = g.name; });
+  rowsOf('people').forEach((r) => { const u = get(String(r.id)); if (r.name) u.names.push(String(r.name)); u.backup = true; seen(u, d(r.updated)); });
+  rowsOf('accounts').forEach((r) => { const u = get(String(r.person_id)); u.signin = true; seen(u, d(r.updated)); });
+  rowsOf('group_members').forEach((r) => {
+    const u = get(String(r.person_id)); if (r.display_name) u.names.push(String(r.display_name)); seen(u, d(r.updated));
+    if (String(r.active) === 'yes' && groupName[String(r.group_id)]) u.groups.push(groupName[String(r.group_id)]);
+  });
+  rowsOf('days').forEach((r) => { const u = get(String(r.person_id)), x = d(r.date); seen(u, x); u.days[x] = true; if (x >= weekStart) u.wkDays[x] = true; });
+  rowsOf('workouts').forEach((r) => { const u = get(String(r.person_id)), x = d(r.date); if (r.name) u.names.push(String(r.name)); seen(u, x); u.total++; if (x >= weekStart) u.wk++; });
+  rowsOf('chat').forEach((r) => seen(get(String(r.person_id)), d(r.updated)));
+  const list = Object.keys(P).filter((id) => id && id !== 'undefined').map((id) => P[id]).filter((u) => u.first);
+  const nameOf = (u) => { const c = {}; u.names.forEach((n) => { c[n] = (c[n] || 0) + 1; }); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || '(no name yet)'; };
+  list.sort((a, b) => (b.last > a.last ? 1 : b.last < a.last ? -1 : 0));
+  const rows = list.map((u) => [nameOf(u), u.groups.filter((g, i, a) => a.indexOf(g) === i).join(', '), u.first, u.last,
+    Object.keys(u.wkDays).length, u.wk, u.total, u.signin ? 'yes' : 'no', u.backup ? 'yes' : 'no']);
+  const active7 = list.filter((u) => u.last >= weekAgo).length, wkTotal = list.reduce((t, u) => t + u.wk, 0), new7 = list.filter((u) => u.first >= weekAgo).length;
+  // last 14 days: people active each day, and new people each day (for the charts)
+  const activeOn = {}; Object.keys(P).forEach((id) => Object.keys(P[id].days).forEach((x) => { activeOn[x] = (activeOn[x] || 0) + 1; }));
+  rowsOf('workouts').forEach((r) => { const x = d(r.date), u = P[String(r.person_id)]; if (u && !u.days[x]) { u.days[x] = true; activeOn[x] = (activeOn[x] || 0) + 1; } });
+  const trend = []; for (let i = 13; i >= 0; i--) { const x = Utilities.formatDate(new Date(Date.now() - i * 864e5), tz, 'yyyy-MM-dd');
+    trend.push([Utilities.formatDate(new Date(Date.now() - i * 864e5), tz, 'EEE d'), activeOn[x] || 0, list.filter((u) => u.first === x).length]); }
+  const sh = ss.getSheetByName('Users') || ss.insertSheet('Users', 0);
+  sh.getCharts().forEach((c) => sh.removeChart(c));
+  sh.clear();
+  sh.getRange(1, 1, 2, 6).setValues([['People using Fitkin', 'Active in the last 7 days', 'New in the last 7 days', 'Groups', 'Workouts this week', 'Updated'],
+    [list.length, active7, new7, Object.keys(groupName).length, wkTotal, Utilities.formatDate(new Date(), tz, 'EEE d MMM, h:mm a')]]);
+  sh.getRange(1, 1, 1, 6).setFontWeight('bold').setFontColor('#4c635d');
+  sh.getRange(2, 1, 1, 5).setFontSize(22).setFontWeight('bold').setFontColor('#0a7d69').setHorizontalAlignment('left');
+  // chart data sits to the right of the table (columns L to N)
+  sh.getRange(4, 12, 1, 3).setValues([['Day', 'People active', 'New people']]).setFontWeight('bold');
+  sh.getRange(5, 12, trend.length, 3).setValues(trend);
+  sh.insertChart(sh.newChart().setChartType(Charts.ChartType.COLUMN).addRange(sh.getRange(4, 12, trend.length + 1, 2))
+    .setOption('title', 'People active each day (last 14 days)').setOption('legend', { position: 'none' }).setOption('colors', ['#13b89b'])
+    .setOption('width', 560).setOption('height', 280).setPosition(1, 8, 0, 0).build());
+  sh.insertChart(sh.newChart().setChartType(Charts.ChartType.COLUMN).addRange(sh.getRange(4, 12, trend.length + 1, 1)).addRange(sh.getRange(4, 14, trend.length + 1, 1))
+    .setOption('title', 'New people each day (last 14 days)').setOption('legend', { position: 'none' }).setOption('colors', ['#f2a31b'])
+    .setOption('width', 560).setOption('height', 280).setPosition(16, 8, 0, 0).build());
+  const head = ['Name', 'Groups', 'First seen', 'Last active', 'Active days this week', 'Workouts this week', 'Workouts total', 'Sign-in set up', 'Backup on'];
+  sh.getRange(4, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#13b89b').setFontColor('#ffffff');
+  if (rows.length) sh.getRange(5, 1, rows.length, head.length).setValues(rows);
+  sh.setFrozenRows(4); sh.autoResizeColumns(1, head.length);
+  if (today) sh.getRange(3, 1).setValue('Rebuilt automatically every 10 minutes while people use the app. Menu: Fitkin → Refresh Users tab.').setFontColor('#8a9a95').setFontStyle('italic');
+  return { ok: true, people: list.length };
 }
 function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
