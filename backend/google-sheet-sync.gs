@@ -20,7 +20,11 @@ const TABS = {
   health: ['id', 'person_id', 'date', 'steps', 'exercise_min', 'workouts', 'updated'],
   // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
   accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated'],
+  // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
+  groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
+  group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated'],
 };
+const GROUP_ACTIONS = ['group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
 const BACKUP_FOLDER = 'Personal Coach backups';
 
 function doPost(e) {
@@ -28,6 +32,7 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const body = JSON.parse(e.postData.contents);
+    if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) return out(groupAction(body));
     if (body && body.action) return out(account(body));
     const records = Array.isArray(body) ? body : [body];
     records.forEach(upsert);
@@ -44,51 +49,150 @@ function doGet(e) {
   return out({ ok: true, app: 'personal-coach-sync' });
 }
 
-// Leaderboard: active days this week (Mon to Sun) and streak of weeks with 3+ active days.
-function board() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const rows = (name) => { const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(); const h = v.shift(); return v.map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
-  const tz = ss.getSpreadsheetTimeZone();
+function rowsOf(name) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getDataRange().getValues(), h = v.shift();
+  return v.map((r, i) => { const o = Object.fromEntries(h.map((k, j) => [k, r[j]])); o._row = i + 2; return o; });
+}
+// The old everyone-together board now only answers with an empty list: friends see each other inside private groups.
+function board() { return { ok: true, week: '', people: [] }; }
+
+// Leaderboard for one group: active days this week (Mon to Sun), weekly streak, and challenge progress.
+// Device ids never leave the server: each person gets a short id that only means something inside this group.
+function groupBoard(group, members, me) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
   const fmt = (d) => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  const ymd = (v) => (v instanceof Date ? fmt(v) : String(v).slice(0, 10));
   const monday = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return fmt(x); };
   const thisWeek = monday(new Date());
-  const members = rows('members').filter((m) => String(m.active) !== 'no');
-  const byPerson = {};
-  rows('days').forEach((d) => {
-    const date = d.date instanceof Date ? fmt(d.date) : String(d.date);
+  const ids = {}; members.forEach((m) => { ids[String(m.person_id)] = true; });
+  const ch = parseChallenge(group.challenge);
+  const byPerson = {}, workouts = {}, steps = {}, chSteps = {};
+  const add = (pid, date) => {
     const wk = monday(new Date(date + 'T12:00:00'));
-    if (!byPerson[d.person_id]) byPerson[d.person_id] = {};
-    if (!byPerson[d.person_id][wk]) byPerson[d.person_id][wk] = new Set();
-    byPerson[d.person_id][wk].add(date);
+    if (!byPerson[pid]) byPerson[pid] = {};
+    if (!byPerson[pid][wk]) byPerson[pid][wk] = {};
+    byPerson[pid][wk][date] = true;
+  };
+  rowsOf('days').forEach((d) => {
+    const pid = String(d.person_id); if (!ids[pid]) return;
+    const date = ymd(d.date); add(pid, date);
+    if (String(d.workout) === 'yes') { if (!workouts[pid]) workouts[pid] = {}; workouts[pid][date] = true; }
   });
-  const steps = {};
-  rows('health').forEach((h) => {
-    const date = h.date instanceof Date ? fmt(h.date) : String(h.date);
-    const wk = monday(new Date(date + 'T12:00:00'));
-    if (Number(h.exercise_min) >= 30 || Number(h.workouts) > 0) {
-      if (!byPerson[h.person_id]) byPerson[h.person_id] = {};
-      if (!byPerson[h.person_id][wk]) byPerson[h.person_id][wk] = new Set();
-      byPerson[h.person_id][wk].add(date);
-    }
-    if (wk === thisWeek) { if (!steps[h.person_id]) steps[h.person_id] = []; steps[h.person_id].push(Number(h.steps) || 0); }
+  rowsOf('health').forEach((h) => {
+    const pid = String(h.person_id); if (!ids[pid]) return;
+    const date = ymd(h.date);
+    if (Number(h.exercise_min) >= 30 || Number(h.workouts) > 0) add(pid, date);
+    if (monday(new Date(date + 'T12:00:00')) === thisWeek) { if (!steps[pid]) steps[pid] = []; steps[pid].push(Number(h.steps) || 0); }
+    if (ch && date >= ch.start && date <= ch.end) chSteps[pid] = (chSteps[pid] || 0) + (Number(h.steps) || 0);
   });
   const weeksBack = (n) => { const x = new Date(); x.setDate(x.getDate() - 7 * n); return monday(x); };
-  const people = members.map((m) => {
-    const w = byPerson[m.id] || {};
-    const week = w[thisWeek] ? [...w[thisWeek]].sort() : [];
-    let streak = 0; for (let i = 1; i < 52; i++) { if ((w[weeksBack(i)] || new Set()).size >= 3) streak++; else break; }
+  const size = (o) => (o ? Object.keys(o).length : 0);
+  const people = members.map((m, i) => {
+    const pid = String(m.person_id), w = byPerson[pid] || {};
+    const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
+    let streak = 0; for (let k = 1; k < 52; k++) { if (size(w[weeksBack(k)]) >= 3) streak++; else break; }
     if (week.length >= 3) streak++;
-    const last4 = [1, 2, 3, 4].reduce((t, i) => t + (w[weeksBack(i)] || new Set()).size, 0);
-    const st = steps[m.id] || [];
-    return { id: m.id, name: m.display_name, days: week, count: week.length, streak, avg4: Math.round((last4 / 4) * 10) / 10,
-      steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null };
+    const last4 = [1, 2, 3, 4].reduce((t, k) => t + size(w[weeksBack(k)]), 0);
+    const st = steps[pid] || [];
+    let progress = null;
+    if (ch) {
+      if (ch.kind === 'steps') progress = chSteps[pid] || 0;
+      else {
+        const pool = ch.kind === 'workouts' ? (workouts[pid] || {}) : Object.assign({}, ...Object.values(w));
+        progress = Object.keys(pool).filter((d) => d >= ch.start && d <= ch.end).length;
+      }
+    }
+    return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, days: week, count: week.length, streak,
+      avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress };
   }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
-  return { ok: true, week: thisWeek, people };
+  return { ok: true, week: thisWeek, people, challenge: ch };
+}
+function parseChallenge(v) {
+  try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }
+}
+
+/* ---------- Private groups ---------- */
+function groupSheet(name) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), cols = TABS[name];
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0) { sh.appendRow(cols); sh.setFrozenRows(1); sh.getRange(1, 1, 1, cols.length).setFontWeight('bold'); }
+  return sh;
+}
+function newCode() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; let c = '';
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Date.now());
+  for (let i = 0; i < 10; i++) c += abc[(bytes[i] + 256) % abc.length];
+  return c;
+}
+const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30);
+function groupAction(b) {
+  const me = String(b.person_id || '');
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(me)) return { ok: false, error: 'Missing phone id' };
+  const gs = groupSheet('groups'), ms = groupSheet('group_members');
+  const groups = rowsOf('groups'), members = rowsOf('group_members');
+  const find = (code) => groups.filter((g) => String(g.id) === String(code || '').trim().toLowerCase())[0];
+  const activeIn = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.active) === 'yes');
+  const myRow = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.person_id) === me)[0];
+  const setMember = (gid, name, active) => {
+    const row = [gid + ':' + me, gid, me, clean(cleanName(name)), active ? 'yes' : 'no', new Date()], r = myRow(gid);
+    if (r) ms.getRange(r._row, 1, 1, row.length).setValues([row]); else ms.appendRow(row);
+  };
+  if (b.action === 'group_create') {
+    const name = cleanName(b.name), dn = cleanName(b.display_name);
+    if (!name || !dn) return { ok: false, error: 'Add a group name and your display name' };
+    if (groups.filter((g) => String(g.owner_id) === me).length >= 20) return { ok: false, error: 'You already run 20 groups' };
+    const id = newCode();
+    gs.appendRow([id, clean(name), me, '', new Date()]);
+    ms.appendRow([id + ':' + me, id, me, clean(dn), 'yes', new Date()]);
+    return { ok: true, group: { id, name, owner: true } };
+  }
+  const g = find(b.group);
+  if (!g) return { ok: false, error: 'That invite link isn\'t valid any more' };
+  const owner = String(g.owner_id) === me, mine = myRow(g.id), inGroup = mine && String(mine.active) === 'yes';
+  if (b.action === 'group_join') {
+    const dn = cleanName(b.display_name);
+    if (!dn) return { ok: false, error: 'Add a display name' };
+    if (mine && String(mine.active) === 'removed') return { ok: false, error: 'The group owner removed you from this group' };
+    if (!inGroup && activeIn(g.id).length >= 100) return { ok: false, error: 'This group is full' };
+    setMember(g.id, dn, true);
+    return { ok: true, group: { id: g.id, name: g.name, owner } };
+  }
+  if (b.action === 'group_mine') return { ok: true }; // kept for older phones
+  if (!inGroup) return { ok: false, error: 'You\'re not in this group' };
+  if (b.action === 'group_leave') { setMember(g.id, mine.display_name, false); return { ok: true }; }
+  if (b.action === 'group_board') {
+    const r = groupBoard(g, activeIn(g.id), me);
+    r.group = { id: g.id, name: g.name, owner };
+    return r;
+  }
+  if (!owner) return { ok: false, error: 'Only the person who made the group can change it' };
+  if (b.action === 'group_edit') {
+    const name = b.name !== undefined ? cleanName(b.name) || g.name : g.name;
+    let ch = '';
+    if (b.challenge) {
+      const c = b.challenge, kind = ['days', 'workouts', 'steps'].indexOf(c.kind) >= 0 ? c.kind : 'days';
+      const target = Math.max(1, Math.min(10000000, Math.round(Number(c.target) || 0)));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c.start) || !/^\d{4}-\d{2}-\d{2}$/.test(c.end) || c.end < c.start) return { ok: false, error: 'Check the challenge dates' };
+      ch = JSON.stringify({ title: cleanName(c.title) || 'Challenge', kind, target, start: c.start, end: c.end });
+    } else if (b.challenge === undefined) ch = g.challenge;
+    gs.getRange(g._row, 1, 1, 5).setValues([[g.id, clean(name), g.owner_id, ch || '', new Date()]]);
+    return { ok: true };
+  }
+  if (b.action === 'group_remove') {
+    // remove a member by the short id the board shows (p1 = first to join, and so on)
+    const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n];
+    if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
+    ms.getRange(m._row, 5).setValue('removed');
+    return { ok: true };
+  }
+  return { ok: false, error: 'Unknown action' };
 }
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;

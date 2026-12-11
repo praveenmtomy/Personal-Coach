@@ -15,7 +15,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '11';
+export const APP_VERSION = '12';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -38,8 +38,8 @@ async function boot() {
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   sync.init(state.profile);
-  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'health', 'account', 'device']);
-  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key)) account.scheduleBackup(); });
+  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device']);
+  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !String(key).startsWith('gboard:')) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -53,7 +53,10 @@ async function boot() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
   }
   $('#ver').textContent = 'v' + APP_VERSION;
+  const join = new URLSearchParams(location.search).get('join');
+  if (join) { state.pendingJoin = join.trim().toLowerCase().slice(0, 20); history.replaceState(null, '', location.pathname + '#friends'); }
   if (!state.profile) return renderSetup();
+  if (state.pendingJoin) return go('friends');
   go(location.hash.slice(1) || 'today');
 }
 function go(tab) {
@@ -508,55 +511,190 @@ function watchSteps() {
   $('#ucopy').addEventListener('click', copy('#wurl', '#ucopy'));
 }
 
-/* ---------- Friends leaderboard ---------- */
-async function renderFriends() {
-  const p = state.profile;
-  if (!sync.enabled()) { view.innerHTML = '<p class="empty">The friends leaderboard turns on once your coach connects the group\'s Google Sheet.</p>'; return; }
-  if (!p.community) {
-    view.innerHTML = `<p class="lead">Train with friends</p>
-      <p class="sub">See how many days everyone was active this week, and keep each other on track.</p>
-      <div class="note"><b>What friends see:</b> your display name, and which days you trained or logged an activity. Never your weight, measurements, lifts, notes or health answers.</div>
-      <form class="form" id="join"><label>Display name<span class="field"><input name="dn" value="${esc(p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
-      <p class="err" id="err"></p><button class="btn primary wide">Join the leaderboard</button></form>`;
-    $('#join').addEventListener('submit', async (e) => {
-      e.preventDefault(); const dn = e.target.dn.value.trim();
-      if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
-      state.profile = { ...p, community: { name: dn, joinedAt: Date.now() } };
-      await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile); sync.member(dn, true);
-      // share past active days (dates only)
-      for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s) && PROGRAM.days[s.day]) await sync.activeDay(s.date, true, '');
-      for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) await sync.activeDay(x.date, false, x.extra.map((t) => t.what).join(', '));
-      sync.flush(); renderFriends();
-    });
-    return;
-  }
-  let b = await db.get('kv', 'board').catch(() => null), err = '';
-  view.innerHTML = boardHtml(b, 'Loading…');
-  if (navigator.onLine) {
-    await sync.flush();
-    try { b = await sync.board(); } catch (e) { err = 'Couldn\'t refresh. Showing the last saved board.'; }
-  } else err = 'Offline. Showing the last saved board.';
-  if (state.tab === 'friends') { view.innerHTML = boardHtml(b, err); $('#leave')?.addEventListener('click', leaveBoard); $('#watch')?.addEventListener('click', watchSteps); }
+/* ---------- Friends: private groups ---------- */
+// Each group has its own secret invite link and its own board. People only see the groups they joined,
+// so the school group never sees the tennis group. Labels you give a group stay on your phone.
+const fr = { group: null };
+const myGroups = async () => (await db.get('kv', 'groups').catch(() => null)) || [];
+const groupTags = async () => (await db.get('kv', 'groupTags').catch(() => null)) || {};
+async function saveGroups(list) {
+  await db.put('kv', list, 'groups');
+  const on = list.length > 0;
+  if (on && !state.profile.community) state.profile = { ...state.profile, community: { name: state.profile.name || '', joinedAt: Date.now() } };
+  if (!on && state.profile.community) state.profile = { ...state.profile, community: null };
+  await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
 }
-function boardHtml(b, msg) {
-  const me = sync.myId(), wk = b?.week ? parseYmd(b.week) : null;
+async function shareActiveDays() {
+  // dates only: which days you trained or logged an activity
+  for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s) && PROGRAM.days[s.day]) await sync.activeDay(s.date, true, '');
+  for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) await sync.activeDay(x.date, false, x.extra.map((t) => t.what).join(', '));
+  sync.flush();
+}
+const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display name you pick for it, and which days you trained or logged an activity (plus Apple Watch steps if you connect it). Never your weight, measurements, lifts, notes or health answers. Each group is separate: no one sees your other groups.</div>`;
+
+async function renderFriends() {
+  if (!sync.enabled()) { view.innerHTML = '<p class="empty">Friends groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
+  const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
+  if (pend && !groups.some((g) => g.id === pend)) return renderJoin(pend);
+  state.pendingJoin = null;
+  if (!groups.length) return renderNoGroups();
+  if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
+  const g = groups.find((x) => x.id === fr.group);
+  const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}">${esc(tags[x.id] || x.name)}</button>`).join('')
+    + '<button class="chip" id="g-new">+ New group</button>';
+  let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
+  const draw = () => {
+    if (state.tab !== 'friends') return;
+    view.innerHTML = `<div class="day-pick">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`;
+    view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { fr.group = x.dataset.g; renderFriends(); }));
+    $('#g-new').addEventListener('click', () => createGroupSheet());
+    $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
+    $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
+    $('#g-set').addEventListener('click', () => groupSettings(g, b));
+    $('#watch')?.addEventListener('click', watchSteps);
+  };
+  err = navigator.onLine ? 'Loading…' : 'Offline. Showing the last saved board.'; draw();
+  if (!navigator.onLine) return;
+  await sync.flush();
+  try {
+    b = await sync.groupBoard(g.id); err = '';
+    if (b.group && (b.group.name !== g.name || b.group.owner !== g.owner)) { Object.assign(g, b.group); await db.put('kv', groups, 'groups'); }
+  } catch (e) {
+    if (/not in this group|isn't valid/.test(e.message)) { await saveGroups(groups.filter((x) => x.id !== g.id)); toastSheet('Group removed', `You're no longer in ${esc(g.name)}.`, '<button class="btn wide" data-close>OK</button>'); $('#sheet [data-close]').addEventListener('click', () => { closeSheet(); renderFriends(); }); return; }
+    err = 'Couldn\'t refresh. Showing the last saved board.';
+  }
+  draw();
+}
+function groupHtml(g, tag, b, msg) {
+  const wk = b?.week ? parseYmd(b.week) : null;
   const days = wk ? Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); }) : [];
-  const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.id === me ? 'me' : ''}">
+  const ch = b?.challenge;
+  const unit = ch ? { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind] : '';
+  const chHtml = ch ? `<div class="note chal"><b>${esc(ch.title)}</b><small>${esc(Number(ch.target).toLocaleString())} ${unit} · ${esc(fmtDate(ch.start))} to ${esc(fmtDate(ch.end))}</small>
+      ${(b.people || []).slice().sort((x, y) => (y.progress || 0) - (x.progress || 0)).map((x) => {
+        const pc = Math.min(100, Math.round(((x.progress || 0) / ch.target) * 100));
+        return `<div class="cbar ${x.me ? 'me' : ''}"><span>${esc(x.name)}</span><i><em style="width:${pc}%"></em></i><span>${esc(Number(x.progress || 0).toLocaleString())}${pc >= 100 ? ' ✓' : ''}</span></div>`;
+      }).join('')}</div>` : '';
+  const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.me ? 'me' : ''}">
       <span class="lb-n">${i + 1}</span>
-      <span class="lb-name"><b>${esc(x.name)}${x.id === me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small></span>
+      <span class="lb-name"><b>${esc(x.name)}${x.me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small></span>
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
-  return `<p class="sub" style="margin-bottom:6px">${wk ? 'Week of ' + esc(fmtDate(b.week)) + ' · ' : ''}on track = 3+ active days</p>
+  return `<h2 class="g-title">${esc(g.name)}</h2>
+    <p class="sub" style="margin-bottom:6px">${tag && tag !== g.name ? `Your private label: ${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
+    ${chHtml}
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
-    ${rows || '<p class="empty">No one on the board yet. Share the app link with your friends.</p>'}
-    ${b?.at ? `<p class="kv">Updated ${esc(new Date(b.at).toLocaleString())}</p>` : ''}
-    <div class="row"><button class="btn small" id="watch">Connect Apple Watch</button><button class="btn small" id="leave">Leave the leaderboard</button></div>`;
+    ${rows || (b ? '<p class="empty">Just you so far. Invite your friends.</p>' : '')}
+    <p class="kv">On track = 3+ active days a week.${b?.at ? ' Updated ' + esc(new Date(b.at).toLocaleString()) : ''}</p>
+    <div class="row wrap">${g.owner ? '<button class="btn small primary" id="g-invite">Invite friends</button><button class="btn small" id="g-chal">' + (ch ? 'Change challenge' : 'Set a challenge') + '</button>' : ''}
+      <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">Connect Apple Watch</button></div>`;
 }
-async function leaveBoard() {
-  sync.member(state.profile.community.name, false);
-  state.profile = { ...state.profile, community: null }; await db.put('kv', state.profile, 'profile');
-  await sync.flush(); sync.setProfile(state.profile); renderFriends();
+function renderNoGroups() {
+  view.innerHTML = `<p class="lead">Get healthier as a team</p>
+    <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Each group has its own invite link, leaderboard and challenges, and groups never see each other.</p>
+    <button class="btn primary wide" id="g-new">Create a group</button>
+    <p class="kv" style="margin-top:14px">Got an invite? Open the link your friend sent you and you'll join their group.</p>`;
+  $('#g-new').addEventListener('click', () => createGroupSheet());
+}
+function renderJoin(code) {
+  const p = state.profile;
+  view.innerHTML = `<p class="lead">You're invited to a group</p>
+    <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>${SHARED_NOTE}
+    <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
+    <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
+  $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; renderFriends(); });
+  $('#gj').addEventListener('submit', async (e) => {
+    e.preventDefault(); const dn = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
+    if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
+    btn.disabled = true; btn.textContent = 'Joining…';
+    try {
+      const j = await sync.groupJoin(code, dn), groups = await myGroups();
+      await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
+      state.pendingJoin = null; fr.group = j.group.id; await shareActiveDays(); renderFriends();
+    } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
+  });
+}
+function createGroupSheet() {
+  const p = state.profile;
+  sheet(`<div class="sheet-head"><h2>New group</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="gc"><label>Group name (members see this)<span class="field"><input name="name" maxlength="30" placeholder="e.g. Saturday crew"></span></label>
+    <label>Private label (only on your phone, optional)<span class="field"><input name="tag" maxlength="30" placeholder="e.g. School friends"></span></label>
+    <label>Your name in this group<span class="field"><input name="dn" maxlength="24" value="${esc(p.community?.name || p.name || '')}"></span></label>
+    ${SHARED_NOTE}<p class="err" id="gc-err"></p><button class="btn primary wide">Create group</button></form>`);
+  $('#gc').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, btn = f.querySelector('.primary');
+    const name = f.name.value.trim(), dn = f.dn.value.trim(), tag = f.tag.value.trim();
+    if (!name || !dn) { $('#gc-err').textContent = 'Add a group name and your name.'; return; }
+    btn.disabled = true; btn.textContent = 'Creating…';
+    try {
+      const j = await sync.groupCreate(name, dn);
+      await saveGroups([...(await myGroups()), j.group]);
+      if (tag) await db.put('kv', { ...(await groupTags()), [j.group.id]: tag }, 'groupTags');
+      fr.group = j.group.id; await shareActiveDays(); closeSheet(true); go('friends'); inviteSheet(j.group);
+    } catch (er) { $('#gc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Create group'; }
+  });
+}
+function inviteSheet(g) {
+  const url = sync.inviteLink(g.id);
+  sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
+    <p>Send this link only to the people you want in this group. Anyone with it can join, so share it privately (not in a public post).</p>
+    <div class="codebox" id="inv-url">${esc(url)}</div>
+    <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share">Share link</button>' : ''}<button class="btn" id="inv-copy">Copy link</button></div>
+    <p class="kv">They open it on their phone, set up the app if they're new, and land in this group. They won't see your other groups.</p>`);
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Personal Coach', text: `Join my group "${g.name}" on Personal Coach and let's keep each other on track.`, url }).catch(() => {}));
+  $('#inv-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); $('#inv-copy').textContent = 'Copied'; } catch { $('#inv-copy').textContent = 'Copy failed'; } });
+}
+function challengeSheet(g, cur) {
+  const t = new Date(), end = new Date(); end.setDate(end.getDate() + 27);
+  const c = cur || { title: '', kind: 'days', target: 12, start: ymd(t), end: ymd(end) };
+  sheet(`<div class="sheet-head"><h2>Group challenge</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="ch"><label>Name<span class="field"><input name="title" maxlength="30" value="${esc(c.title)}" placeholder="e.g. 12 in December"></span></label>
+    <label>Count<span class="field"><select name="kind">
+      <option value="days" ${c.kind === 'days' ? 'selected' : ''}>Active days (workout or activity)</option>
+      <option value="workouts" ${c.kind === 'workouts' ? 'selected' : ''}>Workouts in the app</option>
+      <option value="steps" ${c.kind === 'steps' ? 'selected' : ''}>Steps (needs Apple Watch link)</option></select></span></label>
+    <label>Target<span class="field"><input name="target" type="number" inputmode="numeric" min="1" value="${esc(c.target)}"></span></label>
+    <div class="row"><label>Start<span class="field"><input name="start" type="date" value="${esc(c.start)}"></span></label><label>End<span class="field"><input name="end" type="date" value="${esc(c.end)}"></span></label></div>
+    <p class="err" id="ch-err"></p><button class="btn primary wide">Save challenge</button>${cur ? '<button type="button" class="btn wide" id="ch-del" style="margin-top:8px">End challenge</button>' : ''}</form>`);
+  const save = async (challenge) => {
+    try { await sync.groupEdit(g.id, { challenge }); closeSheet(true); renderFriends(); } catch (er) { $('#ch-err').textContent = er.message; }
+  };
+  $('#ch').addEventListener('submit', (e) => {
+    e.preventDefault(); const f = e.target;
+    save({ title: f.title.value.trim() || 'Challenge', kind: f.kind.value, target: Number(f.target.value), start: f.start.value, end: f.end.value });
+  });
+  $('#ch-del')?.addEventListener('click', () => save(null));
+}
+async function groupSettings(g, b) {
+  const tags = await groupTags();
+  const members = (b?.people || []).filter((x) => !x.me);
+  sheet(`<div class="sheet-head"><h2>${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="gs">
+    ${g.owner ? `<label>Group name (members see this)<span class="field"><input name="name" maxlength="30" value="${esc(g.name)}"></span></label>` : ''}
+    <label>Private label (only on your phone)<span class="field"><input name="tag" maxlength="30" value="${esc(tags[g.id] || '')}" placeholder="e.g. Tennis"></span></label>
+    <p class="err" id="gs-err"></p><button class="btn primary wide">Save</button></form>
+    ${g.owner && members.length ? `<h2>Members</h2>${members.map((x) => `<div class="row between"><span>${esc(x.name)}</span><button class="btn small" data-rm="${esc(x.id)}">Remove</button></div>`).join('')}` : ''}
+    <div class="row" style="margin-top:14px"><button class="btn small" id="gs-leave">${g.owner ? 'Leave and hide this group' : 'Leave this group'}</button></div>`);
+  $('#gs').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target;
+    try {
+      if (g.owner && f.name.value.trim() && f.name.value.trim() !== g.name) {
+        await sync.groupEdit(g.id, { name: f.name.value.trim() });
+        const list = await myGroups(); list.forEach((x) => { if (x.id === g.id) x.name = f.name.value.trim(); }); await db.put('kv', list, 'groups');
+      }
+      const t = await groupTags(); if (f.tag.value.trim()) t[g.id] = f.tag.value.trim(); else delete t[g.id];
+      await db.put('kv', t, 'groupTags'); closeSheet(true); renderFriends();
+    } catch (er) { $('#gs-err').textContent = er.message; }
+  });
+  $('#sheet-body').querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', async () => {
+    x.disabled = true;
+    try { await sync.groupRemove(g.id, x.dataset.rm); x.closest('.row').remove(); renderFriends(); } catch (er) { $('#gs-err').textContent = er.message; x.disabled = false; }
+  }));
+  $('#gs-leave').addEventListener('click', async () => {
+    try { await sync.groupLeave(g.id); } catch (er) { if (!/not in this group|isn't valid/.test(er.message)) { $('#gs-err').textContent = er.message; return; } }
+    await saveGroups((await myGroups()).filter((x) => x.id !== g.id)); fr.group = null; closeSheet(true); renderFriends();
+  });
 }
 
 /* ---------- Library: every exercise, plus your videos ---------- */
@@ -1017,7 +1155,7 @@ function drawReview(dots) {
     draft = null; stepI = 0; state.day = null; pastCache = null;
     if (account.enabled() && !(await account.get())) return drawCreateAccount(true);
     document.body.classList.remove('setup');
-    go('today');
+    go(state.pendingJoin ? 'friends' : 'today');
   });
 }
 

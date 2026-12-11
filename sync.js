@@ -81,3 +81,22 @@ export async function health() {
   await db.put('kv', { at: Date.now(), days: j.days }, 'health'); return j.days;
 }
 export const syncUrl = () => SYNC_URL;
+
+// Private groups. Each group has a secret invite code; people only ever see the groups they joined.
+async function gcall(action, extra = {}) {
+  if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
+  const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+export const groupCreate = (name, display_name) => gcall('group_create', { name, display_name });
+export const groupJoin = (group, display_name) => gcall('group_join', { group, display_name });
+export const groupLeave = (group) => gcall('group_leave', { group });
+export const groupEdit = (group, changes) => gcall('group_edit', { group, ...changes });
+export const groupRemove = (group, member) => gcall('group_remove', { group, member });
+export async function groupBoard(group) {
+  const j = await gcall('group_board', { group });
+  await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
+}
+export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
