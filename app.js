@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '24';
+export const APP_VERSION = '25';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -767,15 +767,24 @@ async function inboxNote() {
 const fr = { group: null };
 const myGroups = async () => (await db.get('kv', 'groups').catch(() => null)) || [];
 const groupTags = async () => (await db.get('kv', 'groupTags').catch(() => null)) || {};
+async function flushLeaves() {
+  const left = (await db.get('kv', 'leaving').catch(() => null)) || []; if (!left.length || !navigator.onLine) return;
+  const still = [];
+  for (const id of left) { try { await sync.groupLeave(id); } catch (er) { if (!/not in this group|isn't valid/.test(er.message)) still.push(id); } }
+  await db.put('kv', still, 'leaving');
+}
+addEventListener('online', () => flushLeaves());
 // The server is the source of truth for which groups you're in (a new phone or Home Screen app starts empty)
 let groupsSyncedAt = 0;
 async function refreshMyGroups(force) {
-  if (!sync.enabled() || !navigator.onLine || (!force && Date.now() - groupsSyncedAt < 60000)) return;
+  if (!sync.enabled() || !navigator.onLine || (!force && Date.now() - groupsSyncedAt < 60000)) return false;
+  groupsSyncedAt = Date.now(); await flushLeaves();
   try {
     const j = await sync.groupMine(); groupsSyncedAt = Date.now();
     if (!Array.isArray(j.groups)) return; // older script without this feature
+    const leaving = new Set((await db.get('kv', 'leaving').catch(() => null)) || []); j.groups = j.groups.filter((x) => !leaving.has(x.id));
     const local = await myGroups(), ids = (j.groups || []).map((g) => g.id).sort().join(), old = local.map((g) => g.id).sort().join();
-    if (ids !== old || JSON.stringify(j.groups) !== JSON.stringify(local)) await saveGroups(j.groups);
+    if (ids !== old || JSON.stringify(j.groups) !== JSON.stringify(local)) { await saveGroups(j.groups); return true; }
   } catch { /* offline or old script: keep the list on this phone */ }
 }
 async function saveGroups(list) {
@@ -797,8 +806,8 @@ let frToken = 0;
 async function renderFriends() {
   const token = ++frToken, live = () => token === frToken && state.tab === 'friends';
   if (!sync.enabled()) { view.innerHTML = '<p class="empty">Friends groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
-  await refreshMyGroups();
-  if (!live()) return;
+  // show what's on the phone straight away; if the server knows different, redraw
+  refreshMyGroups().then((changed) => { if (changed && token === frToken && state.tab === 'friends') renderFriends(); });
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
   if (pend && !groups.some((g) => g.id === pend)) return renderJoin(pend);
   state.pendingJoin = null;
@@ -1016,8 +1025,12 @@ async function groupSettings(g, b) {
     try { await sync.groupRemove(g.id, x.dataset.rm); x.closest('.row').remove(); renderFriends(); } catch (er) { $('#gs-err').textContent = er.message; x.disabled = false; }
   }));
   $('#gs-leave').addEventListener('click', async () => {
-    try { await sync.groupLeave(g.id); } catch (er) { if (!/not in this group|isn't valid/.test(er.message)) { $('#gs-err').textContent = er.message; return; } }
+    // instant: hide it now, tell the server in the background (and retry later if offline)
+    const left = (await db.get('kv', 'leaving').catch(() => null)) || [];
+    await db.put('kv', [...new Set([...left, g.id])], 'leaving');
     await saveGroups((await myGroups()).filter((x) => x.id !== g.id)); fr.group = null; closeSheet(true); renderFriends();
+    toast(`You left ${g.name}`); fun.buzz();
+    flushLeaves();
   });
 }
 
