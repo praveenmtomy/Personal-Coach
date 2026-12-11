@@ -118,7 +118,10 @@ const SWAPS = {
   shoulder: { 'half-kneeling-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'db-incline-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'lat-pulldown': ['seated-cable-row', 'chest-supported-row'], plank: ['dead-bug'] },
 };
 const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', true], 'goblet-box-squat': [10], 'hamstring-curl': [12], 'chest-press': [10],
-  'db-floor-press': [10], 'incline-push-up': [10], 'seated-cable-row': [12], 'chest-supported-row': [12], 'dead-bug': [6, 'reps', true], 'bird-dog': [5, 'reps', true] };
+  'db-floor-press': [10], 'incline-push-up': [10], 'seated-cable-row': [12], 'chest-supported-row': [12], 'dead-bug': [6, 'reps', true], 'bird-dog': [5, 'reps', true],
+  'bw-box-squat': [12], 'reverse-lunge': [8, 'reps', true], 'inverted-row': [8], 'db-row': [10, 'reps', true], plank: [30, 's'], 'side-plank-knees': [20, 's', true],
+  'curl-up': [8], 'db-rdl': [10], 'lat-pulldown': [10], 'half-kneeling-press': [8, 'reps', true], 'db-incline-press': [10], 'leg-press': [12],
+  'pallof-press': [10, 'reps', true], 'farmer-carry': [30, 'm'], 'suitcase-carry': [20, 'm', true] };
 const EQUIP_OK = { gym: null, dumbbells: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl'], bodyweight: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', 'db-floor-press', 'db-incline-press', 'db-row', 'db-rdl', 'half-kneeling-press', 'chest-supported-row', 'farmer-carry', 'suitcase-carry', 'goblet-box-squat'] };
 // Every 4 weeks, moves rotate to a similar variation (same muscles). Injury swaps and equipment still apply after.
 const VARIANTS = {
@@ -141,6 +144,16 @@ const START = [
   { walk: 20, sets: 2, days: 4, moves: { A: [['bw-box-squat', 10], ['incline-push-up', 8], ['glute-bridge', 12], ['bird-dog', 5, true]], B: [['step-up', 8, true], ['incline-push-up', 8], ['glute-bridge', 12], ['dead-bug', 5, true]], C: [['bw-box-squat', 12], ['incline-push-up', 10], ['bird-dog', 6, true], ['side-plank-knees', 15, true, 's']] } },
 ];
 export const START_WEEKS = 8;
+
+// Alternatives for the Swap button: same main muscle, sorted by least equipment, never one that's risky for a sore area
+const GEAR = ['Bodyweight', 'Dumbbell or kettlebell', 'Machine'];
+export function swapOptions(id, p = {}) {
+  const main = META[id]?.muscles?.[0]; if (!main) return [];
+  const risky = new Set((p.injuries || []).flatMap((a) => Object.keys(SWAPS[a] || {})));
+  const group = main === 'Glutes' ? ['Glutes', 'Legs'] : main === 'Legs' ? ['Legs', 'Glutes'] : [main];
+  return Object.keys(META).filter((x) => x !== id && x !== 'cat-cow' && x !== 'brisk-walk' && EXERCISES[x] && group.includes(META[x].muscles[0]) && !risky.has(x))
+    .sort((a, b) => GEAR.indexOf(META[a].equip) - GEAR.indexOf(META[b].equip));
+}
 function startPlan(p, week) {
   const stage = START[Math.min(2, Math.floor(week / 2) > 1 ? 2 : Math.floor(week / 2))];
   const injuries = p.injuries || [];
@@ -183,6 +196,8 @@ export function buildPlan(p, opt = {}) {
     for (let it of items) {
       let id = it.id;
       if (block) { const alts = [id, ...(VARIANTS[id] || [])]; const pick = alts[block % alts.length]; if (pick !== id) { it = { ...it, from: id }; id = pick; } }
+      // the person's own swap (e.g. no machine at home) wins over the rotation
+      const own = p.swaps?.[id]; if (own && EXERCISES[own]) { it = { ...it, from: it.from || id, swapped: id }; id = own; }
       for (const area of injuries) {
         const alt = SWAPS[area]?.[id];
         if (alt) id = alt.find((a) => !banned.includes(a) && !out.some((o) => o.id === a)) || id;

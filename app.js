@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, needsDoctor, STEP, META } from './plan.js';
+import { EXERCISES, buildPlan, needsDoctor, STEP, META, swapOptions } from './plan.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '20';
+export const APP_VERSION = '21';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -26,7 +26,8 @@ function blockInfo() {
   const days = Math.max(0, Math.floor((parseYmd(ymd()) - parseYmd(s)) / 864e5));
   return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28), weeks: Math.floor(days / 7) };
 }
-const makePlan = (p) => buildPlan(p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
+const homeToday = () => state.settings?.homeDay === ymd() && state.profile?.place !== 'bodyweight' && state.profile?.exp !== 'starting';
+const makePlan = (p) => buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
   const out = [];
   for (const k of Object.keys(to.days)) to.days[k].items.forEach((it, i) => { const was = from.days[k]?.items[i]?.id; if (was && was !== it.id) out.push([k, was, it.id]); });
@@ -109,7 +110,14 @@ async function renderToday() {
   } else {
     body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
   }
-  view.innerHTML = `${await heroHtml()}<div class="day-pick">${chips}</div>${await inboxNote()}${body}`;
+  const homeBtn = PROGRAM.beginner || state.profile.place === 'bodyweight' || !PROGRAM.days[state.day] ? ''
+    : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
+  view.innerHTML = `${await heroHtml()}<div class="day-pick">${chips}</div>${homeBtn}${await inboxNote()}${body}`;
+  $('#home-t')?.addEventListener('click', async () => {
+    state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
+    PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
+  });
+  view.querySelectorAll('[data-swap]').forEach((b) => b.addEventListener('click', () => swapSheet(planItem(b.dataset.swap))));
   $('#hero-go')?.addEventListener('click', () => {
     const k = autoDay(); state.day = PROGRAM.days[k] ? k : state.day; const it = PROGRAM.days[state.day]?.items.find((x) => !(state.session.log[x.id] || []).some((t) => t.done)) || PROGRAM.days[state.day]?.items[0];
     state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -131,6 +139,20 @@ async function renderToday() {
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
+}
+function swapSheet(it) {
+  const key = it.swapped || it.id, opts = swapOptions(key, state.profile).filter((x) => x !== it.id);
+  const gear = { Bodyweight: 'No equipment', 'Dumbbell or kettlebell': 'Dumbbell or kettlebell', Machine: 'Gym machine' };
+  sheet(`<div class="sheet-head"><h2>Swap ${esc(EXERCISES[it.id].name)}</h2><button class="btn small" data-close>Close</button></div>
+    <p class="kv">Same muscles, sorted by the least equipment. ${state.profile.injuries?.length ? 'Moves that are hard on your ' + esc(state.profile.injuries.join(', ')) + ' are left out. ' : ''}Your pick is used every time this move comes up.</p>
+    ${it.swapped ? `<button class="sw-opt orig" data-pick="${esc(key)}"><span class="ex-thumb">${demoImg(key)}</span><span><b>Back to ${esc(EXERCISES[key].name)}</b><small>The original move</small></span></button>` : ''}
+    ${opts.map((x) => `<button class="sw-opt" data-pick="${esc(x)}"><span class="ex-thumb">${demoImg(x)}</span><span><b>${esc(EXERCISES[x].name)}</b><small>${esc(gear[META[x].equip] || META[x].equip)} · ${esc(META[x].muscles.join(', '))}</small></span></button>`).join('')}`);
+  $('#sheet-body').querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', async () => {
+    const swaps = { ...(state.profile.swaps || {}) };
+    if (b.dataset.pick === key) delete swaps[key]; else swaps[key] = b.dataset.pick;
+    state.profile = { ...state.profile, swaps }; await db.put('kv', state.profile, 'profile');
+    PROGRAM = state.plan = makePlan(state.profile); state.open = b.dataset.pick; closeSheet(true); renderToday();
+  }));
 }
 function planItem(id) {
   const d = PROGRAM.days[state.day];
@@ -165,7 +187,8 @@ function exCard(it) {
         <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
       </div>`).join('')}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
-      <button class="btn" data-addset="${it.id}">+ Set</button></div>
+      <button class="btn" data-addset="${it.id}">+ Set</button>${PROGRAM.beginner || !state.day || !PROGRAM.days[state.day] ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
+      ${it.swapped ? `<p class="kv">Swapped in for ${esc(EXERCISES[it.swapped]?.name || '')}.</p>` : ''}
       <textarea class="ta" data-exnote="${it.id}" rows="2" placeholder="Note for this exercise: seat height, weight to try next time, how it felt…" aria-label="Exercise note">${esc(state.session.exNotes?.[it.id] || '')}</textarea>
     </div>` : ''}
   </article>`;

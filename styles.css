@@ -283,3 +283,7 @@ button.feed-i.photo{width:100%;text-align:left;background:none;border:0;border-b
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 .seg.theme{grid-template-columns:repeat(3,1fr)}
 .brand{display:flex;align-items:center;gap:14px;margin:6px 0 14px}.brand img{border-radius:15px}.brand b{display:block;font:700 2.4rem/1 var(--head);letter-spacing:.5px}.brand span{color:var(--mute)}
+.home-t{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:0 0 12px;color:inherit}
+.home-t>span:first-child{font-size:1.6rem}.home-t b{display:block}.home-t small{color:var(--mute)}.home-t.on{border:2px solid var(--teal);background:color-mix(in srgb,var(--teal) 10%,var(--card))}
+.sw-opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;margin:0 0 8px;color:inherit}
+.sw-opt b{display:block}.sw-opt small{color:var(--mute)}.sw-opt.orig{border-color:var(--teal)}
