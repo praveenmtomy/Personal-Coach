@@ -137,7 +137,19 @@ function groupBoard(group, members, me) {
       photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me) });
   });
   feed.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
-  return { ok: true, week: thisWeek, today, people, challenge: ch, feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
+  // Weekly recap: on Sunday it covers this week, Monday to Wednesday it covers last week
+  const dow = new Date(today + 'T12:00:00').getDay(), recapWeek = dow === 0 ? thisWeek : (dow >= 1 && dow <= 3 ? weeksBack(1) : '');
+  let recap = null;
+  if (recapWeek) {
+    const prev = (() => { const x = new Date(recapWeek + 'T12:00:00'); x.setDate(x.getDate() - 7); return fmt(x); })();
+    const rows = members.map((m) => { const w = byPerson[String(m.person_id)] || {}; return { name: m.display_name, n: size(w[recapWeek]), before: size(w[prev]) }; });
+    const total = rows.reduce((t, r) => t + r.n, 0), top = rows.slice().sort((x, y) => y.n - x.n)[0];
+    const imp = rows.map((r) => ({ name: r.name, d: r.n - r.before })).sort((x, y) => y.d - x.d)[0];
+    const onTrack = rows.filter((r) => r.n >= 3).length;
+    recap = { week: recapWeek, thisWeek: recapWeek === thisWeek, total, onTrack, members: rows.length,
+      top: top && top.n ? { name: top.name, n: top.n } : null, improved: imp && imp.d > 0 ? { name: imp.name, d: imp.d } : null };
+  }
+  return { ok: true, week: thisWeek, today, people, challenge: ch, recap, feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
 function parseChallenge(v) {
   try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }

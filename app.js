@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '15';
+export const APP_VERSION = '16';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -115,6 +115,7 @@ async function renderToday() {
     state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   });
   $('#hero-log')?.addEventListener('click', () => go('history'));
+  view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
   $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
   refreshInbox();
@@ -551,7 +552,29 @@ async function heroHtml() {
   const btn = doneToday ? '<button class="btn wide" id="hero-log">Log a walk or activity</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
-    <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p>${st.streak ? `<p class="hero-s">🔥 ${st.streak}-week streak</p>` : ''}</div></section>${btn}`;
+    <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
+    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${btn}
+    <div class="quick"><p class="hero-k">Quick log for today</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
+}
+const QUICK = [['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+async function quickLog(i) {
+  const [e, what, mins] = QUICK[i], d = ymd();
+  const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
+  rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
+  await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
+  const idx = rec.extra.length - 1;
+  toast(`${e} ${what} logged · ${mins} min`, [['Change', async () => {
+    const v = prompt('Minutes', String(mins)); const n = Math.round(+v);
+    if (n > 0 && n < 600) { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra[idx].mins = n; await db.put('kv', r, dayKey(d)); sync.day(r); } }
+  }], ['Undo', async () => { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); renderToday(); } }]]);
+  badgeCheckQuiet(); renderToday();
+}
+let toastT = 0;
+function toast(text, actions = []) {
+  let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
+  t.innerHTML = `<span>${esc(text)}</span>${actions.map(([l], i) => `<button data-ta="${i}">${esc(l)}</button>`).join('')}`;
+  t.querySelectorAll('[data-ta]').forEach((b) => b.addEventListener('click', () => { t.classList.remove('on'); actions[b.dataset.ta][1](); }));
+  t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 6000);
 }
 async function celebrate() {
   fun.confetti(); fun.buzz([20, 40, 20]);
@@ -700,6 +723,7 @@ async function renderFriends() {
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { fr.group = x.dataset.g; renderFriends(); }));
     $('#g-new').addEventListener('click', () => createGroupSheet());
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
+    $('#g-invite2')?.addEventListener('click', () => inviteSheet(g));
     $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     $('#watch')?.addEventListener('click', watchSteps);
@@ -746,11 +770,20 @@ function groupHtml(g, tag, b, msg) {
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
     ${chHtml}
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
-    ${rows || (b ? '<p class="empty">Just you so far. Invite your friends.</p>' : '')}
+    ${recapHtml(b)}
+    ${rows}
+    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><div class="big-emoji">👋</div><h3>Invite your first friend</h3><p>Groups are more fun together. Send the link to the people you want here.</p>${g.owner ? '<button class="btn primary wide" id="g-invite2">Invite friends</button>' : ''}</div>` : ''}
     <p class="kv">On track = 3+ active days a week.${b?.at ? ' Updated ' + esc(new Date(b.at).toLocaleString()) : ''}</p>
     ${feedHtml(b)}
     <div class="row wrap">${g.owner ? '<button class="btn small primary" id="g-invite">Invite friends</button><button class="btn small" id="g-chal">' + (ch ? 'Change challenge' : 'Set a challenge') + '</button>' : ''}
       <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">Connect Apple Watch</button></div>`;
+}
+function recapHtml(b) {
+  const r = b?.recap; if (!r || r.members < 2) return '';
+  return `<div class="recap"><p class="hero-k">${r.thisWeek ? 'This week' : 'Last week'} together</p>
+    <div class="recap-row"><div><b>${esc(r.total)}</b><small>active days</small></div><div><b>${esc(r.onTrack)}/${esc(r.members)}</b><small>on track</small></div></div>
+    ${r.top ? `<p>🏆 Top effort: <b>${esc(r.top.name)}</b>, ${esc(r.top.n)} day${r.top.n > 1 ? 's' : ''}</p>` : ''}
+    ${r.improved ? `<p>📈 Most improved: <b>${esc(r.improved.name)}</b>, +${esc(r.improved.d)} day${r.improved.d > 1 ? 's' : ''}</p>` : ''}</div>`;
 }
 function cheerBtn(x) {
   if (x.me) return '';
