@@ -85,6 +85,14 @@ export async function board() {
   await db.put('kv', { at: Date.now(), ...j }, 'board'); return j;
 }
 // Apple Watch / Apple Health days sent by the person's iPhone Shortcut
+// How many people use Fitkin (counts only), cached for a few hours
+export async function stats() {
+  const c = await db.get('kv', 'stats').catch(() => null);
+  if (c?.people && Date.now() - c.at < 3600e3) return c;
+  if (!enabled() || !navigator.onLine) return c;
+  try { const j = await (await fetch(SYNC_URL + '?action=stats')).json(); if (j.ok) { const v = { at: Date.now(), people: j.people, active7: j.active7, groups: j.groups }; await db.put('kv', v, 'stats'); return v; } } catch { /* offline */ }
+  return c;
+}
 export async function health() {
   const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'health');

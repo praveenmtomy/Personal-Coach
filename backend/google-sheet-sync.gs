@@ -116,10 +116,18 @@ function buildUsers() {
   if (rows.length) sh.getRange(5, 1, rows.length, head.length).setValues(rows);
   sh.setFrozenRows(4); sh.autoResizeColumns(1, head.length);
   if (today) sh.getRange(3, 1).setValue('Rebuilt automatically every 10 minutes while people use the app. Menu: Fitkin → Refresh Users tab.').setFontColor('#8a9a95').setFontStyle('italic');
+  // counts only (no names) for the app's "people on Fitkin" line
+  PropertiesService.getScriptProperties().setProperty('stats', JSON.stringify({ people: list.length, active7, groups: Object.keys(groupName).length, at: Date.now() }));
   return { ok: true, people: list.length };
+}
+function publicStats() {
+  let st = null; try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty('stats') || 'null'); } catch (e) { st = null; }
+  if (!st || Date.now() - st.at > 3600e3) { const lock = LockService.getScriptLock(); if (lock.tryLock(5000)) { try { buildUsers(); } finally { lock.releaseLock(); } } try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty('stats') || 'null'); } catch (e) { st = null; } }
+  return st ? { ok: true, people: st.people, active7: st.active7, groups: st.groups || 0 } : { ok: false };
 }
 function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
+  if (e && e.parameter && e.parameter.action === 'stats') return out(publicStats());
   if (e && e.parameter && e.parameter.action === 'health' && e.parameter.person) return out(healthFor(e.parameter.person));
   return out({ ok: true, app: 'personal-coach-sync' });
 }

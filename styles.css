@@ -315,3 +315,4 @@ button.feed-i.photo{width:100%;text-align:left;background:none;border:0;border-b
 .ch-count{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.55);color:#fff;border-radius:999px;padding:4px 10px;font-weight:700}.ch-count.on{background:var(--mag)}
 .ch-pv .ch-pic,.ch-pv .ch-vid{width:120px;margin:0}
 body.kb .tabs{display:none}body.kb #toast{bottom:12px}
+.ppl{display:none;margin:4px 0 10px;font-weight:600;color:var(--teal-ink);font-size:.95rem}.ppl.on{display:block}

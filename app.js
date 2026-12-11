@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '27';
+export const APP_VERSION = '28';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -944,7 +944,7 @@ async function renderFriends() {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
     document.documentElement.style.setProperty('--top-h', ($('.top')?.offsetHeight || 64) + 'px');
     const sc = $('.g-switch')?.scrollLeft || 0;
-    view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`;
+    view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`; fillPeople();
     $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
     $('#g-new').addEventListener('click', () => createGroupSheet());
@@ -1000,7 +1000,7 @@ function groupHtml(g, tag, b, msg) {
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
   return `<div class="row g-top"><button class="btn primary" id="g-photo">📸 Post a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button><button class="btn" id="g-me">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My picture</button></div>
-    <h2 class="g-title">${esc(g.name)}</h2>
+    <p class="ppl"></p><h2 class="g-title">${esc(g.name)}</h2>
     <p class="sub" style="margin-bottom:6px">${tag && tag !== g.name ? `Your private label: ${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
     ${chHtml}
@@ -1044,6 +1044,13 @@ function cheerNoteSheet(g, who, sent, done) {
   $('#sheet-body').querySelectorAll('[data-pick]').forEach((c) => c.addEventListener('click', () => send(c.dataset.pick)));
   $('#hff').addEventListener('submit', (e) => { e.preventDefault(); send(e.target.t.value); });
 }
+// "People on Fitkin": counts only, never names
+async function fillPeople() {
+  const st = await sync.stats().catch(() => null); if (!st?.people) return;
+  const n = (x, one, many) => `${Number(x).toLocaleString()} ${x === 1 ? one : many}`;
+  const t = `💚 ${n(st.people, 'person', 'people')} on Fitkin${st.groups ? ` · ${n(st.groups, 'group', 'groups')}` : ''}${st.active7 ? ` · ${n(st.active7, 'active this week', 'active this week')}` : ''}`;
+  document.querySelectorAll('.ppl').forEach((el) => { el.textContent = t; el.classList.add('on'); });
+}
 function feedHtml(b) {
   const f = b?.feed || []; if (!f.length) return '';
   const label = (d) => { const n = Math.round((parseYmd(b.today || ymd()) - parseYmd(d)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }); };
@@ -1058,7 +1065,8 @@ function feedHtml(b) {
   return `<h2>This week in the group</h2><div class="feed">${out}</div>`;
 }
 function renderNoGroups() {
-  view.innerHTML = `<p class="lead">Get healthier as a team</p>
+  setTimeout(fillPeople, 0);
+  view.innerHTML = `<p class="ppl"></p><p class="lead">Get healthier as a team</p>
     <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Each group has its own invite link, leaderboard and challenges, and groups never see each other.</p>
     <button class="btn primary wide" id="g-new">Create a group</button>
     <button class="btn wide" id="g-code" style="margin-top:10px">Join with an invite code</button>
@@ -1068,7 +1076,8 @@ function renderNoGroups() {
 }
 function renderJoin(code) {
   const p = state.profile;
-  view.innerHTML = `<p class="lead">You're invited to a group</p>
+  setTimeout(fillPeople, 0);
+  view.innerHTML = `<p class="ppl"></p><p class="lead">You're invited to a group</p>
     <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
     ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Friends and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
