@@ -281,3 +281,4 @@ button.feed-i.photo{width:100%;text-align:left;background:none;border:0;border-b
 .recap p{margin:4px 0}.recap-row{display:flex;gap:24px;margin:4px 0 6px}.recap-row b{display:block;font-family:var(--head);font-size:2rem;line-height:1}.recap-row small{color:var(--mute)}
 @media (prefers-contrast: more){:root{--mute:light-dark(#333,#ccc);--line:light-dark(#999,#666)}}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+.seg.theme{grid-template-columns:repeat(3,1fr)}

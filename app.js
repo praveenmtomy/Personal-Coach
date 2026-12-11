@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '16';
+export const APP_VERSION = '17';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -510,6 +510,13 @@ async function renderDay(d, x) {
 
 /* ---------- Apple Watch via an iPhone Shortcut ---------- */
 function watchSteps() {
+  if (ANDROID) {
+    sheet(`<div class="sheet-head"><h2>Watches on Android</h2><button class="btn small" data-close>Close</button></div>
+      <p>Android watches (Samsung, Pixel, Garmin and others) keep your activity in the phone's health app, and a web app like this one isn't allowed to read it yet.</p>
+      <p>The easy way: after a walk, run or game, tap it under <b>Quick log</b> on the Today screen. One tap, and it counts for your streak and your groups.</p>
+      <button class="btn primary wide" data-close>Got it</button>`);
+    return;
+  }
   const code = sync.myId(), url = sync.syncUrl();
   sheet(`<div class="sheet-head"><h2>Connect Apple Watch</h2><button class="btn small" data-close>Close</button></div>
     <p>An iPhone Shortcut sends your daily steps, exercise minutes and workouts from Apple Health to the app each night. Only those three numbers are sent. Turn it off any time by deleting the automation.</p>
@@ -537,6 +544,29 @@ function watchSteps() {
   $('#wcopy').addEventListener('click', copy('#wcode', '#wcopy'));
   $('#ucopy').addEventListener('click', copy('#wurl', '#ucopy'));
 }
+
+const ANDROID = /Android/i.test(navigator.userAgent), IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const WATCH = ANDROID ? 'Connect a watch' : 'Connect Apple Watch';
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+function installHtml() {
+  if (STANDALONE) return '';
+  if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add Personal Coach to your home screen</button>';
+  if (IOS) return '<h2>Install</h2><p class="kv">In Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens full screen like an app and works offline.</p>';
+  if (ANDROID) return '<h2>Install</h2><p class="kv">In Chrome, tap the ⋮ menu, then <b>Add to Home screen</b> (or <b>Install app</b>). It then opens full screen like an app and works offline.</p>';
+  return '';
+}
+
+/* ---------- Day / Night theme ---------- */
+const theme = () => { try { return localStorage.getItem('theme') || 'auto'; } catch { return 'auto'; } };
+function setTheme(t) {
+  try { if (t === 'auto') localStorage.removeItem('theme'); else localStorage.setItem('theme', t); } catch { /* private mode */ }
+  document.documentElement.style.colorScheme = t === 'auto' ? '' : t;
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0c1a17' : '#f4f3ee');
+}
+setTheme(theme());
 
 /* ---------- Today hero: weekly ring, streak, one big button ---------- */
 const weeklyTarget = () => Math.max(2, Math.min(5, Object.keys(PROGRAM.days).length || state.profile?.days || 3));
@@ -715,13 +745,14 @@ async function renderFriends() {
   if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
   const g = groups.find((x) => x.id === fr.group);
   const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}">${esc(tags[x.id] || x.name)}</button>`).join('')
-    + '<button class="chip" id="g-new">+ New group</button>';
+    + '<button class="chip" id="g-new">+ New group</button><button class="chip" id="g-code">Join with code</button>';
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
   const draw = () => {
     if (state.tab !== 'friends') return;
     view.innerHTML = `<div class="day-pick">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`;
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { fr.group = x.dataset.g; renderFriends(); }));
     $('#g-new').addEventListener('click', () => createGroupSheet());
+    $('#g-code').addEventListener('click', joinCodeSheet);
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
     $('#g-invite2')?.addEventListener('click', () => inviteSheet(g));
     $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
@@ -776,7 +807,7 @@ function groupHtml(g, tag, b, msg) {
     <p class="kv">On track = 3+ active days a week.${b?.at ? ' Updated ' + esc(new Date(b.at).toLocaleString()) : ''}</p>
     ${feedHtml(b)}
     <div class="row wrap">${g.owner ? '<button class="btn small primary" id="g-invite">Invite friends</button><button class="btn small" id="g-chal">' + (ch ? 'Change challenge' : 'Set a challenge') + '</button>' : ''}
-      <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">Connect Apple Watch</button></div>`;
+      <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">${WATCH}</button></div>`;
 }
 function recapHtml(b) {
   const r = b?.recap; if (!r || r.members < 2) return '';
@@ -808,8 +839,10 @@ function renderNoGroups() {
   view.innerHTML = `<p class="lead">Get healthier as a team</p>
     <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Each group has its own invite link, leaderboard and challenges, and groups never see each other.</p>
     <button class="btn primary wide" id="g-new">Create a group</button>
-    <p class="kv" style="margin-top:14px">Got an invite? Open the link your friend sent you and you'll join their group.</p>`;
+    <button class="btn wide" id="g-code" style="margin-top:10px">Join with an invite code</button>
+    <p class="kv" style="margin-top:10px">Got an invite link? Open it on this phone and you'll join their group.</p>`;
   $('#g-new').addEventListener('click', () => createGroupSheet());
+  $('#g-code').addEventListener('click', joinCodeSheet);
 }
 function renderJoin(code) {
   const p = state.profile;
@@ -827,6 +860,16 @@ function renderJoin(code) {
       await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
       state.pendingJoin = null; fr.group = j.group.id; await shareActiveDays(); renderFriends();
     } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
+  });
+}
+function joinCodeSheet() {
+  sheet(`<div class="sheet-head"><h2>Join a group</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="jc"><label>Invite code<span class="field"><input name="c" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="e.g. k7m2qp9xbc"></span></label>
+    <p class="kv">It's the last part of the invite link, after <b>join=</b>. You can also paste the whole link.</p><p class="err" id="jc-err"></p><button class="btn primary wide">Next</button></form>`);
+  $('#jc').addEventListener('submit', (e) => {
+    e.preventDefault(); const v = e.target.c.value.trim(), m = v.match(/join=([a-z0-9]+)/i), code = (m ? m[1] : v).toLowerCase();
+    if (!/^[a-z0-9]{6,20}$/.test(code)) { $('#jc-err').textContent = 'That doesn\'t look like an invite code.'; return; }
+    state.pendingJoin = code; closeSheet(true); renderFriends();
   });
 }
 function createGroupSheet() {
@@ -854,9 +897,10 @@ function inviteSheet(g) {
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
     <p>Send this link only to the people you want in this group. Anyone with it can join, so share it privately (not in a public post).</p>
     <div class="codebox" id="inv-url">${esc(url)}</div>
+    <p class="kv">Invite code: <b class="code">${esc(g.id)}</b>. If someone already has the app on their home screen, they can tap <b>Join with code</b> in Friends and type it in.</p>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share">Share link</button>' : ''}<button class="btn" id="inv-copy">Copy link</button></div>
     <p class="kv">They open it on their phone, set up the app if they're new, and land in this group. They won't see your other groups.</p>`);
-  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Personal Coach', text: `Join my group "${g.name}" on Personal Coach and let's keep each other on track.`, url }).catch(() => {}));
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Personal Coach', text: `Join my group "${g.name}" on Personal Coach and let's keep each other on track. Already have the app? Friends → Join with code: ${g.id}`, url }).catch(() => {}));
   $('#inv-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); $('#inv-copy').textContent = 'Copied'; } catch { $('#inv-copy').textContent = 'Copy failed'; } });
 }
 function challengeSheet(g, cur) {
@@ -867,7 +911,7 @@ function challengeSheet(g, cur) {
     <label>Count<span class="field"><select name="kind">
       <option value="days" ${c.kind === 'days' ? 'selected' : ''}>Active days (workout or activity)</option>
       <option value="workouts" ${c.kind === 'workouts' ? 'selected' : ''}>Workouts in the app</option>
-      <option value="steps" ${c.kind === 'steps' ? 'selected' : ''}>Steps (needs Apple Watch link)</option></select></span></label>
+      <option value="steps" ${c.kind === 'steps' ? 'selected' : ''}>Steps (needs the iPhone watch link)</option></select></span></label>
     <label>Target<span class="field"><input name="target" type="number" inputmode="numeric" min="1" value="${esc(c.target)}"></span></label>
     <div class="row"><label>Start<span class="field"><input name="start" type="date" value="${esc(c.start)}"></span></label><label>End<span class="field"><input name="end" type="date" value="${esc(c.end)}"></span></label></div>
     <p class="err" id="ch-err"></p><button class="btn primary wide">Save challenge</button>${cur ? '<button type="button" class="btn wide" id="ch-del" style="margin-top:8px">End challenge</button>' : ''}</form>`);
@@ -1051,7 +1095,7 @@ async function openRecorder(exId) {
   hint('Starting camera…');
   try { await startCam(); } catch (e) {
     closeRecorder(); pendingEx = exId;
-    toastSheet('Camera not available', `The app couldn't open the camera (${esc(e.message || e.name)}). Allow camera access for this site in Settings › Safari › Camera, or record with your camera app instead.`,
+    toastSheet('Camera not available', `The app couldn't open the camera (${esc(e.message || e.name)}). ${ANDROID ? 'Tap the icon left of the address bar in Chrome, allow Camera, then try again' : 'Allow camera access for this site in Settings › Safari › Camera'}, or record with your camera app instead.`,
       `<button class="btn primary wide" id="usecam">Use camera app</button>`);
     $('#usecam').addEventListener('click', () => { closeSheet(); pickFile(true); });
     return;
@@ -1439,17 +1483,25 @@ function openSettings() {
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
       <p class="kv" id="syncst"></p>
-      <button class="btn wide" id="watchset">Connect Apple Watch</button>` : ''}
+      <button class="btn wide" id="watchset">${WATCH}</button>` : ''}
     ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
     <h2>Your data</h2>
     <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
+    <h2>Look</h2>
+    <div class="seg theme" role="radiogroup" aria-label="Theme">${[['auto', 'Automatic'], ['light', '☀️ Day'], ['dark', '🌙 Night']].map(([k, l]) => `<button role="radio" aria-checked="${theme() === k}" class="${theme() === k ? 'on' : ''}" data-theme="${k}">${l}</button>`).join('')}</div>
+    <p class="kv">Automatic follows your phone's light or dark setting.</p>
+    ${installHtml()}
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
   $('#delme').addEventListener('click', deleteEverything);
+  $('#sheet-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
+    setTheme(b.dataset.theme); $('#sheet-body').querySelectorAll('[data-theme]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+  }));
   $('#avset')?.addEventListener('click', avatarSheet);
+  $('#inst')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; if (!e) return; e.prompt(); await e.userChoice.catch(() => null); closeSheet(true); });
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
