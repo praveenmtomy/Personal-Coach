@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '18';
+export const APP_VERSION = '19';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -421,7 +421,7 @@ function drawChart(el, ws, g1, g2) {
 }
 
 /* ---------- History: calendar, notes and extra activities ---------- */
-const ACTIVITIES = ['Walk', 'Run', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Other'];
+const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null;
 async function renderHistory() {
@@ -586,7 +586,7 @@ async function heroHtml() {
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${btn}
     <div class="quick"><p class="hero-k">Quick log for today</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i) {
   const [e, what, mins] = QUICK[i], d = ymd();
   const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
