@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '23';
+export const APP_VERSION = '24';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -689,10 +689,13 @@ async function photoSheet() {
     sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
       ${img ? `<img class="ph-prev" src="${img}" alt="">` : '<label class="ph-pick">📸<span>Take or choose a photo</span><input type="file" id="ph-file" accept="image/*" hidden></label>'}
       <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
-      <p class="lbl">Share with</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+      <p class="lbl">Share with</p>${groups.length > 1 ? '<label class="check"><input type="checkbox" id="ph-all" checked> <span><b>All my groups</b></span></label>' : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <div class="note">Only the groups you tick can see it, inside the app. It's deleted after 7 days, and you can delete it sooner. It's stored privately in the app's Google Sheet, never public. Friends could still take a screenshot, so share what you're happy with.</div>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
     $('#ph-file')?.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } });
+    const all = $('#ph-all'), boxes = [...$('#phf').querySelectorAll('[name=g]')];
+    all?.addEventListener('change', () => boxes.forEach((x) => { x.checked = all.checked; }));
+    boxes.forEach((x) => x.addEventListener('change', () => { if (all) all.checked = boxes.every((y) => y.checked); }));
     $('#phf').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target, gs = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value), btn = f.querySelector('.primary');
       if (!gs.length) { $('#ph-err').textContent = 'Pick at least one group.'; return; }
@@ -703,16 +706,36 @@ async function photoSheet() {
   };
   draw();
 }
-async function viewPhoto(key, mine, caption, name) {
-  sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`);
-  try {
-    const j = await sync.photoGet(key);
-    sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div>
-      <img class="ph-view" src="${j.image}" alt="" draggable="false">${caption ? `<p>${esc(caption)}</p>` : ''}
-      ${mine ? '<button class="btn danger wide" id="ph-del">Delete photo</button>' : ''}`);
+const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
+async function viewPhoto(key, mine, caption, name, group) {
+  sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`, () => renderFriends());
+  let j, q = Promise.resolve(); // send reactions and comments one after another, in order
+  const later = (fn) => (q = q.then(fn).catch((er) => toast(er.message)));
+  const draw = () => {
+    const cm = (j.comments || []).map((c) => `<div class="cm ${c.mine ? 'me' : ''}"><b>${esc(c.name)}</b> ${esc(c.text)}</div>`).join('');
+    $('#sheet-body').innerHTML = `<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div>
+      <img class="ph-view" src="${j.image}" alt="" draggable="false">${caption ? `<p class="ph-cap">${esc(caption)}</p>` : ''}
+      <div class="reacts">${REACTS.map((e) => `<button class="rx ${(j.mine || []).includes(e) ? 'on' : ''}" data-rx="${e}" aria-pressed="${(j.mine || []).includes(e)}">${e}${j.reacts?.[e] ? `<small>${j.reacts[e]}</small>` : ''}</button>`).join('')}</div>
+      <div class="cms">${cm || '<p class="kv">No comments yet. Say something nice!</p>'}</div>
+      <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment"><button class="btn primary small">Send</button></form>
+      ${mine ? '<button class="btn danger wide" id="ph-del" style="margin-top:10px">Delete photo</button>' : ''}`;
+    $('#sheet-body').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
     $('.ph-view').addEventListener('contextmenu', (e) => e.preventDefault());
-    $('#ph-del')?.addEventListener('click', async () => { try { await sync.photoDelete(key); closeSheet(true); renderFriends(); } catch (er) { toastSheet('Couldn\'t delete', esc(er.message), '<button class="btn wide" data-close>OK</button>'); } });
-  } catch (er) { $('#sheet-body .kv').textContent = er.message; }
+    $('#sheet-body').querySelectorAll('[data-rx]').forEach((b) => b.addEventListener('click', async () => {
+      const e = b.dataset.rx, on = (j.mine || []).includes(e);
+      j.mine = on ? j.mine.filter((x) => x !== e) : [...(j.mine || []), e]; j.reacts = { ...j.reacts, [e]: Math.max(0, (j.reacts?.[e] || 0) + (on ? -1 : 1)) };
+      fun.buzz(); draw();
+      later(() => sync.photoReact(key, group, e));
+    }));
+    $('#cmf').addEventListener('submit', async (ev) => {
+      ev.preventDefault(); const t = ev.target.t.value.trim(); if (!t) return;
+      ev.target.querySelector('button').disabled = true;
+      j.comments = [...(j.comments || []), { name: 'You', text: t, mine: true }]; draw();
+      later(async () => { await sync.photoComment(key, group, t); j = { ...j, ...(await sync.photoGet(key, group)) }; if ($('#cmf')) draw(); });
+    });
+    $('#ph-del')?.addEventListener('click', async () => { try { await sync.photoDelete(key); closeSheet(); } catch (er) { toast(er.message); } });
+  };
+  try { j = await sync.photoGet(key, group); draw(); } catch (er) { $('#sheet-body .kv').textContent = er.message; }
 }
 
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
@@ -770,22 +793,28 @@ async function shareActiveDays() {
 }
 const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display name you pick for it, which days you trained, the name of any activity you log (like "Tennis"), high-fives, and Apple Watch steps if you connect it. Never your weight, measurements, lifts, notes or health answers. Each group is separate: no one sees your other groups. <a href="#" data-privacy>Privacy details</a></div>`;
 
+let frToken = 0;
 async function renderFriends() {
+  const token = ++frToken, live = () => token === frToken && state.tab === 'friends';
   if (!sync.enabled()) { view.innerHTML = '<p class="empty">Friends groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
   await refreshMyGroups();
+  if (!live()) return;
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
   if (pend && !groups.some((g) => g.id === pend)) return renderJoin(pend);
   state.pendingJoin = null;
   if (!groups.length) return renderNoGroups();
   if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
   const g = groups.find((x) => x.id === fr.group);
-  const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}">${esc(tags[x.id] || x.name)}</button>`).join('')
-    + '<button class="chip" id="g-new">+ New group</button><button class="chip" id="g-code">Join with code</button>';
+  const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}" aria-pressed="${x.id === g.id}">${esc(tags[x.id] || x.name)}</button>`).join('')
+    + '<button class="chip ghost" id="g-new">+ New</button><button class="chip ghost" id="g-code">Join with code</button>';
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
   const draw = () => {
-    if (state.tab !== 'friends') return;
-    view.innerHTML = `<div class="day-pick">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`;
-    view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { fr.group = x.dataset.g; renderFriends(); }));
+    if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
+    document.documentElement.style.setProperty('--top-h', ($('.top')?.offsetHeight || 64) + 'px');
+    const sc = $('.g-switch')?.scrollLeft || 0;
+    view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`;
+    $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
     $('#g-new').addEventListener('click', () => createGroupSheet());
     $('#g-code').addEventListener('click', joinCodeSheet);
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
@@ -793,7 +822,7 @@ async function renderFriends() {
     $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     $('#watch')?.addEventListener('click', watchSteps);
-    view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name)));
+    view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name, g.id)));
     $('#g-photo')?.addEventListener('click', () => photoSheet());
     $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
@@ -806,6 +835,7 @@ async function renderFriends() {
   err = navigator.onLine ? 'Loading…' : 'Offline. Showing the last saved board.'; draw();
   if (!navigator.onLine) return;
   await sync.flush();
+  if (!live()) return;
   try {
     b = await sync.groupBoard(g.id); err = '';
     if (b.group && (b.group.name !== g.name || b.group.owner !== g.owner)) { Object.assign(g, b.group); await db.put('kv', groups, 'groups'); }
@@ -865,7 +895,7 @@ function feedHtml(b) {
     const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
     const av = (b.people || []).find((pp) => pp.id === x.who)?.avatar;
     out += x.kind === 'photo'
-      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}</span><em>View ▸</em></button>`
+      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}${Object.keys(x.reacts || {}).length || x.comments ? `<small class="fx">${Object.entries(x.reacts || {}).map(([e, n]) => `${e} ${n}`).join(' ')}${x.comments ? ` · 💬 ${x.comments}` : ''}</small>` : ''}</span><em>View ▸</em></button>`
       : `<div class="feed-i ${x.kind}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${esc(x.text)}${x.toMe ? ' (you)' : ''}</span></div>`;
   }
   return `<h2>This week in the group</h2><div class="feed">${out}</div>`;

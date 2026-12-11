@@ -106,6 +106,8 @@ export async function groupInbox() { const j = await gcall('group_inbox'); await
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
 export const photoPost = (groups, image, caption) => gcall('photo_post', { groups, image, caption });
-export const photoGet = (photo) => gcall('photo_get', { photo });
+export const photoGet = (photo, group) => gcall('photo_get', { photo, group });
+export const photoReact = (photo, group, emoji) => gcall('photo_react', { photo, group, emoji });
+export const photoComment = (photo, group, text) => gcall('photo_comment', { photo, group, text });
 export const photoDelete = (photo) => gcall('photo_delete', { photo });
 export const groupMine = () => gcall('group_mine');

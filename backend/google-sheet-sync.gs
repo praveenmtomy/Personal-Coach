@@ -27,9 +27,12 @@ const TABS = {
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated'],
   // Post-workout photos: the picture is kept in the "blobs" tab, shown only to the groups chosen. Deleted after 7 days.
   photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated'],
+  // Reactions and comments on a photo belong to one group: other groups the photo is in don't see them
+  photo_reacts: ['id', 'photo_id', 'group_id', 'person_id', 'emoji', 'updated'],
+  photo_comments: ['id', 'photo_id', 'group_id', 'person_id', 'text', 'updated'],
 };
 const PHOTO_DAYS = 7;
-const GROUP_ACTIONS = ['set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const GROUP_ACTIONS = ['photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -129,11 +132,13 @@ function groupBoard(group, members, me) {
   });
   // nudges stay between the two people; high-fives show to the group
   cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, kind: c.kind, toMe: c.to === String(me) }); });
+  const reacts = rowsOf('photo_reacts'), comments = rowsOf('photo_comments');
   rowsOf('photos').forEach((ph) => {
     const pid = String(ph.person_id), date = ymd(ph.date);
     if (!short[pid] || daysAgo(date) > PHOTO_DAYS - 1 || String(ph.group_ids).split(',').indexOf(String(group.id)) < 0) return;
     feed.push({ date, at: ph.updated instanceof Date ? ph.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: 'posted a photo', kind: 'photo',
-      photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me) });
+      photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me),
+      reacts: reactCounts(reacts, ph.id, group.id), comments: comments.filter((c) => String(c.photo_id) === String(ph.id) && String(c.group_id) === String(group.id)).length });
   });
   feed.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
   // Weekly recap: on Sunday it covers this week, Monday to Wednesday it covers last week
@@ -187,9 +192,15 @@ function blobGet(key) {
   return rs.map((r) => sh.getRange(r, 2, 1, 2).getValues()[0]).sort((a, b) => a[0] - b[0]).map((x) => String(x[1]).replace(/^'/, '')).join('');
 }
 const photoKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'photo:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
+function reactCounts(rows, photoId, gid) {
+  const o = {}; rows.forEach((r) => { if (String(r.photo_id) === String(photoId) && String(r.group_id) === String(gid)) o[r.emoji] = (o[r.emoji] || 0) + 1; }); return o;
+}
 function ymd2(v, tz) { return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v).slice(0, 10); }
 function dropPhoto(ph) {
   blobDel('photo:' + ph.file_id);
+  ['photo_reacts', 'photo_comments'].forEach((t) => { const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t); if (!sh) return;
+    rowsOf(t).filter((r) => String(r.photo_id) === String(ph.id)).reverse().forEach((r) => sh.deleteRow(r._row)); });
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('photos'); if (sh) sh.deleteRow(ph._row);
 }
 // Photos older than 7 days are deleted
@@ -287,7 +298,7 @@ function groupAction(b) {
     groupSheet('photos').appendRow([id, me, gids.join(','), today, fileId, clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date()]);
     return { ok: true, photo: photoKey(id) };
   }
-  if (b.action === 'photo_get' || b.action === 'photo_delete') {
+  if (b.action === 'photo_get' || b.action === 'photo_delete' || b.action === 'photo_react' || b.action === 'photo_comment') {
     cleanPhotos();
     const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo))[0];
     if (!ph) return { ok: false, error: 'This photo has expired' };
@@ -298,8 +309,30 @@ function groupAction(b) {
     const allowed = String(ph.group_ids).split(',').some((gid) => members.some((m) => String(m.group_id) === gid && String(m.person_id) === me && String(m.active) === 'yes')
       && members.some((m) => String(m.group_id) === gid && String(m.person_id) === String(ph.person_id) && String(m.active) === 'yes'));
     if (!allowed) return { ok: false, error: 'Not available' };
+    // the group the viewer is looking from: must hold the photo and the viewer
+    const gid = String(b.group || ''), inG = (pid) => members.some((m) => String(m.group_id) === gid && String(m.person_id) === String(pid) && String(m.active) === 'yes');
+    const ctx = gid && String(ph.group_ids).split(',').indexOf(gid) >= 0 && inG(me);
+    if (b.action === 'photo_react') {
+      if (!ctx || REACTS.indexOf(b.emoji) < 0) return { ok: false, error: 'Not available' };
+      const sh = groupSheet('photo_reacts'), id = ph.id + ':' + gid + ':' + me + ':' + b.emoji, hit = rowsOf('photo_reacts').filter((r) => String(r.id) === id)[0];
+      if (hit) sh.deleteRow(hit._row); else sh.appendRow([id, ph.id, gid, me, b.emoji, new Date()]);
+      return { ok: true };
+    }
+    if (b.action === 'photo_comment') {
+      const text = String(b.text || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 280);
+      if (!ctx || !text) return { ok: false, error: 'Write something first' };
+      groupSheet('photo_comments').appendRow([Utilities.getUuid(), ph.id, gid, me, clean(text), new Date()]);
+      return { ok: true };
+    }
     const data = blobGet('photo:' + ph.file_id); if (!data) return { ok: false, error: 'This photo has expired' };
-    return { ok: true, image: 'data:image/jpeg;base64,' + data };
+    const r = { ok: true, image: 'data:image/jpeg;base64,' + data, reacts: {}, mine: [], comments: [] };
+    if (ctx) {
+      const nameIn = (pid) => (members.filter((m) => String(m.group_id) === gid && String(m.person_id) === String(pid))[0] || {}).display_name || 'Someone';
+      rowsOf('photo_reacts').forEach((x) => { if (String(x.photo_id) === String(ph.id) && String(x.group_id) === gid) { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); } });
+      r.comments = rowsOf('photo_comments').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid && inG(x.person_id))
+        .map((x) => ({ name: nameIn(x.person_id), text: String(x.text).replace(/^'/, ''), mine: String(x.person_id) === me, at: x.updated instanceof Date ? x.updated.getTime() : 0 }));
+    }
+    return r;
   }
   if (b.action === 'group_inbox') {
     // high-fives and nudges sent to me in the last 3 days, across my groups
@@ -363,7 +396,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
