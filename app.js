@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '22';
+export const APP_VERSION = '23';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -882,7 +882,8 @@ function renderNoGroups() {
 function renderJoin(code) {
   const p = state.profile;
   view.innerHTML = `<p class="lead">You're invited to a group</p>
-    <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>${SHARED_NOTE}
+    <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
+    ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Friends and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
   $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; renderFriends(); });
