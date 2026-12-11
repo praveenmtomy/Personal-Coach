@@ -97,10 +97,12 @@ export const groupEdit = (group, changes) => gcall('group_edit', { group, ...cha
 export const groupRemove = (group, member) => gcall('group_remove', { group, member });
 export async function groupBoard(group) {
   const j = await gcall('group_board', { group });
+  if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ }
+  const seen = (await db.get('kv', 'chatSeen:' + group).catch(() => null)) || 0; j.chatUnread = (j.chat_last || 0) > seen;
   await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
-export const groupCheer = (group, member, kind = 'cheer') => gcall('group_cheer', { group, member, kind });
+export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note });
 export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
@@ -111,3 +113,8 @@ export const photoReact = (photo, group, emoji) => gcall('photo_react', { photo,
 export const photoComment = (photo, group, text) => gcall('photo_comment', { photo, group, text });
 export const photoDelete = (photo) => gcall('photo_delete', { photo });
 export const groupMine = () => gcall('group_mine');
+// Group chat: text and photos, seen only by that group
+export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
+export const chatSend = (group, text, media = '') => gcall('chat_send', { group, text, media });
+export const chatPhoto = (group, key) => gcall('chat_photo', { group, key });
+export const chatDelete = (group, key) => gcall('chat_delete', { group, key });

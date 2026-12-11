@@ -23,16 +23,20 @@ const TABS = {
   // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
   groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
-  // High-fives and nudges between members of one group (one of each per person per day)
-  cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated'],
-  // Post-workout photos: the picture is kept in the "blobs" tab, shown only to the groups chosen. Deleted after 7 days.
+  // High-fives and nudges between members of one group (one of each per person per day). A high-five can carry a one-line note the group sees.
+  cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated', 'note'],
+  // Post-workout photos: the picture is kept in the "blobs" tab, shown only to the groups chosen. Deleted after PHOTO_DAYS.
   photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated'],
   // Reactions and comments on a photo belong to one group: other groups the photo is in don't see them
   photo_reacts: ['id', 'photo_id', 'group_id', 'person_id', 'emoji', 'updated'],
   photo_comments: ['id', 'photo_id', 'group_id', 'person_id', 'text', 'updated'],
+  // Group chat: text, plus an optional photo or 10-second video (kept PHOTO_DAYS in "blobs"). Text is deleted after 30 days.
+  chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
 };
-const PHOTO_DAYS = 7;
-const GROUP_ACTIONS = ['photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const CHAT_DAYS = 30;
+// How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
+const PHOTO_DAYS = 5;
+const GROUP_ACTIONS = ['chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -99,8 +103,9 @@ function groupBoard(group, members, me) {
   const today = fmt(new Date()), daysAgo = (d) => Math.round((new Date(today + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5);
   const short = {}; members.forEach((m, i) => { short[String(m.person_id)] = { id: 'p' + (i + 1), name: m.display_name }; });
   const cheers = rowsOf('cheers').filter((c) => String(c.group_id) === String(group.id) && short[String(c.from_id)] && short[String(c.to_id)])
-    .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0 }));
-  const sent = (to, kind) => cheers.some((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind);
+    .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' ? String(c.note || '').slice(0, 120) : '' }));
+  const sentRow = (to, kind) => cheers.filter((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind)[0];
+  const sent = (to, kind) => !!sentRow(to, kind);
   const people = members.map((m, i) => {
     const pid = String(m.person_id), w = byPerson[pid] || {};
     const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
@@ -121,7 +126,7 @@ function groupBoard(group, members, me) {
       avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress,
       last, quiet: last ? daysAgo(last) : null, activeToday: last === today,
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
-      cheered: sent(pid, 'cheer'), nudged: sent(pid, 'nudge') };
+      cheered: sent(pid, 'cheer'), noted: !!(sentRow(pid, 'cheer') || {}).note, nudged: sent(pid, 'nudge') };
   }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
   // Group feed: the last 7 days of workouts, activities and high-fives
   const feed = [];
@@ -131,7 +136,7 @@ function groupBoard(group, members, me) {
     if (what) feed.push({ date, at: d.updated instanceof Date ? d.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: what, kind: 'act' });
   });
   // nudges stay between the two people; high-fives show to the group
-  cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, kind: c.kind, toMe: c.to === String(me) }); });
+  cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, note: c.note, kind: c.kind, toMe: c.to === String(me) }); });
   const reacts = rowsOf('photo_reacts'), comments = rowsOf('photo_comments');
   rowsOf('photos').forEach((ph) => {
     const pid = String(ph.person_id), date = ymd(ph.date);
@@ -193,6 +198,61 @@ function blobGet(key) {
 }
 const photoKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'photo:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
 const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
+const chatKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'chat:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+const msOf = (v) => (v instanceof Date ? v.getTime() : Number(new Date(v)) || 0);
+// Chat photos and videos go after PHOTO_DAYS, messages after 30 days
+function cleanChat() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('chat'); if (!sh) return;
+  const now = Date.now();
+  rowsOf('chat').reverse().forEach((c) => {
+    const age = now - msOf(c.updated);
+    if (age > CHAT_DAYS * 864e5) { if (c.file_id) blobDel('chat:' + c.file_id); sh.deleteRow(c._row); }
+    else if (c.file_id && age > PHOTO_DAYS * 864e5) { blobDel('chat:' + c.file_id); sh.getRange(c._row, 5).setValue('expired'); }
+  });
+}
+function chatAction(b, g, me, act, members) {
+  const gid = String(g.id), short = {}, names = {};
+  act.forEach((m, i) => { short[String(m.person_id)] = { id: 'p' + (i + 1), avatar: m.avatar || '' }; });
+  members.forEach((m) => { if (String(m.group_id) === gid) names[String(m.person_id)] = m.display_name; });
+  const mineRows = () => rowsOf('chat').filter((c) => String(c.group_id) === gid);
+  const byKey = (k) => mineRows().filter((c) => chatKey(c.id) === String(k || ''))[0];
+  if (b.action === 'chat_send') {
+    const text = String(b.text || '').replace(/[\u0000-\u0009\u000b-\u001f<>]/g, ' ').trim().slice(0, 500), md = String(b.media || '');
+    if (!text && !md) return { ok: false, error: 'Write something first' };
+    const isPhoto = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(md), isVideo = /^data:video\/(mp4|webm)(;codecs=[a-z0-9.,]+)?;base64,[A-Za-z0-9+/=]+$/i.test(md);
+    if (md && !isPhoto && !isVideo) return { ok: false, error: 'That file type can\'t be sent' };
+    if (isPhoto && md.length > 700000) return { ok: false, error: 'That photo is too big' };
+    if (isVideo && md.length > 2600000) return { ok: false, error: 'That video is too big. Keep it to 10 seconds' };
+    const day = Date.now() - 864e5, rows = rowsOf('chat').filter((c) => String(c.person_id) === me && msOf(c.updated) > day);
+    if (rows.length >= 200) return { ok: false, error: 'That\'s a lot of messages today. Try again tomorrow' };
+    if (isPhoto && rows.filter((c) => c.media === 'photo').length >= 10) return { ok: false, error: 'You can send 10 photos a day' };
+    if (isVideo && rows.filter((c) => c.media === 'video').length >= 5) return { ok: false, error: 'You can send 5 videos a day' };
+    if (md || Math.random() < 0.05) { cleanPhotos(); cleanChat(); }
+    const id = Utilities.getUuid(), fileId = md ? Utilities.getUuid() : '';
+    if (md) blobPut('chat:' + fileId, md); // kept in this Sheet, only read by this script
+    groupSheet('chat').appendRow([id, gid, me, clean(text), fileId, new Date(), md ? (isVideo ? 'video' : 'photo') : '']);
+    return { ok: true, key: chatKey(id) };
+  }
+  if (b.action === 'chat_photo') {
+    const c = byKey(b.key); if (!c || !c.file_id || c.file_id === 'expired') return { ok: false, error: 'This has expired' };
+    const data = blobGet('chat:' + c.file_id); if (!data) return { ok: false, error: 'This has expired' };
+    return { ok: true, media: data };
+  }
+  if (b.action === 'chat_delete') {
+    const c = byKey(b.key); if (!c || String(c.person_id) !== me) return { ok: false, error: 'You can only delete your own messages' };
+    if (c.file_id) blobDel('chat:' + c.file_id);
+    SpreadsheetApp.getActiveSpreadsheet().getSheetByName('chat').deleteRow(c._row);
+    return { ok: true };
+  }
+  // chat_list: the latest 100 messages, oldest first
+  const cut = Date.now() - CHAT_DAYS * 864e5;
+  const msgs = mineRows().filter((c) => msOf(c.updated) > cut).sort((x, y) => msOf(x.updated) - msOf(y.updated)).slice(-100).map((c) => {
+    const pid = String(c.person_id), s = short[pid];
+    return { key: chatKey(c.id), who: s ? s.id : '', name: names[pid] || 'Someone', avatar: s ? s.avatar : '', mine: pid === me, text: String(c.text || '').replace(/^'/, ''),
+      media: c.file_id ? (c.file_id === 'expired' ? 'expired' : String(c.media || 'photo')) : '', at: msOf(c.updated) };
+  });
+  return { ok: true, messages: msgs, media_days: PHOTO_DAYS };
+}
 function reactCounts(rows, photoId, gid) {
   const o = {}; rows.forEach((r) => { if (String(r.photo_id) === String(photoId) && String(r.group_id) === String(gid)) o[r.emoji] = (o[r.emoji] || 0) + 1; }); return o;
 }
@@ -203,7 +263,7 @@ function dropPhoto(ph) {
     rowsOf(t).filter((r) => String(r.photo_id) === String(ph.id)).reverse().forEach((r) => sh.deleteRow(r._row)); });
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('photos'); if (sh) sh.deleteRow(ph._row);
 }
-// Photos older than 7 days are deleted
+// Photos older than PHOTO_DAYS are deleted
 function cleanPhotos() {
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), cutoff = Utilities.formatDate(new Date(Date.now() - PHOTO_DAYS * 864e5), tz, 'yyyy-MM-dd');
   rowsOf('photos').reverse().forEach((ph) => { if (ymd2(ph.date, tz) <= cutoff) dropPhoto(ph); });
@@ -213,6 +273,7 @@ function deleteMe(me) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const owned = {}; rowsOf('groups').forEach((g) => { if (String(g.owner_id) === me) owned[String(g.id)] = true; });
   rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) blobDel('photo:' + ph.file_id); });
+  rowsOf('chat').forEach((c) => { if (c.file_id && (String(c.person_id) === me || owned[String(c.group_id)])) blobDel('chat:' + c.file_id); });
   let n = 0;
   Object.keys(TABS).forEach((name) => {
     const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return;
@@ -221,7 +282,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -342,7 +403,7 @@ function groupAction(b) {
     const items = rowsOf('cheers').filter((c) => String(c.to_id) === me && mineIds[String(c.group_id)])
       .map((c) => ({ id: Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(c.id))).slice(0, 12),
         group: String(c.group_id), group_name: (groups.filter((x) => String(x.id) === String(c.group_id))[0] || {}).name || '', from: nameOf(String(c.group_id), String(c.from_id)),
-        date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind) }))
+        date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind), note: String(c.kind) === 'cheer' ? String(c.note || '').slice(0, 120) : '' }))
       .filter((c) => c.date >= since && c.from);
     return { ok: true, items };
   }
@@ -362,13 +423,18 @@ function groupAction(b) {
   if (b.action === 'group_board') {
     const r = groupBoard(g, activeIn(g.id), me);
     r.group = { id: g.id, name: g.name, owner };
+    // newest chat message from someone else, so the app can show an unread dot
+    r.media_days = PHOTO_DAYS;
+    r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
     return r;
   }
+  if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
   if (b.action === 'group_cheer') {
     const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-    upsertRaw('cheers', [g.id + ':' + me + ':' + m.person_id + ':' + today + ':' + kind, g.id, me, String(m.person_id), today, kind, new Date()]);
+    const note = kind === 'cheer' ? clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)) : '';
+    upsertRaw('cheers', [g.id + ':' + me + ':' + m.person_id + ':' + today + ':' + kind, g.id, me, String(m.person_id), today, kind, new Date(), note]);
     return { ok: true };
   }
   if (!owner) return { ok: false, error: 'Only the person who made the group can change it' };
@@ -396,7 +462,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
