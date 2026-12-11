@@ -287,3 +287,11 @@ function account(b) {
   }
   return { ok: false, error: 'Unknown action' };
 }
+
+// Run this once from the Apps Script editor (pick "authorise" in the function list, press Run)
+// to give the script permission to use the Sheet and the Drive backup folder.
+function authorise() {
+  SpreadsheetApp.getActiveSpreadsheet().getName();
+  folder().getName();
+  return 'OK';
+}
