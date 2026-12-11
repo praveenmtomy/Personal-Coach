@@ -15,16 +15,28 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '10';
+export const APP_VERSION = '11';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
+// 4-week blocks from the start date: exercises rotate at each new block
+function blockInfo() {
+  const s = state.settings?.startDate; if (!s) return { block: 0, week: 1, daysLeft: 28 };
+  const days = Math.max(0, Math.floor((parseYmd(ymd()) - parseYmd(s)) / 864e5));
+  return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28) };
+}
+const makePlan = (p) => buildPlan(p, { block: blockInfo().block });
+function blockChanges(from, to) {
+  const out = [];
+  for (const k of Object.keys(to.days)) to.days[k].items.forEach((it, i) => { const was = from.days[k]?.items[i]?.id; if (was && was !== it.id) out.push([k, was, it.id]); });
+  return out;
+}
 
 /* ---------- boot ---------- */
 async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
-  if (state.profile) PROGRAM = state.plan = buildPlan(state.profile);
+  if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   sync.init(state.profile);
   const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'health', 'account', 'device']);
   db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key)) account.scheduleBackup(); });
@@ -69,6 +81,7 @@ const saveSession = () => { const s = state.session; sync.session(Object.assign(
 
 async function renderToday() {
   if (!pastCache) await loadPast();
+  if (state.profile && PROGRAM && PROGRAM.block !== blockInfo().block) PROGRAM = state.plan = makePlan(state.profile);
   state.day ??= autoDay();
   const day = state.day;
   await loadSession(day);
@@ -79,7 +92,8 @@ async function renderToday() {
   let body;
   if (d) {
     body = `<p class="lead">${esc(d.title)}</p>
-      <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}</p>
+      <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)} · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4</p>
+      ${await blockNote()}
       <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
       ${d.items.map(exCard).join('')}
       ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
@@ -102,6 +116,7 @@ async function renderToday() {
     const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; saveSession(); renderToday();
   }));
   $('#finish')?.addEventListener('click', openFinish);
+  $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
 }
 function planItem(id) {
   const d = PROGRAM.days[state.day];
@@ -153,6 +168,25 @@ function openFinish() {
   const f = $('#fin');
   f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
   f.addEventListener('submit', async (e) => { e.preventDefault(); s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(); renderToday(); });
+}
+
+async function blockNote() {
+  const b = blockInfo(), p = state.profile;
+  const fmtList = (ch) => ch.slice(0, 6).map(([k, was, now]) => `<li>Day ${esc(k)}: ${esc(EXERCISES[was].name)} → <b>${esc(EXERCISES[now].name)}</b></li>`).join('');
+  const seen = (await db.get('kv', 'blockSeen').catch(() => null)) ?? 0;
+  if (b.block > seen) {
+    const ch = blockChanges(buildPlan(p, { block: b.block - 1 }), PROGRAM);
+    return `<div class="note blk"><b>New block ${b.block + 1} started.</b> These moves changed:<ul>${fmtList(ch)}</ul>
+      <span class="kv">Start a little lighter on the new moves for the first week, then the app suggests weights as usual.</span>
+      <button class="btn small" id="blk-ok" style="margin-top:6px">Got it</button></div>`;
+  }
+  if (b.daysLeft <= 7 && state.settings?.startDate) {
+    const ch = blockChanges(PROGRAM, buildPlan(p, { block: b.block + 1 }));
+    const d = new Date(); d.setDate(d.getDate() + b.daysLeft);
+    if (ch.length) return `<div class="note blk"><b>Heads-up:</b> new exercises from ${esc(d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }))}.<ul>${fmtList(ch)}</ul>
+      <span class="kv">Finish this block strong: it's a good week to film a set of each lift.</span></div>`;
+  }
+  return '';
 }
 
 /* ---------- Progressive overload: what to lift today ---------- */
@@ -211,7 +245,7 @@ async function checkinData() {
 }
 function checkinAdvice(c) {
   const p = state.profile, out = [];
-  const set = (patch) => async () => { state.profile = { ...state.profile, ...patch }; await db.put('kv', state.profile, 'profile'); PROGRAM = state.plan = buildPlan(state.profile); sync.setProfile(state.profile); sync.person(state.profile); };
+  const set = (patch) => async () => { state.profile = { ...state.profile, ...patch }; await db.put('kv', state.profile, 'profile'); PROGRAM = state.plan = makePlan(state.profile); sync.setProfile(state.profile); sync.person(state.profile); };
   if (c.pain != null && c.pain > 3) out.push({ id: 'pain', t: `Back pain averaged ${r1(c.pain)}/10. Keep the same weights, and see your doctor or physio if it isn't settling.`, safety: true });
   if (c.adherence != null && c.adherence < 0.7) {
     out.push({ id: 'sched', t: `You did ${c.done} of ${c.planned} planned sessions. Fix the schedule before changing anything else.` +
@@ -978,7 +1012,7 @@ function drawReview(dots) {
     state.profile = { ...draft, agreedAt: Date.now(), consentSync: e.target.share?.checked ? (draft.consentSync || Date.now()) : null };
     await db.put('kv', state.profile, 'profile');
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
-    PROGRAM = state.plan = buildPlan(state.profile);
+    PROGRAM = state.plan = makePlan(state.profile);
     if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
     draft = null; stepI = 0; state.day = null; pastCache = null;
     if (account.enabled() && !(await account.get())) return drawCreateAccount(true);
@@ -1096,7 +1130,7 @@ function openSettings() {
       for (const r of d.body || []) await db.put('body', r);
       for (const r of d.sessions || []) await db.put('sessions', r);
       if (d.settings) { state.settings = d.settings; await db.put('kv', d.settings, 'settings'); }
-      if (d.profile) { state.profile = d.profile; await db.put('kv', d.profile, 'profile'); PROGRAM = state.plan = buildPlan(d.profile); document.body.classList.remove('setup'); }
+      if (d.profile) { state.profile = d.profile; await db.put('kv', d.profile, 'profile'); PROGRAM = state.plan = makePlan(d.profile); document.body.classList.remove('setup'); }
       closeSheet(); go(state.tab);
     } catch (err) { $('#usage').textContent = 'Could not restore: ' + err.message; }
   });

@@ -118,9 +118,22 @@ const SWAPS = {
 const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', true], 'goblet-box-squat': [10], 'hamstring-curl': [12], 'chest-press': [10],
   'db-floor-press': [10], 'incline-push-up': [10], 'seated-cable-row': [12], 'chest-supported-row': [12], 'dead-bug': [6, 'reps', true], 'bird-dog': [5, 'reps', true] };
 const EQUIP_OK = { gym: null, dumbbells: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl'], bodyweight: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', 'db-floor-press', 'db-incline-press', 'db-row', 'db-rdl', 'half-kneeling-press', 'chest-supported-row', 'farmer-carry', 'suitcase-carry', 'goblet-box-squat'] };
+// Every 4 weeks, moves rotate to a similar variation (same muscles). Injury swaps and equipment still apply after.
+const VARIANTS = {
+  'goblet-box-squat': ['leg-press', 'step-up'], 'bw-box-squat': ['step-up', 'reverse-lunge'], 'step-up': ['reverse-lunge', 'goblet-box-squat'],
+  'leg-press': ['goblet-box-squat', 'step-up'], 'reverse-lunge': ['step-up', 'bw-box-squat'],
+  'chest-press': ['db-incline-press', 'db-floor-press'], 'db-incline-press': ['chest-press', 'db-floor-press'], 'db-floor-press': ['db-incline-press', 'incline-push-up'],
+  'incline-push-up': ['db-floor-press', 'incline-push-up'], 'half-kneeling-press': ['db-incline-press', 'chest-press'],
+  'chest-supported-row': ['seated-cable-row', 'db-row'], 'seated-cable-row': ['db-row', 'chest-supported-row'], 'db-row': ['chest-supported-row', 'inverted-row'],
+  'lat-pulldown': ['chest-supported-row', 'seated-cable-row'], 'inverted-row': ['db-row', 'inverted-row'],
+  'glute-bridge': ['hip-hinge', 'hamstring-curl'], 'hip-hinge': ['glute-bridge', 'db-rdl'], 'db-rdl': ['hip-hinge', 'glute-bridge'], 'hamstring-curl': ['glute-bridge', 'hip-hinge'],
+  'farmer-carry': ['suitcase-carry', 'farmer-carry'], 'suitcase-carry': ['farmer-carry', 'suitcase-carry'],
+  'dead-bug': ['bird-dog', 'plank'], 'bird-dog': ['plank', 'dead-bug'], plank: ['dead-bug', 'bird-dog'], 'pallof-press': ['dead-bug', 'bird-dog'], 'side-plank-knees': ['plank', 'side-plank-knees'],
+};
 const DAY_SETS = { 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 5, 6] }; // weekday numbers, 0 = Sunday
 
-export function buildPlan(p) {
+export function buildPlan(p, opt = {}) {
+  const block = opt.block || 0;
   const place = TEMPLATES[p.place] ? p.place : 'gym', T = TEMPLATES[place];
   const injuries = p.injuries || [];
   const careful = p.exp !== 'regular' || p.age >= 45 || injuries.length > 0;
@@ -132,13 +145,15 @@ export function buildPlan(p) {
     const out = [];
     for (let it of items) {
       let id = it.id;
+      if (block) { const alts = [id, ...(VARIANTS[id] || [])]; const pick = alts[block % alts.length]; if (pick !== id) { it = { ...it, from: id }; id = pick; } }
       for (const area of injuries) {
         const alt = SWAPS[area]?.[id];
         if (alt) id = alt.find((a) => !banned.includes(a) && !out.some((o) => o.id === a)) || id;
       }
-      if (banned.includes(id) || out.some((o) => o.id === id)) continue;
-      if (id !== it.id && DOSE[id]) { const [r, u = 'reps', e = false] = DOSE[id]; it = { ...it, reps: r, unit: u, each: e }; }
+      if (banned.includes(id) || out.some((o) => o.id === id)) { if (it.from && !banned.includes(it.from) && !out.some((o) => o.id === it.from)) { id = it.from; delete it.from; } else continue; }
+      if (id !== (it.from || it.id) && DOSE[id]) { const [r, u = 'reps', e = false] = DOSE[id]; it = { ...it, reps: r, unit: u, each: e }; }
       const reps = it.unit !== 'reps' ? it.reps : strength ? Math.max(6, it.reps - 4) : it.reps;
+      if (it.from === id) { it = { ...it }; delete it.from; }
       out.push({ ...it, id, reps, sets: deload ? 2 : careful && !p.extraSet ? 2 : 3 });
     }
     return out.slice(0, perDay);
@@ -159,6 +174,7 @@ export function buildPlan(p) {
     strength ? 'Rest 2 min. Leave 2 to 3 reps in the tank.' : 'Rest 60 to 90 s. Leave 3 to 4 reps in the tank.'];
   if (injuries.length) notes.push(`Swapped moves to go easy on your ${injuries.join(', ')}. Up to 3/10 discomfort that settles by next morning is OK; sharper pain means stop that move.`);
   return {
+    block,
     name: `${n}-day ${place === 'gym' ? 'gym' : place === 'dumbbells' ? 'dumbbell' : 'bodyweight'} plan`,
     note: notes.join(' '), warmup: T.warmup,
     dailyTitle: back ? 'Back routine' : 'Daily core and mobility', backRoutine: daily,
