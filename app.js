@@ -1,6 +1,7 @@
 import { EXERCISES, buildPlan, needsDoctor, STEP, META } from './plan.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
+import * as account from './account.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -14,7 +15,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '8';
+export const APP_VERSION = '9';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -25,6 +26,9 @@ async function boot() {
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = buildPlan(state.profile);
   sync.init(state.profile);
+  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'health', 'account', 'device']);
+  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key)) account.scheduleBackup(); });
+  account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#btn-settings').addEventListener('click', openSettings);
@@ -921,7 +925,8 @@ function drawStep() {
   const dots = `<div class="steps">${[...STEPS, 0].map((_, i) => `<i class="${i <= stepI ? 'on' : ''}"></i>`).join('')}</div>`;
   if (last) return drawReview(dots);
   const st = STEPS[stepI];
-  view.innerHTML = `${dots}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
+  const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
+  view.innerHTML = `${dots}${signLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.fields.map((f) => {
         if (f.type === 'num' || f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" ${f.type === 'num' ? 'inputmode="decimal"' : 'autocomplete="given-name"'} value="${esc(draft[f.k] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</span></label>`;
@@ -940,6 +945,7 @@ function drawStep() {
     readInputs(); drawStep();
   }));
   $('#back')?.addEventListener('click', () => { readInputs(); stepI--; drawStep(); });
+  $('#go-signin')?.addEventListener('click', openSignin);
   $('#stepf').addEventListener('submit', (e) => {
     e.preventDefault(); readInputs();
     const miss = st.fields.find((f) => f.req && (draft[f.k] == null || draft[f.k] === '' || (f.type === 'num' && !(draft[f.k] >= f.min && draft[f.k] <= f.max))));
@@ -974,7 +980,9 @@ function drawReview(dots) {
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
     PROGRAM = state.plan = buildPlan(state.profile);
     if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
-    draft = null; stepI = 0; state.day = null; pastCache = null; document.body.classList.remove('setup');
+    draft = null; stepI = 0; state.day = null; pastCache = null;
+    if (account.enabled() && !(await account.get())) return drawCreateAccount(true);
+    document.body.classList.remove('setup');
     go('today');
   });
 }
@@ -985,6 +993,49 @@ async function backfill() {
   for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s)) await sync.session(s, PROGRAM?.days[s.day]?.title);
   for (const b of await db.all('body').catch(() => [])) await sync.body(b);
   for (const x of await db.all('kv').catch(() => [])) { if (x?.kind === 'day') await sync.day(x); if (x?.kind === 'week') await sync.week(x); }
+}
+
+/* ---------- Sign-in ---------- */
+const pinField = (name, label) => `<label>${label}<span class="field"><input name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
+function drawCreateAccount(afterSetup) {
+  const html = `<p class="lead">Save your sign-in</p>
+    <p class="sub">Pick a name and a 6-digit PIN. Then you can open your plan and history on a new phone, or if this phone's data is cleared.</p>
+    <form class="form" id="acf">
+      <label>Sign-in name<span class="field"><input name="user" value="${esc((state.profile?.name || '').toLowerCase())}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
+      ${pinField('pin1', '6-digit PIN')}${pinField('pin2', 'PIN again')}
+      <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to my coach's Google Drive, so I can sign in elsewhere. Videos stay on this phone.</span></label>
+      <p class="err" id="err" role="alert"></p>
+      <div class="row">${afterSetup ? '<button type="button" class="btn" id="skip">Not now</button>' : ''}<button class="btn primary" style="flex:1">Save sign-in</button></div>
+    </form>`;
+  if (afterSetup) { view.innerHTML = html; } else sheet(`<div class="sheet-head"><h2>Sign-in</h2><button class="btn small" data-close>Close</button></div>${html}`);
+  const done = () => { document.body.classList.remove('setup'); if (!afterSetup) closeSheet(); go(afterSetup ? 'today' : state.tab); };
+  $('#skip')?.addEventListener('click', done);
+  $('#acf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, err = $('#err'), user = f.user.value.trim();
+    if (!/^[A-Za-z0-9 ._-]{2,24}$/.test(user)) return (err.textContent = 'Use 2 to 24 letters or numbers for the name.');
+    if (!/^\d{6}$/.test(f.pin1.value)) return (err.textContent = 'The PIN needs exactly 6 digits.');
+    if (f.pin1.value !== f.pin2.value) return (err.textContent = 'The two PINs don\'t match.');
+    if (/^(\d)\1{5}$|^123456$|^654321$/.test(f.pin1.value)) return (err.textContent = 'Pick a less obvious PIN.');
+    if (!f.ok.checked) return (err.textContent = 'Please tick the backup box to save a sign-in.');
+    err.textContent = 'Saving…';
+    try { await account.signup(user, f.pin1.value, sync.myId()); done(); } catch (x) { err.textContent = x.message + '.'; }
+  });
+}
+function openSignin() {
+  sheet(`<div class="sheet-head"><h2>Sign in</h2><button class="btn small" data-close>Close</button></div>
+    <p class="kv">Your plan, workouts, weigh-ins and notes come back. Videos stay on the phone that recorded them.</p>
+    <form class="form" id="sif">
+      <label>Sign-in name<span class="field"><input name="user" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
+      ${pinField('pin', '6-digit PIN')}
+      <p class="err" id="err" role="alert"></p>
+      <button class="btn primary wide">Sign in</button>
+    </form>`);
+  $('#sif').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, err = $('#err');
+    err.textContent = 'Signing in…';
+    try { await account.signin(f.user.value, f.pin.value); err.textContent = 'Done. Loading your plan…'; setTimeout(() => location.reload(), 300); }
+    catch (x) { err.textContent = x.message + '.'; }
+  });
 }
 
 /* ---------- Settings ---------- */
@@ -1003,11 +1054,19 @@ function openSettings() {
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
       <p class="kv" id="syncst"></p>
       <button class="btn wide" id="watchset">Connect Apple Watch</button>` : ''}
+    ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
     <h2>Your data</h2>
     <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
+  if (account.enabled()) (async () => {
+    const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
+    st.textContent = acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
+    bx.innerHTML = acc ? '<button class="btn small" id="bk">Back up now</button>' : '<button class="btn small primary" id="mk">Create sign-in</button>';
+    $('#mk')?.addEventListener('click', () => drawCreateAccount(false));
+    $('#bk')?.addEventListener('click', async () => { st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = `Signed in as ${acc.user}. Backed up just now.`; } catch (x) { st.textContent = x.message + '.'; } });
+  })();
   const syncSt = async () => { const el = $('#syncst'); if (!el) return; const n = await sync.pending(), last = await db.get('kv', 'lastSync').catch(() => null);
     el.textContent = !state.profile.consentSync ? 'Off. Nothing is sent.' : n ? `${n} change${n > 1 ? 's' : ''} waiting to send${navigator.onLine ? '' : ' (offline)'}.` : last ? 'Up to date. Last sent ' + new Date(last).toLocaleString() + '.' : 'On.'; };
   syncSt();

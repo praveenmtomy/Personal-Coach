@@ -221,3 +221,5 @@ label.check input{width:24px;height:24px;flex:none;margin-top:2px;accent-color:v
 .codebox{display:flex;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 10px}
 .codebox code{flex:1;font-size:13px;overflow-wrap:anywhere}
 .steps-ol{padding-left:20px;margin:0 0 8px}.steps-ol li{margin:6px 0}
+.signin-note{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.signin-note .btn{white-space:nowrap;flex:none}

@@ -26,7 +26,11 @@ async function tx(store, mode, fn) {
   });
 }
 export const get = (store, key) => tx(store, 'readonly', (s) => s.get(key));
-export const put = (store, val, key) => tx(store, 'readwrite', (s) => s.put(val, key));
-export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
+// Listeners hear about every change (used to schedule backups)
+const subs = new Set();
+export const onWrite = (fn) => subs.add(fn);
+const tell = (store, key) => subs.forEach((f) => { try { f(store, key); } catch {} });
+export const put = (store, val, key) => tx(store, 'readwrite', (s) => s.put(val, key)).then((r) => { tell(store, key ?? r); return r; });
+export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key)).then((r) => { tell(store, key); return r; });
 export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
 export async function persist() { try { return await navigator.storage?.persist?.(); } catch { return false; } }

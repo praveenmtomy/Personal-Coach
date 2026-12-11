@@ -18,13 +18,17 @@ const TABS = {
   days: ['id', 'person_id', 'date', 'workout', 'activity', 'updated'],
   // Apple Watch / Apple Health totals for the day, sent by the iPhone Shortcut
   health: ['id', 'person_id', 'date', 'steps', 'exercise_min', 'workouts', 'updated'],
+  // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
+  accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated'],
 };
+const BACKUP_FOLDER = 'Personal Coach backups';
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const body = JSON.parse(e.postData.contents);
+    if (body && body.action) return out(account(body));
     const records = Array.isArray(body) ? body : [body];
     records.forEach(upsert);
     return out({ ok: true, n: records.length });
@@ -84,7 +88,7 @@ function board() {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row) return;
+  if (!cols || !r.row || r.type === 'accounts') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -120,4 +124,62 @@ function healthFor(person) {
     .map((r) => ({ date: r.date instanceof Date ? Utilities.formatDate(r.date, tz, 'yyyy-MM-dd') : String(r.date), steps: r.steps, exercise_min: r.exercise_min, workouts: r.workouts }))
     .filter((r) => r.date >= cutoff);
   return { ok: true, days };
+}
+
+/* ---------- Sign-in and full backups ---------- */
+function pepper(h) {
+  // second hash with a secret kept in Script Properties, so the Sheet alone can't be used to guess PINs
+  const props = PropertiesService.getScriptProperties();
+  let k = props.getProperty('PEPPER');
+  if (!k) { k = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('PEPPER', k); }
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, k + ':' + h));
+}
+function accountSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), cols = TABS.accounts;
+  const sh = ss.getSheetByName('accounts') || ss.insertSheet('accounts');
+  if (sh.getLastRow() === 0) { sh.appendRow(cols); sh.setFrozenRows(1); }
+  return sh;
+}
+function findAccount(sh, key, col) {
+  const n = sh.getLastRow(); if (n < 2) return null;
+  const v = sh.getRange(2, 1, n - 1, TABS.accounts.length).getValues();
+  for (let i = 0; i < v.length; i++) if (String(v[i][col]) === String(key)) return { row: i + 2, id: v[i][0], person_id: v[i][1], pin_hash: v[i][2], fails: Number(v[i][3]) || 0, locked: Number(v[i][4]) || 0 };
+  return null;
+}
+function writeAcc(sh, a) { sh.getRange(a.row, 1, 1, 6).setValues([[a.id, a.person_id, a.pin_hash, a.fails, a.locked, new Date()]]); }
+function check(sh, a, hash) {
+  if (!a) return 'No account with that name';
+  if (a.locked > Date.now()) return 'Too many tries. Wait 15 minutes';
+  if (a.pin_hash !== pepper(hash)) { a.fails++; if (a.fails >= 5) { a.locked = Date.now() + 15 * 60000; a.fails = 0; } writeAcc(sh, a); return 'Wrong name or PIN'; }
+  if (a.fails || a.locked) { a.fails = 0; a.locked = 0; writeAcc(sh, a); }
+  return null;
+}
+function folder() { const it = DriveApp.getFoldersByName(BACKUP_FOLDER); return it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER); }
+function account(b) {
+  const sh = accountSheet(), user = String(b.user || '').trim().toLowerCase();
+  if (b.action === 'signup') {
+    if (!/^[a-z0-9 ._-]{2,24}$/.test(user) || !b.person_id || !b.pin_hash) return { ok: false, error: 'Use 2 to 24 letters or numbers for the name' };
+    const a = findAccount(sh, user, 0);
+    if (a && String(a.person_id) !== String(b.person_id)) return { ok: false, error: 'That name is taken. Try another' };
+    const mine = findAccount(sh, b.person_id, 1);
+    if (mine && mine.id !== user) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + mine.id }; sh.deleteRow(mine.row); }
+    const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date()];
+    const again = findAccount(sh, user, 0);
+    if (again) sh.getRange(again.row, 1, 1, 6).setValues([row]); else sh.appendRow(row);
+    return { ok: true, user };
+  }
+  if (b.action === 'signin') {
+    const a = findAccount(sh, user, 0), err = check(sh, a, b.pin_hash);
+    if (err) return { ok: false, error: err };
+    const f = folder().getFilesByName(a.person_id + '.json');
+    return { ok: true, user, person_id: a.person_id, backup: f.hasNext() ? JSON.parse(f.next().getBlob().getDataAsString()) : null };
+  }
+  if (b.action === 'backup') {
+    const a = findAccount(sh, b.person_id, 1), err = check(sh, a, b.pin_hash);
+    if (err) return { ok: false, error: err };
+    const name = a.person_id + '.json', text = JSON.stringify(b.data || {}), fd = folder(), f = fd.getFilesByName(name);
+    if (f.hasNext()) f.next().setContent(text); else fd.createFile(name, text, MimeType.PLAIN_TEXT);
+    return { ok: true, at: Date.now() };
+  }
+  return { ok: false, error: 'Unknown action' };
 }
