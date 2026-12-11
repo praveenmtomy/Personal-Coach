@@ -34,3 +34,7 @@ export const put = (store, val, key) => tx(store, 'readwrite', (s) => s.put(val,
 export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key)).then((r) => { tell(store, key); return r; });
 export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
 export async function persist() { try { return await navigator.storage?.persist?.(); } catch { return false; } }
+// Wipe everything on this phone (used by "Delete my data")
+export async function wipe() {
+  for (const st of ['kv', 'body', 'sessions', 'videos']) await tx(st, 'readwrite', (s) => s.clear());
+}

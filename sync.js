@@ -100,3 +100,7 @@ export async function groupBoard(group) {
   await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
+export const groupCheer = (group, member, kind = 'cheer') => gcall('group_cheer', { group, member, kind });
+export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
+// Removes everything about this phone from the Sheet and the Drive backup
+export const deleteMe = () => gcall('delete_me');

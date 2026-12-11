@@ -15,7 +15,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '13';
+export const APP_VERSION = '14';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -108,7 +108,10 @@ async function renderToday() {
   } else {
     body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
   }
-  view.innerHTML = `<div class="day-pick">${chips}</div>${body}`;
+  view.innerHTML = `<div class="day-pick">${chips}</div>${await inboxNote()}${body}`;
+  $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
+  $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
+  refreshInbox();
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
   view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
@@ -511,6 +514,29 @@ function watchSteps() {
   $('#ucopy').addEventListener('click', copy('#wurl', '#ucopy'));
 }
 
+/* ---------- High-fives and nudges from friends, shown on Today ---------- */
+let inboxBusy = false;
+async function refreshInbox(force) {
+  if (inboxBusy || !sync.enabled() || !navigator.onLine || !(await myGroups()).length) return;
+  const ib = await db.get('kv', 'inbox').catch(() => null);
+  if (!force && ib?.at && Date.now() - ib.at < 10 * 60000) return;
+  inboxBusy = true;
+  try {
+    const before = JSON.stringify(ib?.items || []), items = await sync.groupInbox();
+    if (JSON.stringify(items) !== before && state.tab === 'today' && !$('#sheet').open) renderToday();
+  } catch { /* try later */ }
+  inboxBusy = false;
+}
+async function inboxNote() {
+  const ib = await db.get('kv', 'inbox').catch(() => null), seen = new Set((await db.get('kv', 'inboxSeen').catch(() => null)) || []);
+  const fresh = (ib?.items || []).filter((x) => !seen.has(x.id)); if (!fresh.length) return '';
+  const cheers = fresh.filter((x) => x.kind === 'cheer'), nudges = fresh.filter((x) => x.kind === 'nudge');
+  const names = (l) => { const n = [...new Set(l.map((x) => x.from))]; return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`; };
+  return `<div class="note inbox">${cheers.length ? `<p>👏 <b>${esc(names(cheers))}</b> high-fived you. Keep it going!</p>` : ''}
+    ${nudges.length ? `<p>👋 <b>${esc(names(nudges))}</b> ${nudges.length > 1 ? 'are' : 'is'} checking in on you. Even a 20-minute walk counts today.</p>` : ''}
+    <div class="row"><button class="btn small primary" id="inbox-go" data-g="${esc(fresh[0].group)}">See the group</button><button class="btn small" id="inbox-ok">Thanks</button></div></div>`;
+}
+
 /* ---------- Friends: private groups ---------- */
 // Each group has its own secret invite link and its own board. People only see the groups they joined,
 // so the school group never sees the tennis group. Labels you give a group stay on your phone.
@@ -530,7 +556,7 @@ async function shareActiveDays() {
   for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) await sync.activeDay(x.date, false, x.extra.map((t) => t.what).join(', '));
   sync.flush();
 }
-const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display name you pick for it, and which days you trained or logged an activity (plus Apple Watch steps if you connect it). Never your weight, measurements, lifts, notes or health answers. Each group is separate: no one sees your other groups.</div>`;
+const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display name you pick for it, which days you trained, the name of any activity you log (like "Tennis"), high-fives, and Apple Watch steps if you connect it. Never your weight, measurements, lifts, notes or health answers. Each group is separate: no one sees your other groups. <a href="#" data-privacy>Privacy details</a></div>`;
 
 async function renderFriends() {
   if (!sync.enabled()) { view.innerHTML = '<p class="empty">Friends groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
@@ -552,6 +578,11 @@ async function renderFriends() {
     $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     $('#watch')?.addEventListener('click', watchSteps);
+    view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
+      const nudge = !!x.dataset.nudge; x.disabled = true; x.textContent = nudge ? '👋 Nudged' : '👏 High-fived';
+      try { await sync.groupCheer(g.id, x.dataset.cheer || x.dataset.nudge, nudge ? 'nudge' : 'cheer'); b = await sync.groupBoard(g.id); draw(); }
+      catch (er) { x.disabled = false; x.textContent = er.message; }
+    }));
   };
   err = navigator.onLine ? 'Loading…' : 'Offline. Showing the last saved board.'; draw();
   if (!navigator.onLine) return;
@@ -577,7 +608,7 @@ function groupHtml(g, tag, b, msg) {
       }).join('')}</div>` : '';
   const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.me ? 'me' : ''}">
       <span class="lb-n">${i + 1}</span>
-      <span class="lb-name"><b>${esc(x.name)}${x.me ? ' (you)' : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small></span>
+      <span class="lb-name"><b>${esc(x.name)}${x.me ? ' (you)' : ''}${x.cheersToday ? ` <span class="hf">👏 ${x.cheersToday}</span>` : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small>${cheerBtn(x)}</span>
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
   return `<h2 class="g-title">${esc(g.name)}</h2>
@@ -587,8 +618,25 @@ function groupHtml(g, tag, b, msg) {
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
     ${rows || (b ? '<p class="empty">Just you so far. Invite your friends.</p>' : '')}
     <p class="kv">On track = 3+ active days a week.${b?.at ? ' Updated ' + esc(new Date(b.at).toLocaleString()) : ''}</p>
+    ${feedHtml(b)}
     <div class="row wrap">${g.owner ? '<button class="btn small primary" id="g-invite">Invite friends</button><button class="btn small" id="g-chal">' + (ch ? 'Change challenge' : 'Set a challenge') + '</button>' : ''}
       <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">Connect Apple Watch</button></div>`;
+}
+function cheerBtn(x) {
+  if (x.me) return '';
+  if (x.activeToday) return x.cheered ? '<span class="cb done">👏 High-fived</span>' : `<button class="cb" data-cheer="${esc(x.id)}">👏 High-five</button>`;
+  if (x.quiet == null || x.quiet >= 2) return x.nudged ? '<span class="cb done">👋 Nudged</span>' : `<button class="cb nudge" data-nudge="${esc(x.id)}">👋 Nudge${x.quiet ? ` · quiet ${x.quiet} days` : ''}</button>`;
+  return '';
+}
+function feedHtml(b) {
+  const f = b?.feed || []; if (!f.length) return '';
+  const label = (d) => { const n = Math.round((parseYmd(b.today || ymd()) - parseYmd(d)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }); };
+  let last = '', out = '';
+  for (const x of f) {
+    const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
+    out += `<div class="feed-i ${x.kind}"><b>${esc(x.name)}</b> ${esc(x.text)}${x.toMe ? ' (you)' : ''}</div>`;
+  }
+  return `<h2>This week in the group</h2><div class="feed">${out}</div>`;
 }
 function renderNoGroups() {
   view.innerHTML = `<p class="lead">Get healthier as a team</p>
@@ -1139,7 +1187,7 @@ function drawReview(dots) {
       ${p.goal === 'fat' ? `<p class="kv">First goal: ${r1(t.goal10)} kg (10% down), at 0.5 to 1% of your weight a week.</p>` : ''}` : ''}
     <form class="form" id="agree">
       <label class="check"><input type="checkbox" name="ok" required> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
-      ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone.</span></label>` : ''}
+      ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
       <p class="err" id="err" role="alert"></p>
       <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
     </form>`;
@@ -1228,9 +1276,12 @@ function openSettings() {
       <button class="btn wide" id="watchset">Connect Apple Watch</button>` : ''}
     ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
     <h2>Your data</h2>
-    <p class="kv">Everything (logs, sessions and videos) is stored only on this phone, in this browser. Nothing is uploaded. Back it up now and then.</p>
+    <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
+    <h2>Privacy</h2>
+    <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
+  $('#delme').addEventListener('click', deleteEverything);
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
@@ -1287,6 +1338,32 @@ function closeSheet(silent) {
   if (!silent) onSheetClose?.(); onSheetClose = null;
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-privacy]'); if (a) { e.preventDefault(); openPrivacy(); } });
+function openPrivacy() {
+  sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
+    <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
+    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet and Google Drive folder run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
+    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p>
+    <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet, the backup folder and this phone.</p>
+    <h3>Your health</h3><p>Personal Coach gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
+}
+async function deleteEverything() {
+  sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>
+    <p>This removes you from every friends group, deletes your sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them. This can't be undone.</p>
+    <form class="form" id="delf"><label>Type DELETE to confirm<span class="field"><input name="c" autocomplete="off" autocapitalize="characters"></span></label>
+    <p class="err" id="del-err"></p><button class="btn danger wide">Delete everything</button></form>`);
+  $('#delf').addEventListener('submit', async (e) => {
+    e.preventDefault(); if (e.target.c.value.trim().toUpperCase() !== 'DELETE') { $('#del-err').textContent = 'Type DELETE to confirm.'; return; }
+    const btn = e.target.querySelector('.danger'); btn.disabled = true; btn.textContent = 'Deleting…';
+    const shared = sync.enabled() && (state.profile?.consentSync || state.profile?.community || (await account.get()) || (await myGroups()).length);
+    if (shared) {
+      try { await sync.deleteMe(); }
+      catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Delete everything'; return; }
+    }
+    await db.wipe(); try { localStorage.clear(); } catch { /* none */ }
+    location.replace(location.pathname);
+  });
+}
 function toastSheet(title, body, actions) {
   sheet(`<div class="sheet-head"><h2>${esc(title)}</h2></div><p>${body}</p>${actions}`);
 }
