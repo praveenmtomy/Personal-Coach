@@ -2,6 +2,7 @@ import { EXERCISES, buildPlan, needsDoctor, STEP, META } from './plan.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
+import * as fun from './fun.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -15,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '14';
+export const APP_VERSION = '15';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -23,9 +24,9 @@ let PROGRAM = null;
 function blockInfo() {
   const s = state.settings?.startDate; if (!s) return { block: 0, week: 1, daysLeft: 28 };
   const days = Math.max(0, Math.floor((parseYmd(ymd()) - parseYmd(s)) / 864e5));
-  return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28) };
+  return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28), weeks: Math.floor(days / 7) };
 }
-const makePlan = (p) => buildPlan(p, { block: blockInfo().block });
+const makePlan = (p) => buildPlan(p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
   const out = [];
   for (const k of Object.keys(to.days)) to.days[k].items.forEach((it, i) => { const was = from.days[k]?.items[i]?.id; if (was && was !== it.id) out.push([k, was, it.id]); });
@@ -84,7 +85,7 @@ const saveSession = () => { const s = state.session; sync.session(Object.assign(
 
 async function renderToday() {
   if (!pastCache) await loadPast();
-  if (state.profile && PROGRAM && PROGRAM.block !== blockInfo().block) PROGRAM = state.plan = makePlan(state.profile);
+  if (state.profile && PROGRAM && (PROGRAM.block !== blockInfo().block || (PROGRAM.beginner && PROGRAM.week !== blockInfo().weeks))) PROGRAM = state.plan = makePlan(state.profile);
   state.day ??= autoDay();
   const day = state.day;
   await loadSession(day);
@@ -95,7 +96,7 @@ async function renderToday() {
   let body;
   if (d) {
     body = `<p class="lead">${esc(d.title)}</p>
-      <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)} · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4</p>
+      <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}${PROGRAM.beginner ? '' : ` · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4`}</p>
       ${await blockNote()}
       <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
       ${d.items.map(exCard).join('')}
@@ -108,7 +109,12 @@ async function renderToday() {
   } else {
     body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
   }
-  view.innerHTML = `<div class="day-pick">${chips}</div>${await inboxNote()}${body}`;
+  view.innerHTML = `${await heroHtml()}<div class="day-pick">${chips}</div>${await inboxNote()}${body}`;
+  $('#hero-go')?.addEventListener('click', () => {
+    const k = autoDay(); state.day = PROGRAM.days[k] ? k : state.day; const it = PROGRAM.days[state.day]?.items.find((x) => !(state.session.log[x.id] || []).some((t) => t.done)) || PROGRAM.days[state.day]?.items[0];
+    state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  });
+  $('#hero-log')?.addEventListener('click', () => go('history'));
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
   $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
   refreshInbox();
@@ -119,9 +125,10 @@ async function renderToday() {
   view.querySelectorAll('[data-exnote]').forEach((t) => t.addEventListener('change', () => { (state.session.exNotes ??= {})[t.dataset.exnote] = t.value.trim(); saveSession(); }));
   view.querySelectorAll('.set input').forEach((i) => i.addEventListener('change', () => { setLog(i.dataset.ex)[i.dataset.i][i.dataset.k] = i.value; saveSession(); }));
   view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
-    const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; saveSession(); renderToday();
+    const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; if (s.done) fun.buzz(); saveSession(); renderToday();
   }));
   $('#finish')?.addEventListener('click', openFinish);
+  $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
 }
 function planItem(id) {
@@ -133,6 +140,7 @@ function setLog(id) {
   state.session.log[id] ??= Array.from({ length: it.sets }, () => ({ kg: '', reps: '', done: false }));
   return state.session.log[id];
 }
+const bwOnly = (id) => id === 'brisk-walk' || (PROGRAM.beginner && META[id]?.equip === 'Bodyweight');
 function exCard(it) {
   const ex = EXERCISES[it.id], log = state.session.log[it.id] || [], sg = suggest(it);
   const done = log.length && log.filter((s) => s.done).length >= it.sets;
@@ -149,9 +157,9 @@ function exCard(it) {
       <div class="demo">${demoImg(it.id)}</div>
       <ul class="cues">${ex.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
-      ${sets.map((s, i) => `<div class="set">
+      ${sets.map((s, i) => `<div class="set ${bwOnly(it.id) ? 'bw' : ''}">
         <span class="n">${i + 1}</span>
-        <label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="${sg?.kg ?? 0}" aria-label="Set ${i + 1} weight"><span>kg</span></label>
+        ${bwOnly(it.id) ? '' : `<label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="${sg?.kg ?? 0}" aria-label="Set ${i + 1} weight"><span>kg</span></label>`}
         <label class="field"><input inputmode="numeric" data-ex="${it.id}" data-i="${i}" data-k="reps" value="${esc(s.reps)}" placeholder="${it.reps}" aria-label="Set ${i + 1} ${unitLabel}"><span>${unitLabel}</span></label>
         <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
       </div>`).join('')}
@@ -165,7 +173,7 @@ function openFinish() {
   const s = state.session;
   sheet(`<div class="sheet-head"><h2>How was it?</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="fin">
-      <label>Back pain right now (0 to 10): <output id="painv">${s.pain ?? 0}</output>
+      <label>Any pain or discomfort right now (0 to 10): <output id="painv">${s.pain ?? 0}</output>
         <input type="range" min="0" max="10" step="1" name="pain" value="${s.pain ?? 0}"></label>
       <p class="kv">Up to 3 that settles by tomorrow morning is OK. Sharper pain, pain that builds during a set or spreads down a leg: stop that move and check with your doctor or physio.</p>
       <label>Notes<textarea name="notes" rows="3" style="border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px">${esc(s.notes)}</textarea></label>
@@ -173,11 +181,18 @@ function openFinish() {
     </form>`);
   const f = $('#fin');
   f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
-  f.addEventListener('submit', async (e) => { e.preventDefault(); s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(); renderToday(); });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
 }
 
 async function blockNote() {
   const b = blockInfo(), p = state.profile;
+  if (PROGRAM.beginner) {
+    // every 2 weeks the starter plan grows a little: celebrate it
+    const stage = Math.min(2, Math.floor((b.weeks || 0) / 2)), seenSt = (await db.get('kv', 'stageSeen').catch(() => null)) ?? 0;
+    if (stage > seenSt) return `<div class="note blk"><b>Level up! 🎉</b> Two weeks done. Your walks are now ${esc(PROGRAM.days.A.items[0].reps)} minutes, with a few more moves. You've got this.
+      <button class="btn small" id="stage-ok" style="margin-top:6px">Let's go</button></div>`;
+    return '';
+  }
   const fmtList = (ch) => ch.slice(0, 6).map(([k, was, now]) => `<li>Day ${esc(k)}: ${esc(EXERCISES[was].name)} → <b>${esc(EXERCISES[now].name)}</b></li>`).join('');
   const seen = (await db.get('kv', 'blockSeen').catch(() => null)) ?? 0;
   if (b.block > seen) {
@@ -214,6 +229,10 @@ function suggest(it) {
   const allClean = last.sets.length >= it.sets && last.sets.every((t) => t.done && (num(t.reps) ?? 0) >= it.reps);
   const recent = (pastCache.vids || []).filter((v) => v.ex === it.id && v.summary?.score != null && (Date.now() - v.at) / 864e5 < 21);
   const form = recent.length ? recent.reduce((t, v) => t + v.summary.score, 0) / recent.length : null;
+  if (bwOnly(it.id)) {
+    const u = it.unit === 'reps' ? '' : ' ' + it.unit, txt = last.sets.map((t) => `${t.reps || '?'}${u}`).join(', ');
+    return { lastTxt: txt, kg: null, why: allClean ? 'Nice work. Same again, or a little more if it felt easy' : 'Do what you can. Every bit counts' };
+  }
   const lastTxt = last.sets.map((t) => `${t.kg || 0}×${t.reps || '?'}`).join(', ');
   if (form != null && form < 70) return { lastTxt, kg: top || null, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
   if (!allClean) return { lastTxt, kg: top || null, why: `Same again: hit ${it.reps} clean reps on every set` };
@@ -304,6 +323,10 @@ async function openCheckin() {
 }
 
 /* ---------- Progress ---------- */
+async function badgesHtml() {
+  const { have } = await fun.checkBadges(await myStats());
+  return `<h2>Badges</h2><div class="badges">${fun.BADGES.map(([id, e, n, d]) => `<div class="badge ${have[id] ? '' : 'locked'}" title="${esc(d)}"><span>${e}</span><b>${esc(n)}</b><small>${esc(d)}</small></div>`).join('')}</div>`;
+}
 async function renderProgress() {
   const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date));
   const sessions = await db.all('sessions').catch(() => []);
@@ -318,7 +341,7 @@ async function renderProgress() {
   const pct = lost != null ? (lost / start) * 100 : null;
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
-  view.innerHTML = `${ci}
+  view.innerHTML = `${ci}${await badgesHtml()}
     <form class="form note" id="logf">
       <strong>Log for ${esc(fmtDate(ymd()))}</strong>
       <div class="row" style="flex-wrap:nowrap">
@@ -514,6 +537,108 @@ function watchSteps() {
   $('#ucopy').addEventListener('click', copy('#wurl', '#ucopy'));
 }
 
+/* ---------- Today hero: weekly ring, streak, one big button ---------- */
+const weeklyTarget = () => Math.max(2, Math.min(5, Object.keys(PROGRAM.days).length || state.profile?.days || 3));
+async function myStats() {
+  const a = await fun.activeDays(sessionDone), st = fun.stats(a.days, weeklyTarget());
+  const vids = (await db.all('videos').catch(() => [])).length, cheers = (await db.get('kv', 'cheersGiven').catch(() => null)) || 0;
+  return { ...st, workouts: a.workouts, videos: vids, cheers };
+}
+async function heroHtml() {
+  const st = await myStats(), k = autoDay(), planned = PROGRAM.days[k];
+  const doneToday = st.today, left = Math.max(0, st.target - st.week);
+  const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
+  const btn = doneToday ? '<button class="btn wide" id="hero-log">Log a walk or activity</button>'
+    : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
+  return `<section class="hero">${fun.ring(st.week, st.target)}
+    <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p>${st.streak ? `<p class="hero-s">🔥 ${st.streak}-week streak</p>` : ''}</div></section>${btn}`;
+}
+async function celebrate() {
+  fun.confetti(); fun.buzz([20, 40, 20]);
+  const st = await myStats(), { fresh } = await fun.checkBadges(st);
+  const groups = sync.enabled() ? await myGroups() : [];
+  sheet(`<div class="celebrate"><div class="big-emoji">🎉</div><h2>Workout done!</h2>
+    <p>${st.week} of ${st.target} active days this week${st.streak ? ` · 🔥 ${st.streak}-week streak` : ''}.</p>
+    ${fresh.map((id) => { const b = fun.badge(id); return `<div class="badge new"><span>${b[1]}</span><b>${esc(b[2])}</b><small>${esc(b[3])}</small></div>`; }).join('')}
+    ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
+    <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
+  $('#cel-photo')?.addEventListener('click', () => photoSheet());
+}
+async function badgeCheckQuiet() { const { fresh } = await fun.checkBadges(await myStats()); if (fresh.length) fun.confetti(); }
+
+/* ---------- Profile picture: a fun avatar or your own photo ---------- */
+const AVATARS = ['🦁', '🐯', '🐻', '🦊', '🐼', '🐨', '🐸', '🐵', '🦉', '🐢', '🐬', '🦄', '🐝', '🦅', '🐺', '🐙', '🌟', '⚡', '🔥', '🌊', '🏃', '🚴', '🏊', '🎾', '⚽', '🏀', '🧘', '💪'];
+function avatarHtml(av, name, cls = '') {
+  const v = String(av || '');
+  if (v.startsWith('e:')) return `<span class="av emo ${cls}">${esc(v.slice(2))}</span>`;
+  if (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v)) return `<img class="av ${cls}" src="${v}" alt="">`;
+  return fun.avatar(name, cls);
+}
+async function shrinkImage(file, max, q) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  const img = bmp || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const w = img.width, h = img.height, cv = document.createElement('canvas');
+  if (max.square) { const s = Math.min(w, h); cv.width = cv.height = max.square; cv.getContext('2d').drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, max.square, max.square); }
+  else { const k = Math.min(1, max.side / Math.max(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); }
+  return cv.toDataURL('image/jpeg', q);
+}
+function avatarSheet() {
+  const p = state.profile; let pick = p.avatar || '';
+  const draw = () => {
+    sheet(`<div class="sheet-head"><h2>Your picture</h2><button class="btn small" data-close>Close</button></div>
+      <div class="av-now">${avatarHtml(pick, p.community?.name || p.name, 'xl')}</div>
+      <div class="av-grid">${AVATARS.map((e) => `<button class="av-pick ${pick === 'e:' + e ? 'on' : ''}" data-av="${e}">${e}</button>`).join('')}</div>
+      <div class="row"><label class="btn">📷 Use a photo<input type="file" id="av-file" accept="image/*" hidden></label><button class="btn" id="av-none">Use initials</button></div>
+      <p class="kv">Only people in your groups see it, inside the app.</p><p class="err" id="av-err"></p>
+      <button class="btn primary wide" id="av-save">Save</button>`);
+    $('#sheet-body').querySelectorAll('[data-av]').forEach((b) => b.addEventListener('click', () => { pick = 'e:' + b.dataset.av; draw(); }));
+    $('#av-none').addEventListener('click', () => { pick = ''; draw(); });
+    $('#av-file').addEventListener('change', async (e) => { try { pick = await shrinkImage(e.target.files[0], { square: 160 }, 0.72); draw(); } catch { $('#av-err').textContent = 'Couldn\'t read that photo.'; } });
+    $('#av-save').addEventListener('click', async () => {
+      const btn = $('#av-save'); btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        if (sync.enabled() && (await myGroups()).length) await sync.setAvatar(pick);
+        state.profile = { ...state.profile, avatar: pick }; await db.put('kv', state.profile, 'profile');
+        closeSheet(true); if (state.tab === 'friends') renderFriends();
+      } catch (er) { $('#av-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Save'; }
+    });
+  };
+  draw();
+}
+
+/* ---------- Post-workout photo, for the groups you pick ---------- */
+async function photoSheet() {
+  const groups = await myGroups(), tags = await groupTags(); let img = '';
+  const draw = () => {
+    sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
+      ${img ? `<img class="ph-prev" src="${img}" alt="">` : '<label class="ph-pick">📸<span>Take or choose a photo</span><input type="file" id="ph-file" accept="image/*" hidden></label>'}
+      <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
+      <p class="lbl">Share with</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+      <div class="note">Only the groups you tick can see it, inside the app. It's deleted after 7 days, and you can delete it sooner. It's stored privately in the app's Google Drive, never public. Friends could still take a screenshot, so share what you're happy with.</div>
+      <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
+    $('#ph-file')?.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } });
+    $('#phf').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = e.target, gs = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value), btn = f.querySelector('.primary');
+      if (!gs.length) { $('#ph-err').textContent = 'Pick at least one group.'; return; }
+      btn.disabled = true; btn.textContent = 'Posting…';
+      try { await sync.photoPost(gs, img, f.cap.value.trim()); closeSheet(true); fun.confetti(); if (state.tab === 'friends') renderFriends(); }
+      catch (er) { $('#ph-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Post'; }
+    });
+  };
+  draw();
+}
+async function viewPhoto(key, mine, caption, name) {
+  sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`);
+  try {
+    const j = await sync.photoGet(key);
+    sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div>
+      <img class="ph-view" src="${j.image}" alt="" draggable="false">${caption ? `<p>${esc(caption)}</p>` : ''}
+      ${mine ? '<button class="btn danger wide" id="ph-del">Delete photo</button>' : ''}`);
+    $('.ph-view').addEventListener('contextmenu', (e) => e.preventDefault());
+    $('#ph-del')?.addEventListener('click', async () => { try { await sync.photoDelete(key); closeSheet(true); renderFriends(); } catch (er) { toastSheet('Couldn\'t delete', esc(er.message), '<button class="btn wide" data-close>OK</button>'); } });
+  } catch (er) { $('#sheet-body .kv').textContent = er.message; }
+}
+
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
 let inboxBusy = false;
 async function refreshInbox(force) {
@@ -578,8 +703,12 @@ async function renderFriends() {
     $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     $('#watch')?.addEventListener('click', watchSteps);
+    view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name)));
+    $('#g-photo')?.addEventListener('click', () => photoSheet());
+    $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
-      const nudge = !!x.dataset.nudge; x.disabled = true; x.textContent = nudge ? '👋 Nudged' : '👏 High-fived';
+      const nudge = !!x.dataset.nudge; x.disabled = true; x.textContent = nudge ? '👋 Nudged' : '👏 High-fived'; fun.buzz();
+      if (!nudge) { await db.put('kv', ((await db.get('kv', 'cheersGiven').catch(() => null)) || 0) + 1, 'cheersGiven'); badgeCheckQuiet(); }
       try { await sync.groupCheer(g.id, x.dataset.cheer || x.dataset.nudge, nudge ? 'nudge' : 'cheer'); b = await sync.groupBoard(g.id); draw(); }
       catch (er) { x.disabled = false; x.textContent = er.message; }
     }));
@@ -608,10 +737,11 @@ function groupHtml(g, tag, b, msg) {
       }).join('')}</div>` : '';
   const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.me ? 'me' : ''}">
       <span class="lb-n">${i + 1}</span>
-      <span class="lb-name"><b>${esc(x.name)}${x.me ? ' (you)' : ''}${x.cheersToday ? ` <span class="hf">👏 ${x.cheersToday}</span>` : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small>${cheerBtn(x)}</span>
+      <span class="lb-name">${avatarHtml(x.avatar, x.name)}<b>${esc(x.name)}${x.me ? ' (you)' : ''}${x.cheersToday ? ` <span class="hf">👏 ${x.cheersToday}</span>` : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small>${cheerBtn(x)}</span>
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
-  return `<h2 class="g-title">${esc(g.name)}</h2>
+  return `<div class="row g-top"><button class="btn primary" id="g-photo">📸 Post a photo</button><button class="btn" id="g-me">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My picture</button></div>
+    <h2 class="g-title">${esc(g.name)}</h2>
     <p class="sub" style="margin-bottom:6px">${tag && tag !== g.name ? `Your private label: ${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
     ${chHtml}
@@ -634,7 +764,10 @@ function feedHtml(b) {
   let last = '', out = '';
   for (const x of f) {
     const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
-    out += `<div class="feed-i ${x.kind}"><b>${esc(x.name)}</b> ${esc(x.text)}${x.toMe ? ' (you)' : ''}</div>`;
+    const av = (b.people || []).find((pp) => pp.id === x.who)?.avatar;
+    out += x.kind === 'photo'
+      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}</span><em>View ▸</em></button>`
+      : `<div class="feed-i ${x.kind}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${esc(x.text)}${x.toMe ? ' (you)' : ''}</span></div>`;
   }
   return `<h2>This week in the group</h2><div class="feed">${out}</div>`;
 }
@@ -657,7 +790,7 @@ function renderJoin(code) {
     if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
     btn.disabled = true; btn.textContent = 'Joining…';
     try {
-      const j = await sync.groupJoin(code, dn), groups = await myGroups();
+      const j = await sync.groupJoin(code, dn, state.profile.avatar || ''), groups = await myGroups();
       await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
       state.pendingJoin = null; fr.group = j.group.id; await shareActiveDays(); renderFriends();
     } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
@@ -676,7 +809,7 @@ function createGroupSheet() {
     if (!name || !dn) { $('#gc-err').textContent = 'Add a group name and your name.'; return; }
     btn.disabled = true; btn.textContent = 'Creating…';
     try {
-      const j = await sync.groupCreate(name, dn);
+      const j = await sync.groupCreate(name, dn, state.profile.avatar || '');
       await saveGroups([...(await myGroups()), j.group]);
       if (tag) await db.put('kv', { ...(await groupTags()), [j.group.id]: tag }, 'groupTags');
       fr.group = j.group.id; await shareActiveDays(); closeSheet(true); go('friends'); inviteSheet(j.group);
@@ -1121,7 +1254,7 @@ const STEPS = [
   ] },
   { title: 'Your goal', sub: 'Pick what matters most right now.', fields: [
     { k: 'goal', label: 'Main goal', type: 'pick', req: true, opts: [['fat', 'Lose fat'], ['strength', 'Get stronger'], ['fitness', 'General fitness']] },
-    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['new', 'New to it'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
+    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
   ] },
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
     { k: 'days', label: 'Days a week', type: 'pick', req: true, opts: [[2, '2'], [3, '3'], [4, '4'], [5, '5']] },
@@ -1278,10 +1411,12 @@ function openSettings() {
     <h2>Your data</h2>
     <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
+    ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
     <p class="kv" id="usage"></p><p class="kv">Personal Coach version ${APP_VERSION}</p>`);
   $('#delme').addEventListener('click', deleteEverything);
+  $('#avset')?.addEventListener('click', avatarSheet);
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
@@ -1343,13 +1478,13 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet and Google Drive folder run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p>
+    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Drive (never public) and deleted after 7 days, or sooner if you delete it. The app has no save or share button for friends' photos, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet, the backup folder and this phone.</p>
     <h3>Your health</h3><p>Personal Coach gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>
-    <p>This removes you from every friends group, deletes your sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them. This can't be undone.</p>
+    <p>This removes you from every friends group, deletes your photos, sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them. This can't be undone.</p>
     <form class="form" id="delf"><label>Type DELETE to confirm<span class="field"><input name="c" autocomplete="off" autocapitalize="characters"></span></label>
     <p class="err" id="del-err"></p><button class="btn danger wide">Delete everything</button></form>`);
   $('#delf').addEventListener('submit', async (e) => {

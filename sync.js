@@ -90,8 +90,8 @@ async function gcall(action, extra = {}) {
   if (!j.ok) throw new Error(j.error || 'Something went wrong');
   return j;
 }
-export const groupCreate = (name, display_name) => gcall('group_create', { name, display_name });
-export const groupJoin = (group, display_name) => gcall('group_join', { group, display_name });
+export const groupCreate = (name, display_name, avatar) => gcall('group_create', { name, display_name, avatar });
+export const groupJoin = (group, display_name, avatar) => gcall('group_join', { group, display_name, avatar });
 export const groupLeave = (group) => gcall('group_leave', { group });
 export const groupEdit = (group, changes) => gcall('group_edit', { group, ...changes });
 export const groupRemove = (group, member) => gcall('group_remove', { group, member });
@@ -104,3 +104,7 @@ export const groupCheer = (group, member, kind = 'cheer') => gcall('group_cheer'
 export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
+export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
+export const photoPost = (groups, image, caption) => gcall('photo_post', { groups, image, caption });
+export const photoGet = (photo) => gcall('photo_get', { photo });
+export const photoDelete = (photo) => gcall('photo_delete', { photo });

@@ -21,6 +21,8 @@ export const EXERCISES = {
   'glute-bridge': { name: 'Glute bridge', view: 'Side-on, camera low',
     cues: ['Feet flat, hip-width', 'Squeeze glutes to lift; ribs stay down', 'Stop at a straight line, don\'t arch'],
     track: { joint: 'hip', mode: 'extend', reach: 165, back: 140, pattern: 'bridge', work: 'hi', point: 'hip' } },
+  'brisk-walk': { name: 'Brisk walk', view: 'Side-on',
+    cues: ['Stand tall, eyes ahead', 'Swing the arms, quick light steps', 'Breathing harder but you can still talk'], track: { pattern: 'carry' } },
   'farmer-carry': { name: 'Farmer carry', view: 'Front or side',
     cues: ['Stand tall, shoulders down', 'Short, quick steps', 'Grip hard, no leaning'], track: { pattern: 'carry' } },
   'dead-bug': { name: 'Dead bug', view: 'Side-on, camera low',
@@ -132,7 +134,42 @@ const VARIANTS = {
 };
 const DAY_SETS = { 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 5, 6] }; // weekday numbers, 0 = Sunday
 
+// "Just starting": tiny wins that grow every 2 weeks. Any movement counts.
+const START = [
+  { walk: 10, sets: 1, days: 3, moves: { A: [['bw-box-squat', 8], ['incline-push-up', 6]], B: [['glute-bridge', 8], ['bird-dog', 4, true]], C: [['bw-box-squat', 8], ['incline-push-up', 6]] } },
+  { walk: 15, sets: 2, days: 3, moves: { A: [['bw-box-squat', 8], ['incline-push-up', 6], ['glute-bridge', 10]], B: [['glute-bridge', 10], ['bird-dog', 5, true], ['bw-box-squat', 8]], C: [['incline-push-up', 8], ['bw-box-squat', 10], ['bird-dog', 5, true]] } },
+  { walk: 20, sets: 2, days: 4, moves: { A: [['bw-box-squat', 10], ['incline-push-up', 8], ['glute-bridge', 12], ['bird-dog', 5, true]], B: [['step-up', 8, true], ['incline-push-up', 8], ['glute-bridge', 12], ['dead-bug', 5, true]], C: [['bw-box-squat', 12], ['incline-push-up', 10], ['bird-dog', 6, true], ['side-plank-knees', 15, true, 's']] } },
+];
+export const START_WEEKS = 8;
+function startPlan(p, week) {
+  const stage = START[Math.min(2, Math.floor(week / 2) > 1 ? 2 : Math.floor(week / 2))];
+  const injuries = p.injuries || [];
+  const n = Math.min(stage.days, Math.max(2, p.days || 3));
+  const keys = ['A', 'B', 'C'].slice(0, Math.min(3, n));
+  const mk = (list) => list.map(([id, reps, each, unit]) => {
+    for (const area of injuries) { const alt = SWAPS[area]?.[id]; if (alt) id = alt.find((a) => (META[a]?.equip === 'Bodyweight')) || id; }
+    return { id, sets: stage.sets, reps, unit: unit || 'reps', each: !!each };
+  });
+  const days = {};
+  for (const k of keys) days[k] = { title: 'Day ' + k, items: [{ id: 'brisk-walk', sets: 1, reps: stage.walk, unit: 'min', each: false }, ...mk(stage.moves[k])] };
+  if (n >= 4) days.D = { title: 'Walk day', items: [{ id: 'brisk-walk', sets: 2, reps: stage.walk, unit: 'min', each: false }] };
+  const order = Object.keys(days), schedule = {};
+  DAY_SETS[order.length].forEach((wd, i) => { schedule[wd] = order[i]; });
+  const left = Math.max(0, START_WEEKS - week);
+  return {
+    block: 0, beginner: true, week,
+    name: `Just starting · week ${week + 1}`,
+    note: `Small wins build the habit. Any movement counts: a walk with a friend, gardening, a swim. Log it in History.${left ? ` Every 2 weeks it grows a little. In ${left} week${left > 1 ? 's' : ''} you'll be ready for a full plan.` : ' You\'re ready for a full plan: tap Settings, then Redo setup and pick "Coming back after a break".'}`,
+    warmup: 'Start the walk slowly for 2 minutes. That\'s your warm-up.',
+    dailyTitle: 'Two-minute stretch', backRoutine: [{ id: 'cat-cow', sets: 1, reps: 8, unit: 'reps', each: false }, { id: 'bird-dog', sets: 1, reps: 4, unit: 'reps', each: true }],
+    days, schedule,
+    restDay: 'Rest, or a short easy walk if you feel like it. Any movement counts.',
+    targets: targets(p),
+  };
+}
+
 export function buildPlan(p, opt = {}) {
+  if (p.exp === 'starting') return startPlan(p, opt.week || 0);
   const block = opt.block || 0;
   const place = TEMPLATES[p.place] ? p.place : 'gym', T = TEMPLATES[place];
   const injuries = p.injuries || [];
@@ -209,6 +246,7 @@ export const needsDoctor = (p) => p.age >= 45 || (p.injuries || []).length > 0 |
 // Library filters: main muscles and equipment for each exercise
 const M = (muscles, equip) => ({ muscles, equip });
 export const META = {
+  'brisk-walk': M(['Heart', 'Legs'], 'Bodyweight'),
   'goblet-box-squat': M(['Legs', 'Glutes'], 'Dumbbell or kettlebell'), 'bw-box-squat': M(['Legs', 'Glutes'], 'Bodyweight'),
   'step-up': M(['Legs', 'Glutes'], 'Bodyweight'), 'reverse-lunge': M(['Legs', 'Glutes'], 'Bodyweight'), 'leg-press': M(['Legs', 'Glutes'], 'Machine'),
   'hamstring-curl': M(['Legs'], 'Machine'), 'glute-bridge': M(['Glutes'], 'Bodyweight'), 'hip-hinge': M(['Glutes', 'Back'], 'Bodyweight'),

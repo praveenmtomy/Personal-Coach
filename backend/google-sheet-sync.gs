@@ -22,11 +22,14 @@ const TABS = {
   accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated'],
   // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
   groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
-  group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated'],
+  group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
   // High-fives and nudges between members of one group (one of each per person per day)
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated'],
+  // Post-workout photos: the picture is a private file in Drive, shown only to the groups chosen. Deleted after 7 days.
+  photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated'],
 };
-const GROUP_ACTIONS = ['delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const PHOTO_FOLDER = 'Personal Coach photos', PHOTO_DAYS = 7;
+const GROUP_ACTIONS = ['set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
 const BACKUP_FOLDER = 'Personal Coach backups';
 
 function doPost(e) {
@@ -112,7 +115,7 @@ function groupBoard(group, members, me) {
       }
     }
     const all = Object.keys(Object.assign({}, ...Object.values(w))).sort(), last = all.length ? all[all.length - 1] : '';
-    return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, days: week, count: week.length, streak,
+    return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
       avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress,
       last, quiet: last ? daysAgo(last) : null, activeToday: last === today,
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
@@ -127,6 +130,12 @@ function groupBoard(group, members, me) {
   });
   // nudges stay between the two people; high-fives show to the group
   cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, kind: c.kind, toMe: c.to === String(me) }); });
+  rowsOf('photos').forEach((ph) => {
+    const pid = String(ph.person_id), date = ymd(ph.date);
+    if (!short[pid] || daysAgo(date) > PHOTO_DAYS - 1 || String(ph.group_ids).split(',').indexOf(String(group.id)) < 0) return;
+    feed.push({ date, at: ph.updated instanceof Date ? ph.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: 'posted a photo', kind: 'photo',
+      photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me) });
+  });
   feed.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
   return { ok: true, week: thisWeek, today, people, challenge: ch, feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
@@ -141,10 +150,23 @@ function upsertRaw(name, row) {
   const i = ids.indexOf(String(row[0]));
   if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
 }
+function photoFolder() { const it = DriveApp.getFoldersByName(PHOTO_FOLDER); return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER); }
+const photoKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'photo:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+function ymd2(v, tz) { return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v).slice(0, 10); }
+function dropPhoto(ph) {
+  try { DriveApp.getFileById(ph.file_id).setTrashed(true); } catch (e) { /* already gone */ }
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('photos'); if (sh) sh.deleteRow(ph._row);
+}
+// Photos older than 7 days are deleted
+function cleanPhotos() {
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), cutoff = Utilities.formatDate(new Date(Date.now() - PHOTO_DAYS * 864e5), tz, 'yyyy-MM-dd');
+  rowsOf('photos').reverse().forEach((ph) => { if (ymd2(ph.date, tz) <= cutoff) dropPhoto(ph); });
+}
 // "Delete my data": removes every row about this person, the groups they run, their sign-in and their Drive backup.
 function deleteMe(me) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const owned = {}; rowsOf('groups').forEach((g) => { if (String(g.owner_id) === me) owned[String(g.id)] = true; });
+  rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) { try { DriveApp.getFileById(ph.file_id).setTrashed(true); } catch (e) { /* gone */ } } });
   let n = 0;
   Object.keys(TABS).forEach((name) => {
     const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return;
@@ -164,6 +186,7 @@ function groupSheet(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), cols = TABS[name];
   const sh = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sh.getLastRow() === 0) { sh.appendRow(cols); sh.setFrozenRows(1); sh.getRange(1, 1, 1, cols.length).setFontWeight('bold'); }
+  else sh.getRange(1, 1, 1, cols.length).setValues([cols]); // adds new columns to older sheets
   return sh;
 }
 function newCode() {
@@ -171,6 +194,13 @@ function newCode() {
   const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Date.now());
   for (let i = 0; i < 10; i++) c += abc[(bytes[i] + 256) % abc.length];
   return c;
+}
+// An avatar is an emoji ("e:🦁") or a small JPEG photo as a data URL (kept under 40 KB)
+function cleanAvatar(v) {
+  v = String(v || '');
+  if (/^e:.{1,8}$/.test(v)) return v;
+  if (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length < 40000) return v;
+  return '';
 }
 const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30);
 function groupAction(b) {
@@ -182,7 +212,7 @@ function groupAction(b) {
   const activeIn = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.active) === 'yes');
   const myRow = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.person_id) === me)[0];
   const setMember = (gid, name, active) => {
-    const row = [gid + ':' + me, gid, me, clean(cleanName(name)), active ? 'yes' : 'no', new Date()], r = myRow(gid);
+    const r = myRow(gid), row = [gid + ':' + me, gid, me, clean(cleanName(name)), active ? 'yes' : 'no', new Date(), cleanAvatar(b.avatar) || (r ? r.avatar || '' : '')];
     if (r) ms.getRange(r._row, 1, 1, row.length).setValues([row]); else ms.appendRow(row);
   };
   if (b.action === 'group_create') {
@@ -191,10 +221,43 @@ function groupAction(b) {
     if (groups.filter((g) => String(g.owner_id) === me).length >= 20) return { ok: false, error: 'You already run 20 groups' };
     const id = newCode();
     gs.appendRow([id, clean(name), me, '', new Date()]);
-    ms.appendRow([id + ':' + me, id, me, clean(dn), 'yes', new Date()]);
+    ms.appendRow([id + ':' + me, id, me, clean(dn), 'yes', new Date(), cleanAvatar(b.avatar)]);
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (b.action === 'set_avatar') {
+    const av = cleanAvatar(b.avatar); if (b.avatar && !av) return { ok: false, error: 'That picture is too big' };
+    members.forEach((m) => { if (String(m.person_id) === me) ms.getRange(m._row, 7).setValue(av); });
+    return { ok: true };
+  }
+  if (b.action === 'photo_post') {
+    // share one photo with the groups chosen (only groups I'm in)
+    const mineIds = members.filter((m) => String(m.person_id) === me && String(m.active) === 'yes').map((m) => String(m.group_id));
+    const gids = (b.groups || []).map(String).filter((x) => mineIds.indexOf(x) >= 0);
+    if (!gids.length) return { ok: false, error: 'Pick at least one group' };
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(String(b.image || '')) || String(b.image).length > 700000) return { ok: false, error: 'That photo is too big' };
+    cleanPhotos();
+    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    if (rowsOf('photos').filter((ph) => String(ph.person_id) === me && ymd2(ph.date, tz) === today).length >= 3) return { ok: false, error: 'You can post 3 photos a day' };
+    const blob = Utilities.newBlob(Utilities.base64Decode(String(b.image).split(',')[1]), 'image/jpeg', Utilities.getUuid() + '.jpg');
+    const file = photoFolder().createFile(blob); // private: never shared, only read by this script
+    const id = Utilities.getUuid();
+    groupSheet('photos').appendRow([id, me, gids.join(','), today, file.getId(), clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date()]);
+    return { ok: true, photo: photoKey(id) };
+  }
+  if (b.action === 'photo_get' || b.action === 'photo_delete') {
+    cleanPhotos();
+    const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo))[0];
+    if (!ph) return { ok: false, error: 'This photo has expired' };
+    if (b.action === 'photo_delete') {
+      if (String(ph.person_id) !== me) return { ok: false, error: 'Only the person who posted it can delete it' };
+      dropPhoto(ph); return { ok: true };
+    }
+    const allowed = String(ph.group_ids).split(',').some((gid) => members.some((m) => String(m.group_id) === gid && String(m.person_id) === me && String(m.active) === 'yes')
+      && members.some((m) => String(m.group_id) === gid && String(m.person_id) === String(ph.person_id) && String(m.active) === 'yes'));
+    if (!allowed) return { ok: false, error: 'Not available' };
+    return { ok: true, image: 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(ph.file_id).getBlob().getBytes()) };
+  }
   if (b.action === 'group_inbox') {
     // high-fives and nudges sent to me in the last 3 days, across my groups
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), since = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), tz, 'yyyy-MM-dd');
@@ -258,7 +321,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -359,5 +422,6 @@ function account(b) {
 function authorise() {
   SpreadsheetApp.getActiveSpreadsheet().getName();
   folder().getName();
+  photoFolder().getName();
   return 'OK';
 }
