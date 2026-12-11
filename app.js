@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '19';
+export const APP_VERSION = '20';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -667,7 +667,7 @@ async function photoSheet() {
       ${img ? `<img class="ph-prev" src="${img}" alt="">` : '<label class="ph-pick">📸<span>Take or choose a photo</span><input type="file" id="ph-file" accept="image/*" hidden></label>'}
       <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
       <p class="lbl">Share with</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
-      <div class="note">Only the groups you tick can see it, inside the app. It's deleted after 7 days, and you can delete it sooner. It's stored privately in the app's Google Drive, never public. Friends could still take a screenshot, so share what you're happy with.</div>
+      <div class="note">Only the groups you tick can see it, inside the app. It's deleted after 7 days, and you can delete it sooner. It's stored privately in the app's Google Sheet, never public. Friends could still take a screenshot, so share what you're happy with.</div>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
     $('#ph-file')?.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } });
     $('#phf').addEventListener('submit', async (e) => {
@@ -1434,7 +1434,7 @@ function drawCreateAccount(afterSetup) {
     <form class="form" id="acf">
       <label>Sign-in name<span class="field"><input name="user" value="${esc((state.profile?.name || '').toLowerCase())}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
       ${pinField('pin1', '6-digit PIN')}${pinField('pin2', 'PIN again')}
-      <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to my coach's Google Drive, so I can sign in elsewhere. Videos stay on this phone.</span></label>
+      <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to the app's private Google Sheet, so I can sign in elsewhere. Videos stay on this phone.</span></label>
       <p class="err" id="err" role="alert"></p>
       <div class="row">${afterSetup ? '<button type="button" class="btn" id="skip">Not now</button>' : ''}<button class="btn primary" style="flex:1">Save sign-in</button></div>
     </form>`;
@@ -1563,9 +1563,9 @@ document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-
 function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
-    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet and Google Drive folder run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Drive (never public) and deleted after 7 days, or sooner if you delete it. The app has no save or share button for friends' photos, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
-    <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet, the backup folder and this phone.</p>
+    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
+    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after 7 days, or sooner if you delete it. The app has no save or share button for friends' photos, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>Fitkin gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {

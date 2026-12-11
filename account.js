@@ -1,5 +1,5 @@
 // Sign-in with a name and a 6-digit PIN. The PIN never leaves the phone: only a slow hash of it does.
-// Full backups (no videos) go to the coach's Google Drive through the Sheet script.
+// Full backups (no videos) are stored in the Sheet through the Sheet script.
 import { SYNC_URL } from './config.js';
 import * as db from './db.js';
 

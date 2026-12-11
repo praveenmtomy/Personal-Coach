@@ -1,5 +1,5 @@
 /**
- * Fitkin (formerly Personal Coach): Google Sheet backup. Folder names below keep the old name so existing backups still work.
+ * Fitkin: Google Sheet backend. Everything (records, sign-in backups, photos) lives in this Sheet; no Drive permission needed.
  * Paste this into Extensions > Apps Script of a new Google Sheet, then Deploy > New deployment > Web app
  * (Execute as: Me, Who has access: Anyone). Copy the web app URL into the app's config.js as SYNC_URL.
  *
@@ -25,12 +25,11 @@ const TABS = {
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
   // High-fives and nudges between members of one group (one of each per person per day)
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated'],
-  // Post-workout photos: the picture is a private file in Drive, shown only to the groups chosen. Deleted after 7 days.
+  // Post-workout photos: the picture is kept in the "blobs" tab, shown only to the groups chosen. Deleted after 7 days.
   photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated'],
 };
-const PHOTO_FOLDER = 'Personal Coach photos', PHOTO_DAYS = 7;
+const PHOTO_DAYS = 7;
 const GROUP_ACTIONS = ['set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
-const BACKUP_FOLDER = 'Personal Coach backups';
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -162,11 +161,35 @@ function upsertRaw(name, row) {
   const i = ids.indexOf(String(row[0]));
   if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
 }
-function photoFolder() { const it = DriveApp.getFoldersByName(PHOTO_FOLDER); return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER); }
+/* ---------- Blobs: backups and photos are stored in this Sheet (tab "blobs"), split into chunks.
+   No Google Drive permission needed. ---------- */
+const CHUNK = 45000;
+function blobSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('blobs') || ss.insertSheet('blobs');
+  if (sh.getLastRow() === 0) { sh.appendRow(['key', 'part', 'data', 'updated']); sh.setFrozenRows(1); }
+  return sh;
+}
+function blobRows(sh, key) {
+  const n = sh.getLastRow(); if (n < 2) return [];
+  const keys = sh.getRange(2, 1, n - 1, 1).getValues(), out = [];
+  for (let i = 0; i < keys.length; i++) if (String(keys[i][0]) === key) out.push(i + 2);
+  return out;
+}
+function blobDel(key) { const sh = blobSheet(); blobRows(sh, key).reverse().forEach((r) => sh.deleteRow(r)); }
+function blobPut(key, text) {
+  blobDel(key);
+  const sh = blobSheet(), rows = [];
+  for (let i = 0, p = 0; i < text.length || p === 0; i += CHUNK, p++) rows.push([key, p, "'" + text.slice(i, i + CHUNK), new Date()]);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+}
+function blobGet(key) {
+  const sh = blobSheet(), rs = blobRows(sh, key); if (!rs.length) return null;
+  return rs.map((r) => sh.getRange(r, 2, 1, 2).getValues()[0]).sort((a, b) => a[0] - b[0]).map((x) => String(x[1]).replace(/^'/, '')).join('');
+}
 const photoKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'photo:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
 function ymd2(v, tz) { return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v).slice(0, 10); }
 function dropPhoto(ph) {
-  try { DriveApp.getFileById(ph.file_id).setTrashed(true); } catch (e) { /* already gone */ }
+  blobDel('photo:' + ph.file_id);
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('photos'); if (sh) sh.deleteRow(ph._row);
 }
 // Photos older than 7 days are deleted
@@ -174,11 +197,11 @@ function cleanPhotos() {
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), cutoff = Utilities.formatDate(new Date(Date.now() - PHOTO_DAYS * 864e5), tz, 'yyyy-MM-dd');
   rowsOf('photos').reverse().forEach((ph) => { if (ymd2(ph.date, tz) <= cutoff) dropPhoto(ph); });
 }
-// "Delete my data": removes every row about this person, the groups they run, their sign-in and their Drive backup.
+// "Delete my data": removes every row about this person, the groups they run, their sign-in, backup and photos.
 function deleteMe(me) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const owned = {}; rowsOf('groups').forEach((g) => { if (String(g.owner_id) === me) owned[String(g.id)] = true; });
-  rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) { try { DriveApp.getFileById(ph.file_id).setTrashed(true); } catch (e) { /* gone */ } } });
+  rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) blobDel('photo:' + ph.file_id); });
   let n = 0;
   Object.keys(TABS).forEach((name) => {
     const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return;
@@ -191,7 +214,7 @@ function deleteMe(me) {
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
-  try { const f = folder().getFilesByName(me + '.json'); while (f.hasNext()) { f.next().setTrashed(true); n++; } } catch (e) { /* no Drive permission yet */ }
+  blobDel('backup:' + me);
   return { ok: true, removed: n };
 }
 function groupSheet(name) {
@@ -251,10 +274,9 @@ function groupAction(b) {
     cleanPhotos();
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
     if (rowsOf('photos').filter((ph) => String(ph.person_id) === me && ymd2(ph.date, tz) === today).length >= 3) return { ok: false, error: 'You can post 3 photos a day' };
-    const blob = Utilities.newBlob(Utilities.base64Decode(String(b.image).split(',')[1]), 'image/jpeg', Utilities.getUuid() + '.jpg');
-    const file = photoFolder().createFile(blob); // private: never shared, only read by this script
-    const id = Utilities.getUuid();
-    groupSheet('photos').appendRow([id, me, gids.join(','), today, file.getId(), clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date()]);
+    const id = Utilities.getUuid(), fileId = Utilities.getUuid();
+    blobPut('photo:' + fileId, String(b.image).split(',')[1]); // kept in this Sheet, only read by this script
+    groupSheet('photos').appendRow([id, me, gids.join(','), today, fileId, clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date()]);
     return { ok: true, photo: photoKey(id) };
   }
   if (b.action === 'photo_get' || b.action === 'photo_delete') {
@@ -268,7 +290,8 @@ function groupAction(b) {
     const allowed = String(ph.group_ids).split(',').some((gid) => members.some((m) => String(m.group_id) === gid && String(m.person_id) === me && String(m.active) === 'yes')
       && members.some((m) => String(m.group_id) === gid && String(m.person_id) === String(ph.person_id) && String(m.active) === 'yes'));
     if (!allowed) return { ok: false, error: 'Not available' };
-    return { ok: true, image: 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(ph.file_id).getBlob().getBytes()) };
+    const data = blobGet('photo:' + ph.file_id); if (!data) return { ok: false, error: 'This photo has expired' };
+    return { ok: true, image: 'data:image/jpeg;base64,' + data };
   }
   if (b.action === 'group_inbox') {
     // high-fives and nudges sent to me in the last 3 days, across my groups
@@ -399,7 +422,6 @@ function check(sh, a, hash) {
   if (a.fails || a.locked) { a.fails = 0; a.locked = 0; writeAcc(sh, a); }
   return null;
 }
-function folder() { const it = DriveApp.getFoldersByName(BACKUP_FOLDER); return it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER); }
 function account(b) {
   const sh = accountSheet(), user = String(b.user || '').trim().toLowerCase();
   if (b.action === 'signup') {
@@ -416,24 +438,20 @@ function account(b) {
   if (b.action === 'signin') {
     const a = findAccount(sh, user, 0), err = check(sh, a, b.pin_hash);
     if (err) return { ok: false, error: err };
-    const f = folder().getFilesByName(a.person_id + '.json');
-    return { ok: true, user, person_id: a.person_id, backup: f.hasNext() ? JSON.parse(f.next().getBlob().getDataAsString()) : null };
+    const text = blobGet('backup:' + a.person_id);
+    return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
   }
   if (b.action === 'backup') {
     const a = findAccount(sh, b.person_id, 1), err = check(sh, a, b.pin_hash);
     if (err) return { ok: false, error: err };
-    const name = a.person_id + '.json', text = JSON.stringify(b.data || {}), fd = folder(), f = fd.getFilesByName(name);
-    if (f.hasNext()) f.next().setContent(text); else fd.createFile(name, text, MimeType.PLAIN_TEXT);
+    blobPut('backup:' + a.person_id, JSON.stringify(b.data || {}));
     return { ok: true, at: Date.now() };
   }
   return { ok: false, error: 'Unknown action' };
 }
 
-// Run this once from the Apps Script editor (pick "authorise" in the function list, press Run)
-// to give the script permission to use the Sheet and the Drive backup folder.
+// Optional: run once from the editor to check the script can use this Sheet.
 function authorise() {
   SpreadsheetApp.getActiveSpreadsheet().getName();
-  folder().getName();
-  photoFolder().getName();
   return 'OK';
 }
