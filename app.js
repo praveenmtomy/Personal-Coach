@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '32';
+export const APP_VERSION = '33';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -63,6 +63,7 @@ async function boot() {
   $('#ver').textContent = 'v' + APP_VERSION;
   const join = new URLSearchParams(location.search).get('join');
   if (join) { state.pendingJoin = join.trim().toLowerCase().slice(0, 20); history.replaceState(null, '', location.pathname + '#friends'); }
+  try { if (state.pendingJoin) localStorage.setItem('pendingJoin', state.pendingJoin); else state.pendingJoin = localStorage.getItem('pendingJoin') || null; } catch { /* none */ }
   if (!state.profile) return renderSetup();
   if (state.pendingJoin) return go('friends');
   go(location.hash.slice(1) || 'today');
@@ -1077,7 +1078,7 @@ async function renderFriends() {
   refreshMyGroups().then((changed) => { if (changed && token === frToken && state.tab === 'friends') renderFriends(); });
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
   if (pend && !groups.some((g) => g.id === pend)) return renderJoin(pend);
-  state.pendingJoin = null;
+  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ }
   if (!groups.length) return renderNoGroups();
   if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
   const g = groups.find((x) => x.id === fr.group);
@@ -1229,7 +1230,7 @@ function renderJoin(code) {
     ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Friends and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
-  $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; renderFriends(); });
+  $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } renderFriends(); });
   $('#gj').addEventListener('submit', async (e) => {
     e.preventDefault(); const dn = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
     if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
@@ -1237,7 +1238,7 @@ function renderJoin(code) {
     try {
       const j = await sync.groupJoin(code, dn, state.profile.avatar || ''), groups = await myGroups();
       await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
-      state.pendingJoin = null; fr.group = j.group.id; await shareActiveDays(); renderFriends();
+      state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } fr.group = j.group.id; await shareActiveDays(); renderFriends();
     } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
   });
 }
@@ -1788,7 +1789,9 @@ function drawReview(dots) {
   const p = draft, plan = buildPlan(p), t = plan.targets, doc = needsDoctor(p);
   view.innerHTML = `${dots}<p class="lead">${p.name ? esc(p.name) + ', here' : 'Here'}'s your plan</p>
     <p class="sub">${esc(plan.name)} · ${Object.keys(plan.days).length} sessions a week</p>
-    ${doc ? `<div class="warnbox"><b>Check with your doctor first</b><br>${p.age >= 45 ? 'Because you\'re 45 or over' : ''}${p.age >= 45 && (p.injuries?.length || p.conditions) ? ', and ' : ''}${p.injuries?.length ? 'because of the pain you mentioned' : ''}${p.injuries?.length && p.conditions ? ' and ' : ''}${p.conditions ? 'because of your health condition' : ''}, please get the all-clear from your doctor or physio before you start.</div>` : ''}
+    ${doc && p.doctorOk ? `<p class="kv">✓ You've told us your doctor or physio has given you the all-clear. <button type="button" class="linkish" id="doc-undo">Undo</button></p>` : ''}
+    ${doc && !p.doctorOk ? `<div class="warnbox"><b>Check with your doctor first</b><br>${p.age >= 45 ? 'Because you\'re 45 or over' : ''}${p.age >= 45 && (p.injuries?.length || p.conditions) ? ', and ' : ''}${p.injuries?.length ? 'because of the pain you mentioned' : ''}${p.injuries?.length && p.conditions ? ' and ' : ''}${p.conditions ? 'because of your health condition' : ''}, please get the all-clear from your doctor or physio before you start.
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="doc-ok"> <span><b>I've already checked with my doctor or physio</b></span></label></div>` : ''}
     ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
     ${t ? `<div class="stats"><div class="stat"><div class="l">Daily calories</div><div class="v">${t.kcal.toLocaleString()}</div><div class="d">about</div></div>
       <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
@@ -1800,6 +1803,8 @@ function drawReview(dots) {
       <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
     </form>`;
   $('#back').addEventListener('click', () => { stepI--; drawStep(); });
+  $('#doc-ok')?.addEventListener('change', () => { draft.doctorOk = ymd(); drawStep(); });
+  $('#doc-undo')?.addEventListener('click', () => { draft.doctorOk = null; drawStep(); });
   $('#agree').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!e.target.ok.checked) {
@@ -1839,7 +1844,7 @@ function drawCreateAccount(afterSetup) {
       <div class="row">${afterSetup ? '<button type="button" class="btn" id="skip">Not now</button>' : ''}<button class="btn primary" style="flex:1">Save sign-in</button></div>
     </form>`;
   if (afterSetup) { view.innerHTML = html; } else sheet(`<div class="sheet-head"><h2>Sign-in</h2><button class="btn small" data-close>Close</button></div>${html}`);
-  const done = () => { document.body.classList.remove('setup'); if (!afterSetup) closeSheet(); go(afterSetup ? 'today' : state.tab); };
+  const done = () => { document.body.classList.remove('setup'); if (!afterSetup) closeSheet(); go(afterSetup ? (state.pendingJoin ? 'friends' : 'today') : state.tab); };
   $('#skip')?.addEventListener('click', done);
   $('#acf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, err = $('#err'), user = f.user.value.trim();
