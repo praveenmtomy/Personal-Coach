@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '33';
+export const APP_VERSION = '34';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -40,6 +40,7 @@ async function boot() {
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   const syncReady = sync.init(state.profile);
+  db.get('kv', 'unread').then((u) => { if (u?.groups && !unreadAt) { unread = u.groups; paintUnread(); } }).catch(() => {}); syncReady.then(() => refreshUnread(true));
   // being in a group shares active days (fixes phones where the old sharing flag was lost); share past days once
   syncReady.then(async () => {
     if (!state.profile || !(await myGroups()).length) return;
@@ -47,7 +48,7 @@ async function boot() {
     if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
   }).catch(() => {});
   const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device']);
-  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):/.test(String(key))) account.scheduleBackup(); });
+  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -77,6 +78,7 @@ function go(tab) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   $('#title').textContent = { today: 'Today', history: 'History', progress: 'Progress', friends: 'Friends', library: 'Library' }[tab];
   ({ today: renderToday, history: renderHistory, progress: renderProgress, friends: renderFriends, library: renderLibrary })[tab]();
+  refreshUnread();
   scrollTo(0, 0);
 }
 
@@ -119,7 +121,7 @@ async function renderToday() {
   }
   const homeBtn = PROGRAM.beginner || state.profile.place === 'bodyweight' || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
-  view.innerHTML = `${await heroHtml(await goalCardHtml())}<div class="day-pick">${chips}</div>${homeBtn}${await inboxNote()}${body}`;
+  view.innerHTML = `${await heroHtml(await goalCardHtml())}<div class="day-pick">${chips}</div>${homeBtn}${await inboxNote()}${await chatNote()}${body}`;
   bindGoalCard(view);
   if (!state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
@@ -135,6 +137,7 @@ async function renderToday() {
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
+  view.querySelectorAll('[data-readchat]').forEach((x) => x.addEventListener('click', async () => { const g = (await myGroups()).find((y) => y.id === x.dataset.readchat); if (g) chatSheet(g, () => { if (state.tab === 'today') renderToday(); }); }));
   $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
   refreshInbox();
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
@@ -883,7 +886,7 @@ document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.prot'))
 async function chatSheet(g, onDone) {
   const cached = await db.get('kv', 'chat:' + g.id).catch(() => null);
   let msgs = cached?.messages || [], err = '', media = '', busy = false, cam = null;
-  const seen = () => db.put('kv', Date.now(), 'chatSeen:' + g.id).catch(() => {});
+  const seen = () => { chatSeenNow(g.id); return db.put('kv', Date.now(), 'chatSeen:' + g.id).catch(() => {}); };
   const when = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }); };
   const mediaBtn = (m) => m.media === 'expired' ? '<span class="kv">Photo or video expired</span>' : m.media ? `<button class="ch-ph" data-cph="${esc(m.key)}">${m.media === 'video' ? '🎬 Tap to play video' : '📷 Tap to see photo'}</button>` : '';
   const body = () => msgs.length ? msgs.map((m) => `<div class="ch-m ${m.mine ? 'me' : ''}">${m.mine ? '' : avatarHtml(m.avatar, m.name, 'sm')}<div class="ch-b">${m.mine ? '' : `<b>${esc(m.name)}</b>`}
@@ -1004,6 +1007,39 @@ async function viewPhoto(key, mine, caption, name, group) {
   try { j = await sync.photoGet(key, group); draw(); } catch (er) { $('#sheet-body .kv').textContent = er.message; }
 }
 
+/* ---------- Unread group chat: badges on the Friends tab, group chips and Chat button, plus a Today shortcut ---------- */
+let unread = {}, unreadAt = 0, unreadBusy = false;
+const unreadTotal = () => Object.values(unread).reduce((a, n) => a + n, 0);
+const cnt = (n) => n ? `<i class="cnt" aria-label="${n} new">${n > 99 ? '99+' : n}</i>` : '';
+function paintUnread() {
+  const tab = document.querySelector('.tabs [data-tab="friends"]'), t = unreadTotal();
+  if (tab) { tab.querySelector('.cnt')?.remove(); if (t) tab.insertAdjacentHTML('beforeend', cnt(t)); }
+  document.querySelectorAll('.g-switch .chip[data-g]').forEach((c) => { c.querySelector('.cnt')?.remove(); if (unread[c.dataset.g]) c.insertAdjacentHTML('beforeend', cnt(unread[c.dataset.g])); });
+  const gc = $('#g-chat'); if (gc && fr.group) { gc.querySelector('.cnt,.dot')?.remove(); if (unread[fr.group]) gc.insertAdjacentHTML('beforeend', cnt(unread[fr.group])); }
+}
+async function refreshUnread(force) {
+  if (unreadBusy || document.hidden || !sync.enabled() || !navigator.onLine) return;
+  if (!force && Date.now() - unreadAt < 10000) return;
+  const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); return; }
+  unreadBusy = true; unreadAt = Date.now();
+  try {
+    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread();
+    if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday();
+  } catch { /* older script or offline: the Chat button dot still works */ }
+  unreadBusy = false;
+}
+function chatSeenNow(gid) { if (unread[gid]) { delete unread[gid]; paintUnread(); } }
+async function chatNote() {
+  const t = unreadTotal(); if (!t) return '';
+  const groups = await myGroups(), tags = await groupTags(), ids = Object.keys(unread).filter((id) => groups.some((g) => g.id === id));
+  if (!ids.length) return '';
+  const nm = (id) => esc(tags[id] || groups.find((g) => g.id === id).name);
+  return `<div class="note chatnote"><p>💬 <b>${t} new message${t > 1 ? 's' : ''}</b> in ${ids.length > 1 ? `${ids.length} of your groups` : nm(ids[0])}</p>
+    <div class="row">${ids.slice(0, 3).map((id) => `<button class="btn small primary" data-readchat="${esc(id)}">Read${ids.length > 1 ? ` ${nm(id)}` : ''} ${cnt(unread[id])}</button>`).join('')}</div></div>`;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshUnread(true); });
+setInterval(() => refreshUnread(), 60000);
+
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
 let inboxBusy = false;
 async function refreshInbox(force) {
@@ -1090,7 +1126,7 @@ async function renderFriends() {
     document.documentElement.style.setProperty('--top-h', ($('.top')?.offsetHeight || 64) + 'px');
     const sc = $('.g-switch')?.scrollLeft || 0;
     view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`; fillPeople();
-    $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    paintUnread(); $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
     $('#g-add').addEventListener('click', () => {
       sheet(`<div class="sheet-head"><h2>Groups</h2><button class="btn small" data-close>Close</button></div>

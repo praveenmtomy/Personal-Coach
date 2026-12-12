@@ -346,3 +346,9 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .check.must:has(input:checked){border-color:var(--teal)}
 .shake{animation:shake .4s;border-color:var(--mag)!important}@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 @media (prefers-reduced-motion:reduce){.shake{animation:none}}
+
+/* v34 unread chat counts */
+.cnt { display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; padding: 0 .3rem; margin-left: .35rem; border-radius: 999px; background: #e5484d; color: #fff; font: 700 .7rem/1 system-ui, sans-serif; font-style: normal; vertical-align: middle; }
+.tabs [data-tab] { position: relative; }
+.tabs [data-tab] .cnt { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; box-shadow: 0 0 0 2px var(--bg, #fff); }
+.chatnote .row { flex-wrap: wrap; gap: 8px; }

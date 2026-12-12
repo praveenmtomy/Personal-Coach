@@ -36,7 +36,7 @@ const TABS = {
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -404,6 +404,18 @@ function groupAction(b) {
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (b.action === 'chat_unread') {
+    // new chat messages from others in each of my groups, since I last opened that chat (never opened: last 3 days)
+    const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}, mineIds = {};
+    members.forEach((m) => { if (String(m.person_id) === me && String(m.active) === 'yes') mineIds[String(m.group_id)] = true; });
+    const out = {}, floor = Date.now() - 3 * 864e5;
+    rowsOf('chat').forEach((c) => {
+      const gid = String(c.group_id); if (!mineIds[gid] || String(c.person_id) === me) return;
+      const t = msOf(c.updated); if (t <= Math.max(Number(seen[gid]) || 0, Number(seen[gid]) ? 0 : floor)) return;
+      out[gid] = out[gid] || { n: 0, last: 0 }; out[gid].n++; out[gid].last = Math.max(out[gid].last, t);
+    });
+    return { ok: true, groups: out };
+  }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
     const list = members.filter((m) => String(m.person_id) === me && String(m.active) === 'yes').map((m) => {

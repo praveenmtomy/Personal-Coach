@@ -121,6 +121,13 @@ export async function groupBoard(group) {
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
 export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note });
+export async function chatUnread(groups) {
+  // how many new chat messages (from others) each of my groups has since I last opened its chat
+  const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
+  const j = await gcall('chat_unread', { seen }), out = {};
+  for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
+  await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;
+}
 export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
