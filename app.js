@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '28';
+export const APP_VERSION = '29';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -129,6 +129,7 @@ async function renderToday() {
     state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   });
   $('#hero-log')?.addEventListener('click', () => go('history'));
+  $('#hero-photo')?.addEventListener('click', () => photoSheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
   $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
@@ -608,7 +609,8 @@ async function heroHtml() {
   const st = await myStats(), k = autoDay(), planned = PROGRAM.days[k];
   const doneToday = st.today, left = Math.max(0, st.target - st.week);
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
-  const btn = doneToday ? '<button class="btn wide" id="hero-log">Log a walk or activity</button>'
+  const inGroups = sync.enabled() && (await myGroups()).length > 0;
+  const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button><button class="btn wide" id="hero-log" style="margin-top:8px">Log a walk or activity</button>' : '<button class="btn wide" id="hero-log">Log a walk or activity</button>')
     : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
@@ -693,12 +695,13 @@ async function photoSheet() {
   const groups = await myGroups(), tags = await groupTags(); let img = '';
   const draw = () => {
     sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
-      ${img ? `<img class="ph-prev" src="${img}" alt="">` : '<label class="ph-pick">📸<span>Take or choose a photo</span><input type="file" id="ph-file" accept="image/*" hidden></label>'}
+      ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="user" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
       <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
       <p class="lbl">Share with</p>${groups.length > 1 ? '<label class="check"><input type="checkbox" id="ph-all" checked> <span><b>All my groups</b></span></label>' : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <div class="note">Only the groups you tick can see it, inside the app. It's deleted after ${mediaDays()} days, and you can delete it sooner. It's stored privately in the app's Google Sheet, never public. Friends could still take a screenshot, so share what you're happy with.</div>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
-    $('#ph-file')?.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } });
+    $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
+    $('#sheet-body').querySelectorAll('.ph-in').forEach((inp) => inp.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } }));
     const all = $('#ph-all'), boxes = [...$('#phf').querySelectorAll('[name=g]')];
     all?.addEventListener('change', () => boxes.forEach((x) => { x.checked = all.checked; }));
     boxes.forEach((x) => x.addEventListener('change', () => { if (all) all.checked = boxes.every((y) => y.checked); }));
@@ -938,7 +941,7 @@ async function renderFriends() {
   if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
   const g = groups.find((x) => x.id === fr.group);
   const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}" aria-pressed="${x.id === g.id}">${esc(tags[x.id] || x.name)}</button>`).join('')
-    + '<button class="chip ghost" id="g-new">+ New</button><button class="chip ghost" id="g-code">Join with code</button>';
+    + '<button class="chip ghost" id="g-add" aria-label="New group or join with a code">＋</button>';
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
   const draw = () => {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
@@ -947,13 +950,14 @@ async function renderFriends() {
     view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`; fillPeople();
     $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
-    $('#g-new').addEventListener('click', () => createGroupSheet());
-    $('#g-code').addEventListener('click', joinCodeSheet);
+    $('#g-add').addEventListener('click', () => {
+      sheet(`<div class="sheet-head"><h2>Groups</h2><button class="btn small" data-close>Close</button></div>
+        <button class="btn primary wide" id="ga-new">Create a new group</button><button class="btn wide" id="ga-code" style="margin-top:10px">Join with an invite code</button>`);
+      $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
+    });
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
     $('#g-invite2')?.addEventListener('click', () => inviteSheet(g));
-    $('#g-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
-    $('#watch')?.addEventListener('click', watchSteps);
     view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name, g.id)));
     $('#g-photo')?.addEventListener('click', () => photoSheet());
     $('#g-chat')?.addEventListener('click', () => chatSheet(g, () => { if (live() && b) { b.chatUnread = false; draw(); } }));
@@ -999,19 +1003,21 @@ function groupHtml(g, tag, b, msg) {
       <span class="lb-name">${avatarHtml(x.avatar, x.name)}<b>${esc(x.name)}${x.me ? ' (you)' : ''}${x.cheersToday ? ` <span class="hf">👏 ${x.cheersToday}</span>` : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small>${cheerBtn(x)}</span>
       <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
       <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
-  return `<div class="row g-top"><button class="btn primary" id="g-photo">📸 Post a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button><button class="btn" id="g-me">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My picture</button></div>
-    <p class="ppl"></p><h2 class="g-title">${esc(g.name)}</h2>
-    <p class="sub" style="margin-bottom:6px">${tag && tag !== g.name ? `Your private label: ${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p>
+  const ico = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  return `<div class="g-head"><div><h2 class="g-title">${esc(g.name)}</h2>
+      <p class="g-sub">${tag && tag !== g.name ? `${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p></div>
+      <div class="g-icons">${g.owner ? `<button class="icon-btn" id="g-invite" aria-label="Invite friends">${ico('M15 19c0-2.8-2.7-5-6-5s-6 2.2-6 5M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M19 8v6M16 11h6')}</button>` : ''}
+      <button class="icon-btn" id="g-set" aria-label="Group settings">${ico('M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z')}</button></div></div>
+    <div class="g-act"><button class="btn primary" id="g-photo">📸 Share a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button></div>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
     ${chHtml}
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
     ${recapHtml(b)}
     ${rows}
-    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><div class="big-emoji">👋</div><h3>Invite your first friend</h3><p>Groups are more fun together. Send the link to the people you want here.</p>${g.owner ? '<button class="btn primary wide" id="g-invite2">Invite friends</button>' : ''}</div>` : ''}
-    <p class="kv">On track = 3+ active days a week.${b?.at ? ' Updated ' + esc(new Date(b.at).toLocaleString()) : ''}</p>
+    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p>${g.owner ? '<button class="btn primary small" id="g-invite2">Invite friends</button>' : ''}</div>` : ''}
+    <p class="kv small">On track = 3+ active days a week.</p>
     ${feedHtml(b)}
-    <div class="row wrap">${g.owner ? '<button class="btn small primary" id="g-invite">Invite friends</button><button class="btn small" id="g-chal">' + (ch ? 'Change challenge' : 'Set a challenge') + '</button>' : ''}
-      <button class="btn small" id="g-set">Group settings</button><button class="btn small" id="watch">${WATCH}</button></div>`;
+    <p class="ppl"></p>`;
 }
 function recapHtml(b) {
   const r = b?.recap; if (!r || r.members < 2) return '';
@@ -1160,12 +1166,16 @@ async function groupSettings(g, b) {
   const tags = await groupTags();
   const members = (b?.people || []).filter((x) => !x.me);
   sheet(`<div class="sheet-head"><h2>${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
+    <div class="gs-more" style="margin:0 0 16px">${g.owner ? `<button class="btn wide" id="gs-chal">🏆 ${b?.challenge ? 'Change the challenge' : 'Set a challenge'}</button>` : ''}<button class="btn wide" id="gs-watch">⌚ ${WATCH}</button></div>
     <form class="form" id="gs">
     ${g.owner ? `<label>Group name (members see this)<span class="field"><input name="name" maxlength="30" value="${esc(g.name)}"></span></label>` : ''}
     <label>Private label (only on your phone)<span class="field"><input name="tag" maxlength="30" value="${esc(tags[g.id] || '')}" placeholder="e.g. Tennis"></span></label>
     <p class="err" id="gs-err"></p><button class="btn primary wide">Save</button></form>
     ${g.owner && members.length ? `<h2>Members</h2>${members.map((x) => `<div class="row between"><span>${esc(x.name)}</span><button class="btn small" data-rm="${esc(x.id)}">Remove</button></div>`).join('')}` : ''}
-    <div class="row" style="margin-top:14px"><button class="btn small" id="gs-leave">${g.owner ? 'Leave and hide this group' : 'Leave this group'}</button></div>`);
+    <div class="row" style="margin-top:14px"><button class="btn small" id="gs-pic">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My profile picture</button><button class="btn small" id="gs-leave">${g.owner ? 'Leave and hide this group' : 'Leave this group'}</button></div>`);
+  $('#gs-pic').addEventListener('click', () => avatarSheet());
+  $('#gs-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
+  $('#gs-watch').addEventListener('click', watchSteps);
   $('#gs').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
     try {

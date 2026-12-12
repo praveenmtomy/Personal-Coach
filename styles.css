@@ -316,3 +316,20 @@ button.feed-i.photo{width:100%;text-align:left;background:none;border:0;border-b
 .ch-pv .ch-pic,.ch-pv .ch-vid{width:120px;margin:0}
 body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .ppl{display:none;margin:4px 0 10px;font-weight:600;color:var(--teal-ink);font-size:.95rem}.ppl.on{display:block}
+.ph-two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.ph-two .ph-pick{aspect-ratio:1;font-size:2.4rem}
+.g-top2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px;margin:4px 0 8px}.g-top2 .btn{min-height:56px}
+.g-top2 .btn{margin:0;font-size:1.1rem}
+/* v29: calmer Friends tab */
+.g-switch{padding:6px 16px;gap:6px}.g-switch .chip{min-height:36px;padding:6px 14px;font-size:.9375rem}.g-switch .chip.ghost{min-width:40px;padding:6px 12px;font-size:1.1rem}
+.g-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:10px 0 8px}.g-head .g-title{margin:0;font-size:1.75rem}
+.g-sub{margin:2px 0 0;color:var(--mute);font-size:.875rem}
+.g-icons{display:flex;gap:2px;flex:none}.g-icons svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.g-act{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px;margin:0 0 12px}.g-act .btn{min-height:44px;font-size:1rem;margin:0;box-shadow:none}
+#g-chat{position:relative}
+.invite-empty{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;text-align:left;border-width:1px;padding:12px 14px}.invite-empty p{margin:0}
+.ppl{font-size:.8125rem;font-weight:500;color:var(--mute);text-align:center;margin:18px 0 0}
+.kv.small{font-size:.8125rem}
+.lb{padding:8px 10px}.lb .av{width:32px;height:32px;font-size:.8rem}.lb-name b{font-size:1rem}.lb-name small{font-size:.8rem}
+.lb .cb{min-height:30px;padding:3px 10px;font-size:.8125rem;margin-top:3px}
+.gs-more{display:grid;gap:8px;margin-top:14px}
+.feed-i{font-size:.9375rem}
