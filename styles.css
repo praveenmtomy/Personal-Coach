@@ -333,3 +333,12 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .lb .cb{min-height:30px;padding:3px 10px;font-size:.8125rem;margin-top:3px}
 .gs-more{display:grid;gap:8px;margin-top:14px}
 .feed-i{font-size:.9375rem}
+/* goals */
+.goal-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 14px}
+.goal-card.empty{display:flex;align-items:center;justify-content:space-between;gap:10px;border-style:dashed}.goal-card.empty small{display:block;color:var(--mute);font-size:.8125rem}
+.gc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.gc-h b{font-size:1.05rem}
+.gc-bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0 6px}.gc-bar i{display:block;height:100%;background:var(--teal);border-radius:5px}
+.goal-card.behind .gc-bar i{background:var(--amber)}.goal-card.reached .gc-bar i{background:linear-gradient(90deg,var(--teal),var(--amber))}
+.gc-m{display:flex;justify-content:space-between;gap:8px;font-size:.8125rem;color:var(--mute)}
+.gc-s{margin:6px 0 0;font-size:.875rem;font-weight:600}.gc-why{margin:4px 0 0;font-style:italic;color:var(--mute);font-size:.875rem}
+.goal-card .row{margin-top:8px}.goal-card>.linkish{margin-top:6px;font-size:.8125rem}

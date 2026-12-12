@@ -216,6 +216,16 @@ export function buildPlan(p, opt = {}) {
   for (const k of keys) days[k] = { title: 'Day ' + k, items: fix(T[k]), finisher: T.finisher[k] };
   if (n >= 4) days.D = { title: 'Day D', items: fix([...T.A.slice(0, 3), ...T.C.slice(3)]), finisher: 'Easy cardio: 15 min, can still talk' };
   if (n >= 5) days.E = { title: 'Cardio', items: fix([s('dead-bug', 2, 6, 'reps', true), s('bird-dog', 2, 5, 'reps', true)]), finisher: 'Easy cardio 30 to 40 min: bike, swim or brisk walk' };
+  // the goal shapes the end of each session
+  const kind = p.target?.kind || (p.goal === 'fat' ? 'weight' : p.goal);
+  const long = p.minutes >= 45, walkFirst = place === 'bodyweight' || place === 'dumbbells';
+  const GOAL_FIN = {
+    weight: long ? `Fat-burn finisher, 12 min: ${walkFirst ? 'brisk walk or march' : 'bike or incline walk'}, 1 min faster, 1 min easy` : `Fat-burn finisher, 8 min: ${walkFirst ? 'brisk walk' : 'bike'}, 1 min faster, 1 min easy`,
+    fitness: long ? `Conditioning, 10 min: ${walkFirst ? 'brisk walk, step-ups or march' : 'bike or rower'}, 30 s hard, 30 s easy` : `Conditioning, 6 min: ${walkFirst ? 'brisk walk or march' : 'bike or rower'}, 30 s hard, 30 s easy`,
+    move: 'Finish with a 10 min easy walk',
+    strength: 'Optional: 5 min easy bike or walk to cool down',
+  }[kind];
+  if (GOAL_FIN) for (const k of keys) days[k].finisher = p.conditions === true && kind !== 'strength' ? 'Easy cardio, 10 min, at a pace where you can still talk' : GOAL_FIN;
   const order = Object.keys(days), schedule = {};
   DAY_SETS[n].forEach((wd, i) => { schedule[wd] = order[i]; });
   const back = injuries.includes('back');
@@ -247,11 +257,13 @@ export function targets(p) {
   const tdee = bmr * (p.days >= 4 ? 1.465 : 1.375);
   const floor = p.sex === 'female' ? 1200 : 1500;
   const kcal = Math.max(floor, (p.goal === 'fat' ? tdee - 500 : tdee) + (+p.kcalAdj || 0));
-  const goalW = p.goal === 'fat' ? w * 0.9 : w;
+  const goalW = p.goal === 'fat' ? (+p.target?.targetWeight || w * 0.9) : w;
+  const kind = p.target?.kind || (p.goal === 'fat' ? 'weight' : p.goal);
+  const steps = p.exp === 'starting' ? 6000 : { weight: 9000, fitness: 8000, move: 7000, strength: 6000 }[kind] || 7000;
   return {
     maintain: Math.round(tdee / 50) * 50, kcal: Math.round(kcal / 50) * 50,
     protein: Math.round((1.6 * goalW) / 5) * 5,
-    bmi: w / (h / 100) ** 2, goal10: w * 0.9, goal15: w * 0.85,
+    bmi: w / (h / 100) ** 2, goal10: w * 0.9, goal15: w * 0.85, steps,
   };
 }
 
