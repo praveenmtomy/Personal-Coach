@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '31';
+export const APP_VERSION = '32';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -1794,7 +1794,7 @@ function drawReview(dots) {
       <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
       ${p.target ? `<p class="kv">🎯 Your goal: <b>${p.target.kind === 'weight' ? `${esc(r1(p.weight))} → ${esc(p.target.targetWeight)} kg` : esc(p.target.targetText)}</b> by ${esc(fmtDate(p.target.date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
     <form class="form" id="agree">
-      <label class="check"><input type="checkbox" name="ok" required> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
+      <label class="check must" id="ok-row"><input type="checkbox" name="ok"> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
       ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
       <p class="err" id="err" role="alert"></p>
       <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
@@ -1802,7 +1802,10 @@ function drawReview(dots) {
   $('#back').addEventListener('click', () => { stepI--; drawStep(); });
   $('#agree').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!e.target.ok.checked) { $('#err').textContent = 'Please tick the box to continue.'; return; }
+    if (!e.target.ok.checked) {
+      $('#err').textContent = 'Tick the first box ("I understand…") to start your plan.';
+      const r = $('#ok-row'); r.classList.remove('shake'); void r.offsetWidth; r.classList.add('shake'); r.scrollIntoView({ behavior: 'smooth', block: 'center' }); fun.buzz(); return;
+    }
     state.profile = { ...draft, agreedAt: Date.now(), consentSync: e.target.share?.checked ? (draft.consentSync || Date.now()) : null };
     await db.put('kv', state.profile, 'profile');
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();

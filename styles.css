@@ -342,3 +342,7 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .gc-m{display:flex;justify-content:space-between;gap:8px;font-size:.8125rem;color:var(--mute)}
 .gc-s{margin:6px 0 0;font-size:.875rem;font-weight:600}.gc-why{margin:4px 0 0;font-style:italic;color:var(--mute);font-size:.875rem}
 .goal-card .row{margin-top:8px}.goal-card>.linkish{margin-top:6px;font-size:.8125rem}
+.check.must{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--card)}
+.check.must:has(input:checked){border-color:var(--teal)}
+.shake{animation:shake .4s;border-color:var(--mag)!important}@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+@media (prefers-reduced-motion:reduce){.shake{animation:none}}
