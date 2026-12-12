@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '29';
+export const APP_VERSION = '30';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -698,7 +698,7 @@ async function photoSheet() {
       ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="user" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
       <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
       <p class="lbl">Share with</p>${groups.length > 1 ? '<label class="check"><input type="checkbox" id="ph-all" checked> <span><b>All my groups</b></span></label>' : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
-      <div class="note">Only the groups you tick can see it, inside the app. It's deleted after ${mediaDays()} days, and you can delete it sooner. It's stored privately in the app's Google Sheet, never public. Friends could still take a screenshot, so share what you're happy with.</div>
+      <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days. <a href="#" data-privacy>Privacy</a></p>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
     $('#sheet-body').querySelectorAll('.ph-in').forEach((inp) => inp.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } }));
