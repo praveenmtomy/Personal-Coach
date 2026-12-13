@@ -363,3 +363,6 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .home-logo img { width: 30px; height: 30px; border-radius: 8px; display: block; }
 #title { cursor: pointer; }
 .home-logo + h1 { flex: 1; }
+
+/* v39 group code */
+.bigcode { font: 700 2rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 14px; margin: 4px 0 12px; border-radius: 14px; background: var(--card, #fff); border: 2px dashed #14a37f; user-select: all; -webkit-user-select: all; }

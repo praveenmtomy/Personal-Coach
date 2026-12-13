@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '38';
+export const APP_VERSION = '39';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -1188,13 +1188,23 @@ async function renderFriends() {
   // show what's on the phone straight away; if the server knows different, redraw
   refreshMyGroups().then((changed) => { if (changed && token === frToken && state.tab === 'friends') renderFriends(); });
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
-  if (pend && !groups.some((g) => g.id === pend)) return renderJoin(pend);
+  if (pend && !groups.some((g) => g.id === pend)) {
+    // a code the person typed themselves: join straight away with their name, no extra screen
+    let now = false; try { now = localStorage.getItem('joinNow') === pend; } catch { /* none */ }
+    const dn = state.profile.community?.name || state.profile.name || '';
+    if (now && dn && navigator.onLine && sync.enabled()) {
+      view.innerHTML = '<p class="lead">Joining the group…</p>';
+      try { await joinGroup(pend, dn); toast('You\'re in! 🎉'); fun.confetti(); return; }
+      catch (er) { try { localStorage.removeItem('joinNow'); } catch { /* none */ } renderJoin(pend); $('#err').textContent = er.message; return; }
+    }
+    return renderJoin(pend);
+  }
   state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ }
   if (!groups.length) return renderNoGroups();
   if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
   const g = groups.find((x) => x.id === fr.group);
   const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}" aria-pressed="${x.id === g.id}">${esc(tags[x.id] || x.name)}</button>`).join('')
-    + '<button class="chip ghost" id="g-add" aria-label="New group or join with a code">＋</button>';
+    + '<button class="chip ghost" id="g-add" aria-label="New group or join with code">＋</button>';
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
   const draw = () => {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
@@ -1205,7 +1215,7 @@ async function renderFriends() {
     view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
     $('#g-add').addEventListener('click', () => {
       sheet(`<div class="sheet-head"><h2>Groups</h2><button class="btn small" data-close>Close</button></div>
-        <button class="btn primary wide" id="ga-new">Create a new group</button><button class="btn wide" id="ga-code" style="margin-top:10px">Join with an invite code</button>`);
+        <button class="btn primary wide" id="ga-new">Create a new group</button><button class="btn wide" id="ga-code" style="margin-top:10px">Join with code</button>`);
       $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
     });
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
@@ -1259,7 +1269,7 @@ function groupHtml(g, tag, b, msg) {
   const ico = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   return `<div class="g-head"><div><h2 class="g-title">${esc(g.name)}</h2>
       <p class="g-sub">${tag && tag !== g.name ? `${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p></div>
-      <div class="g-icons">${g.owner ? `<button class="icon-btn" id="g-invite" aria-label="Invite friends">${ico('M15 19c0-2.8-2.7-5-6-5s-6 2.2-6 5M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M19 8v6M16 11h6')}</button>` : ''}
+      <div class="g-icons"><button class="icon-btn" id="g-invite" aria-label="Invite friends">${ico('M15 19c0-2.8-2.7-5-6-5s-6 2.2-6 5M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M19 8v6M16 11h6')}</button>
       <button class="icon-btn" id="g-set" aria-label="Group settings">${ico('M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z')}</button></div></div>
     <div class="g-act"><button class="btn primary" id="g-photo">📸 Share a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button></div>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
@@ -1267,7 +1277,7 @@ function groupHtml(g, tag, b, msg) {
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
     ${recapHtml(b)}
     ${rows}
-    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p>${g.owner ? '<button class="btn primary small" id="g-invite2">Invite friends</button>' : ''}</div>` : ''}
+    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
     <p class="kv small">On track = 3+ active days a week.</p>
     ${feedHtml(b)}
     <p class="ppl"></p>`;
@@ -1328,10 +1338,16 @@ function renderNoGroups() {
   view.innerHTML = `<p class="ppl"></p><p class="lead">Get healthier as a team</p>
     <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Each group has its own invite link, leaderboard and challenges, and groups never see each other.</p>
     <button class="btn primary wide" id="g-new">Create a group</button>
-    <button class="btn wide" id="g-code" style="margin-top:10px">Join with an invite code</button>
+    <button class="btn wide" id="g-code" style="margin-top:10px">Join with code</button>
     <p class="kv" style="margin-top:10px">Got an invite link? Open it on this phone and you'll join their group.</p>`;
   $('#g-new').addEventListener('click', () => createGroupSheet());
   $('#g-code').addEventListener('click', joinCodeSheet);
+}
+async function joinGroup(code, dn) {
+  const j = await sync.groupJoin(code, dn, state.profile.avatar || ''), groups = await myGroups();
+  await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
+  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); localStorage.removeItem('joinNow'); } catch { /* none */ }
+  fr.group = j.group.id; await shareActiveDays(); renderFriends();
 }
 function renderJoin(code) {
   const p = state.profile;
@@ -1346,21 +1362,19 @@ function renderJoin(code) {
     e.preventDefault(); const dn = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
     if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
     btn.disabled = true; btn.textContent = 'Joining…';
-    try {
-      const j = await sync.groupJoin(code, dn, state.profile.avatar || ''), groups = await myGroups();
-      await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
-      state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } fr.group = j.group.id; await shareActiveDays(); renderFriends();
-    } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
+    try { await joinGroup(code, dn); } catch (er) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
   });
 }
+// a code, or a whole invite link or message that contains one
+function parseCode(v) { v = String(v || '').trim(); const m = v.match(/join=([a-z0-9]+)/i) || v.match(/code:?\s*([a-z0-9]{6,20})\b/i); const c = (m ? m[1] : v).toLowerCase(); return /^[a-z0-9]{6,20}$/.test(c) ? c : ''; }
 function joinCodeSheet() {
   sheet(`<div class="sheet-head"><h2>Join a group</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="jc"><label>Invite code<span class="field"><input name="c" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="e.g. k7m2qp9xbc"></span></label>
-    <p class="kv">It's the last part of the invite link, after <b>join=</b>. You can also paste the whole link.</p><p class="err" id="jc-err"></p><button class="btn primary wide">Next</button></form>`);
+    <form class="form" id="jc"><label>Group code<span class="field"><input name="c" maxlength="300" autocomplete="off" autocapitalize="none" placeholder="e.g. k7m2qp9xbc"></span></label>
+    <p class="kv">Ask anyone in the group for the code. You can also paste the whole message or link they sent.</p><p class="err" id="jc-err"></p><button class="btn primary wide">Join</button></form>`);
   $('#jc').addEventListener('submit', (e) => {
-    e.preventDefault(); const v = e.target.c.value.trim(), m = v.match(/join=([a-z0-9]+)/i), code = (m ? m[1] : v).toLowerCase();
-    if (!/^[a-z0-9]{6,20}$/.test(code)) { $('#jc-err').textContent = 'That doesn\'t look like an invite code.'; return; }
-    state.pendingJoin = code; closeSheet(true); renderFriends();
+    e.preventDefault(); const code = parseCode(e.target.c.value);
+    if (!code) { $('#jc-err').textContent = 'That doesn\'t look like an invite code.'; return; }
+    state.pendingJoin = code; try { localStorage.setItem('joinNow', code); } catch { /* none */ } closeSheet(true); go('friends');
   });
 }
 function createGroupSheet() {
@@ -1385,14 +1399,16 @@ function createGroupSheet() {
 }
 function inviteSheet(g) {
   const url = sync.inviteLink(g.id);
+  const msg = `Join my group "${g.name}" on Fitkin so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Friends → ＋ → Join with code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
-    <p>Send this link only to the people you want in this group. Anyone with it can join, so share it privately (not in a public post).</p>
-    <div class="codebox" id="inv-url">${esc(url)}</div>
-    <p class="kv">Invite code: <b class="code">${esc(g.id)}</b>. If someone already has the app on their home screen, they can tap <b>Join with code</b> in Friends and type it in.</p>
-    <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share">Share link</button>' : ''}<button class="btn" id="inv-copy">Copy link</button></div>
-    <p class="kv">They open it on their phone, set up the app if they're new, and land in this group. They won't see your other groups.</p>`);
-  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Fitkin', text: `Join my group "${g.name}" on Fitkin and let's keep each other on track. Already have the app? Friends → Join with code: ${g.id}`, url }).catch(() => {}));
-  $('#inv-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); $('#inv-copy').textContent = 'Copied'; } catch { $('#inv-copy').textContent = 'Copy failed'; } });
+    <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
+    <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
+    <p class="kv">Your friend taps the link, or enters the code in Fitkin (Friends → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
+    <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
+  const copy = async (text, btn, label) => { try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied ✓'; } catch { btn.textContent = 'Copy failed'; } setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Fitkin', text: msg }).catch(() => {}));
+  $('#inv-copy').addEventListener('click', (e) => copy(g.id, e.target, 'Copy code'));
+  $('#inv-link').addEventListener('click', (e) => copy(url, e.target, 'Copy the link instead'));
 }
 function challengeSheet(g, cur) {
   const t = new Date(), end = new Date(); end.setDate(end.getDate() + 27);
@@ -1856,7 +1872,10 @@ function drawStep() {
   const st = STEPS[stepI];
   const brand = stepI === 0 && !state.profile ? `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>fitkin</b><span>Get fit with your people</span></div></div>` : '';
   const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
-  view.innerHTML = `${brand}${dots}${signLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
+  const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note">${state.pendingJoin
+    ? `<span>✓ You'll join your friend's group (code <b class="code">${esc(state.pendingJoin)}</b>) when you finish.</span>`
+    : '<span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Enter code</button>'}</div>` : '';
+  view.innerHTML = `${brand}${dots}${signLink}${codeLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.custom === 'goal' ? goalFields(draft.target || (draft.target = { kind: draft.goal === 'fat' ? 'weight' : draft.goal || '' }), draft.weight) : ''}
       ${st.fields.map((f) => {
@@ -1869,6 +1888,15 @@ function drawStep() {
       <p class="err" id="err" role="alert"></p>
       <div class="row">${stepI ? '<button type="button" class="btn" id="back">Back</button>' : ''}<button class="btn primary" style="flex:1">Next</button></div>
     </form>`;
+  $('#go-code')?.addEventListener('click', () => {
+    $('#code-note').innerHTML = `<form id="code-f" class="row" style="flex-wrap:nowrap;gap:8px;align-items:center"><span class="field" style="flex:1"><input name="c" placeholder="Group code" autocomplete="off" autocapitalize="none" aria-label="Group code"></span><button class="btn small primary">OK</button></form><p class="err" id="code-err"></p>`;
+    const f = $('#code-f'); f.c.focus();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault(); const code = parseCode(f.c.value);
+      if (!code) { $('#code-err').textContent = 'That doesn\'t look like a group code.'; return; }
+      readInputs(); state.pendingJoin = code; try { localStorage.setItem('pendingJoin', code); localStorage.setItem('joinNow', code); } catch { /* none */ } drawStep();
+    });
+  });
   view.querySelectorAll('.chip[data-k]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.k, v = JSON.parse(b.dataset.v);
     if (b.dataset.multi === 'true') { const a = new Set(draft[k] || []); a.has(v) ? a.delete(v) : a.add(v); draft[k] = [...a]; }
@@ -2100,7 +2128,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Anyone with a group's invite link can join it, so share links privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>Fitkin gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
