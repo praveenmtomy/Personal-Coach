@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '37';
+export const APP_VERSION = '38';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -70,6 +70,10 @@ async function boot() {
   if (state.pendingJoin) return go('friends');
   go(location.hash.slice(1) || 'today');
 }
+// any unexpected error while setting up is shown on screen instead of failing silently
+const showSetupError = (m) => { if (document.body.classList.contains('setup') && $('#err')) $('#err').textContent = `Something went wrong: ${m}. Please reload the page and try again.`; };
+window.addEventListener('error', (e) => showSetupError(e.message || 'error'));
+window.addEventListener('unhandledrejection', (e) => showSetupError(e.reason?.message || String(e.reason || 'error')));
 // the logo and the page title take you home (Today) from any screen
 document.addEventListener('click', (e) => { if (e.target.closest('#btn-home, #title') && state.profile) { if ($('#sheet').open) closeSheet(true); go('today'); } });
 function go(tab) {
@@ -1839,6 +1843,7 @@ const STEPS = [
 ];
 let draft = null, stepI = 0;
 function renderSetup(redo) {
+  if (!redo && !draft) { try { const d = JSON.parse(localStorage.getItem('setupDraft') || 'null'); if (d) { draft = d; stepI = STEPS.length; } } catch { /* none */ } }
   draft = redo ? { ...state.profile } : (draft || { injuries: [] }); stepI = redo ? 0 : stepI;
   document.body.classList.add('setup');
   $('#title').textContent = 'Set up your plan';
@@ -1918,8 +1923,16 @@ function drawReview(dots) {
       $('#err').textContent = 'Tick the first box ("I understand…") to start your plan.';
       const r = $('#ok-row'); r.classList.remove('shake'); void r.offsetWidth; r.classList.add('shake'); r.scrollIntoView({ behavior: 'smooth', block: 'center' }); fun.buzz(); return;
     }
+    const btn = e.target.querySelector('.primary'); btn.disabled = true; btn.textContent = 'Starting…'; $('#err').textContent = '';
     state.profile = { ...draft, agreedAt: Date.now(), consentSync: e.target.share?.checked ? (draft.consentSync || Date.now()) : null };
-    await db.put('kv', state.profile, 'profile');
+    try { localStorage.setItem('setupDraft', JSON.stringify(draft)); } catch { /* none */ }
+    try { await db.put('kv', state.profile, 'profile'); }
+    catch (er) {
+      state.profile = null; btn.disabled = false; btn.textContent = 'Start my plan';
+      $('#err').textContent = `This phone couldn't save your plan (${er?.message || 'storage error'}). Please reload the page and tap Start again: your answers are kept. If you're in a private browsing tab, open the link in a normal Safari tab.`;
+      return;
+    }
+    try { localStorage.removeItem('setupDraft'); } catch { /* none */ }
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
     PROGRAM = state.plan = makePlan(state.profile);
     if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
