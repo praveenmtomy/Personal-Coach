@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '39';
+export const APP_VERSION = '40';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -543,7 +543,7 @@ async function renderDay(d, x) {
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
-    ${sess || '<p class="kv">No workout logged.</p>'}
+    ${sess || (dayRec.extra?.length ? '<p class="kv">✓ Active day. Your activities count toward your week, your streak and your groups.</p>' : '<p class="kv">Nothing logged yet.</p>')}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
@@ -551,7 +551,7 @@ async function renderDay(d, x) {
     ${dayRec.extra.map((e, i) => `<div class="xrow"><span><b>${esc(e.pt ? sync.ptName(e) : e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
     <form class="form xform" id="xf">
       <div class="row" style="flex-wrap:nowrap"><select name="what" aria-label="Activity" style="flex:1">${ACTIVITIES.map((a) => `<option>${a}</option>`).join('')}</select>
-      <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="0" aria-label="Minutes"><span>min</span></label></div>
+      <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="30" aria-label="Minutes"><span>min</span></label></div>
       <label class="field"><input name="note" placeholder="Details, e.g. 5 km easy, felt good" aria-label="Activity details"></label>
       <button class="btn">Add activity</button>
     </form>
@@ -566,7 +566,8 @@ async function renderDay(d, x) {
   $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); sync.week(wk); flash(); });
   $('#xf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
-    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value), note: f.note.value.trim(), ...(f.what.value === 'PT session' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
+    const dflt = (QUICK.find((q) => q[1] === f.what.value) || [0, 0, 30])[2];
+    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value) || dflt, note: f.note.value.trim(), ...(f.what.value === 'PT session' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
   });
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
