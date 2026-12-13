@@ -9,7 +9,7 @@ const parse = (s) => new Date(s + 'T12:00:00');
 export async function activeDays(isDone) {
   const set = new Set(), workouts = new Set();
   for (const s of await db.all('sessions').catch(() => [])) if (isDone(s)) { set.add(s.date); workouts.add(s.id); }
-  for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) set.add(x.date);
+  for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) { set.add(x.date); if (x.extra.some((e) => e.pt)) workouts.add('pt:' + x.date); }
   return { days: set, workouts: workouts.size };
 }
 export function stats(days, target) {

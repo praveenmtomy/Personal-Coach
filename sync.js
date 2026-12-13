@@ -59,9 +59,12 @@ export function session(s, title) {
     back_pain: s.pain ?? '', notes: [s.notes, ...Object.entries(s.exNotes || {}).filter(([, n]) => n).map(([id, n]) => `${EXERCISES[id]?.name || id}: ${n}`)].filter(Boolean).join(' | ') });
 }
 export const body = (b) => enqueue('body', { id: device + ':' + b.date, ...who(), date: b.date, weight_kg: b.weight ?? '', waist_cm: b.waist ?? '' });
-export const day = (d) => { activeDay(d.date, false, (d.extra || []).map((e) => e.what).join(', '), true); return dayRow(d); };
+// Personal trainer sessions: the group sees "PT session · legs" (never effort or notes) and they count as a workout
+export const ptName = (e) => `PT session${e.focus ? ' · ' + e.focus.toLowerCase() : ''}`;
+const actName = (e) => (e.pt ? ptName(e) : e.what);
+export const day = (d) => { activeDay(d.date, (d.extra || []).some((e) => e.pt), (d.extra || []).map(actName).join(', '), true); return dayRow(d); };
 const dayRow = (d) => enqueue('activities', { id: device + ':' + d.date, ...who(), date: d.date,
-  extra_activity: (d.extra || []).map((e) => `${e.what}${e.mins ? ' ' + e.mins + ' min' : ''}${e.note ? ' (' + e.note + ')' : ''}`).join(' | '), day_note: d.note || '' });
+  extra_activity: (d.extra || []).map((e) => `${actName(e)}${e.mins ? ' ' + e.mins + ' min' : ''}${e.effort ? ', ' + e.effort : ''}${e.note ? ' (' + e.note + ')' : ''}`).join(' | '), day_note: d.note || '' });
 export const week = (w) => enqueue('weeks', { id: device + ':' + w.week, ...who(), week_of: w.week, note: w.note || '' });
 export const video = (id, v) => enqueue('videos', { id: device + ':' + id, ...who(), date: v.date, exercise: EXERCISES[v.ex]?.name || v.ex,
   reps: v.summary?.reps?.length ?? '', score: v.summary?.score ?? '', tracking: v.summary?.tracking != null ? Math.round(v.summary.tracking * 100) + '%' : '',

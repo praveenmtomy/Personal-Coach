@@ -352,3 +352,8 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .tabs [data-tab] { position: relative; }
 .tabs [data-tab] .cnt { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; box-shadow: 0 0 0 2px var(--bg, #fff); }
 .chatnote .row { flex-wrap: wrap; gap: 8px; }
+
+/* v35 PT sessions */
+.pick-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.pick-row .chip { font-size: .9rem; padding: 8px 12px; }
+.note.own .row { flex-wrap: wrap; gap: 8px; margin-top: 8px; }

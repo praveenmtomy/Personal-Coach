@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '34';
+export const APP_VERSION = '35';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -26,6 +26,7 @@ function blockInfo() {
   const days = Math.max(0, Math.floor((parseYmd(ymd()) - parseYmd(s)) / 864e5));
   return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28), weeks: Math.floor(days / 7) };
 }
+const ownCoach = () => !!state.settings?.ownCoach;
 const homeToday = () => state.settings?.homeDay === ymd() && state.profile?.place !== 'bodyweight' && state.profile?.exp !== 'starting';
 const makePlan = (p) => buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
@@ -121,7 +122,12 @@ async function renderToday() {
   }
   const homeBtn = PROGRAM.beginner || state.profile.place === 'bodyweight' || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
-  view.innerHTML = `${await heroHtml(await goalCardHtml())}<div class="day-pick">${chips}</div>${homeBtn}${await inboxNote()}${await chatNote()}${body}`;
+  const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You train with your own coach.</b> Log each session here so it counts for your week, your streak and your groups.</p>
+      <div class="row"><button class="btn primary small" data-pt>Log a PT session</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
+    : `<div class="day-pick">${chips}</div>${homeBtn}`;
+  view.innerHTML = `${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
+  $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   bindGoalCard(view);
   if (!state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
@@ -285,8 +291,14 @@ async function checkinData() {
   const from = start > daysAgo(13) ? start : daysAgo(13);
   const [ss, body, vids] = await Promise.all([db.all('sessions'), db.all('body'), db.all('videos')].map((x) => x.catch(() => [])));
   // planned vs done sessions in the window
-  let planned = 0; for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()]) planned++;
-  const done = new Set(ss.filter((s) => s.date >= from && PROGRAM.days[s.day] && sessionDone(s)).map((s) => s.date)).size;
+  let planned = 0, done;
+  if (ownCoach()) { // own trainer: count active days against the weekly target instead of the app's plan
+    const days = (await fun.activeDays(sessionDone)).days; done = [...days].filter((d) => d >= from && d <= ymd()).length;
+    planned = Math.max(1, Math.round(weeklyTarget() * ((parseYmd(ymd()) - parseYmd(from)) / 864e5 + 1) / 7));
+  } else {
+    for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()]) planned++;
+    done = new Set(ss.filter((s) => s.date >= from && PROGRAM.days[s.day] && sessionDone(s)).map((s) => s.date)).size;
+  }
   const adherence = planned ? Math.min(1, done / planned) : null;
   // weight trend: this week vs last week
   const w = body.filter((b) => b.weight != null), avg = (a) => a.reduce((t, b) => t + b.weight, 0) / a.length;
@@ -309,6 +321,11 @@ function checkinAdvice(c) {
   const p = state.profile, out = [];
   const set = (patch) => async () => { state.profile = { ...state.profile, ...patch }; await db.put('kv', state.profile, 'profile'); PROGRAM = state.plan = makePlan(state.profile); sync.setProfile(state.profile); sync.person(state.profile); };
   if (c.pain != null && c.pain > 3) out.push({ id: 'pain', t: `Back pain averaged ${r1(c.pain)}/10. Keep the same weights, and see your doctor or physio if it isn't settling.`, safety: true });
+  if (ownCoach()) {
+    if (c.adherence != null && c.adherence < 0.7) out.push({ id: 'sched', t: `You were active ${c.done} of ${c.planned} target days. Add a walk or a quick log on the days you don't see your trainer.` });
+    if (p.goal === 'fat' && c.wkChange != null) out.push({ id: 'ok', t: c.wkChange > -0.25 ? `Weight is flat (${c.wkChange >= 0 ? '+' : ''}${r1(c.wkChange)}% this week). Share this with your trainer and add 2,000 steps a day.` : c.wkChange < -1 ? `You're losing fast (${r1(c.wkChange)}% this week). Mention it to your trainer and eat a little more to protect muscle.` : `Weight is moving at ${r1(Math.abs(c.wkChange))}% a week, right in the 0.5 to 1% target.` });
+    return out;
+  }
   if (c.adherence != null && c.adherence < 0.7) {
     out.push({ id: 'sched', t: `You did ${c.done} of ${c.planned} planned sessions. Fix the schedule before changing anything else.` +
       (p.days > 2 ? ` Try ${p.days - 1} days a week so it fits your life.` : ' Pick 2 fixed times and put them in your calendar.'), apply: p.days > 2 ? set({ days: p.days - 1 }) : null, label: `Switch to ${p.days - 1} days` });
@@ -345,7 +362,7 @@ async function openCheckin() {
     <h3 class="h3">Your goal</h3>${gc}<p class="kv">${esc(review)}</p>
     <p class="kv">Since ${esc(fmtDate(c.from))}</p>
     <div class="stats">
-      <div class="stat"><div class="l">Sessions</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
+      <div class="stat"><div class="l">${ownCoach() ? 'Active days' : 'Sessions'}</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
       <div class="stat"><div class="l">Weight this week</div><div class="v">${c.wkChange != null ? (c.wkChange > 0 ? '+' : '') + r1(c.wkChange) + '%' : '–'}</div><div class="d">target −0.5 to −1%</div></div>
       <div class="stat"><div class="l">Waist (4 wks)</div><div class="v">${c.waistChange != null ? (c.waistChange > 0 ? '+' : '') + r1(c.waistChange) + ' cm' : '–'}</div><div class="d">measure weekly</div></div>
       <div class="stat"><div class="l">Form score</div><div class="v">${c.form ?? '–'}</div><div class="d">${c.lifts ? esc(c.lifts) : 'log kg to track lifts'}</div></div>
@@ -462,7 +479,7 @@ function drawChart(el, ws, g1, g2) {
 }
 
 /* ---------- History: calendar, notes and extra activities ---------- */
-const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
+const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'PT session', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null;
 async function renderHistory() {
@@ -525,7 +542,7 @@ async function renderDay(d, x) {
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
     <h3 class="h3">Extra activity</h3>
-    ${dayRec.extra.map((e, i) => `<div class="xrow"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+    ${dayRec.extra.map((e, i) => `<div class="xrow"><span><b>${esc(e.pt ? sync.ptName(e) : e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
     <form class="form xform" id="xf">
       <div class="row" style="flex-wrap:nowrap"><select name="what" aria-label="Activity" style="flex:1">${ACTIVITIES.map((a) => `<option>${a}</option>`).join('')}</select>
       <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="0" aria-label="Minutes"><span>min</span></label></div>
@@ -543,7 +560,7 @@ async function renderDay(d, x) {
   $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); sync.week(wk); flash(); });
   $('#xf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
-    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value), note: f.note.value.trim() }); await saveDay(); renderHistory();
+    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value), note: f.note.value.trim(), ...(f.what.value === 'PT session' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
   });
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
@@ -622,15 +639,17 @@ async function heroHtml(goalCard = '') {
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
   const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button><button class="btn wide" id="hero-log" style="margin-top:8px">Log a walk or activity</button>' : '<button class="btn wide" id="hero-log">Log a walk or activity</button>')
+    : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my PT session</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}
     <div class="quick"><p class="hero-k">Quick log for today</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🏋️', 'PT session', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i) {
   const [e, what, mins] = QUICK[i], d = ymd();
+  if (what === 'PT session') return ptSheet();
   const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
   rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
   await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
@@ -843,6 +862,56 @@ function bindGoalCard(root) {
   root.querySelector('#goal-new')?.addEventListener('click', async () => { state.profile = { ...state.profile, target: null, goalReached: null }; await db.put('kv', state.profile, 'profile'); goalSheet(); });
   root.querySelector('#goal-done')?.addEventListener('click', async () => { state.profile = { ...state.profile, goalReached: ymd() }; await db.put('kv', state.profile, 'profile'); fun.confetti(); fun.buzz([20, 40, 20]); go(state.tab); });
   root.querySelector('#goal-share')?.addEventListener('click', () => goalShareSheet());
+}
+/* ---------- Personal trainer sessions (for people who train with their own PT) ---------- */
+const PT_FOCUS = ['Full body', 'Legs', 'Upper body', 'Core', 'Cardio', 'Boxing', 'Mobility'];
+const PT_EFFORT = [['Easy', '😌'], ['Moderate', '🙂'], ['Hard', '😤'], ['Very hard', '🥵']];
+async function setOwnCoach(on, quiet) {
+  state.settings = { ...state.settings, ownCoach: on ? ymd() : null }; await db.put('kv', state.settings, 'settings');
+  if (!quiet) { toast(on ? 'Got it. The app won\'t plan workouts for you.' : 'The app\'s workouts are back.'); if (state.tab === 'today') renderToday(); }
+}
+function ptSheet(date = ymd()) {
+  let focus = '', effort = '';
+  sheet(`<div class="sheet-head"><h2>🏋️ PT session</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="ptf">
+      <p class="lbl">What did you train?</p><div class="pick-row">${PT_FOCUS.map((f) => `<button type="button" class="chip" data-ptf="${f}">${f}</button>`).join('')}</div>
+      <label>How long<span class="field"><input name="mins" inputmode="numeric" value="60" aria-label="Minutes"><span>min</span></span></label>
+      <p class="lbl">How hard was it?</p><div class="pick-row">${PT_EFFORT.map(([l, e]) => `<button type="button" class="chip" data-pte="${l}">${e} ${l}</button>`).join('')}</div>
+      <label>Note for yourself (optional)<span class="field"><input name="note" maxlength="200" placeholder="e.g. New deadlift PB, sore shoulder"></span></label>
+      <p class="kv small">Your group sees "PT session" and what you trained. Effort and notes stay on your phone.</p>
+      ${ownCoach() ? '' : '<label class="check"><input type="checkbox" name="own"> <span>I only train with my trainer. Hide the app\'s workouts.</span></label>'}
+      <button class="btn primary wide">Save session</button></form>`);
+  const pick = (attr, set) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll(`[${attr}]`).forEach((x) => x.classList.toggle('on', x === b)); set(b.getAttribute(attr));
+  }));
+  pick('data-ptf', (v) => { focus = v; }); pick('data-pte', (v) => { effort = v; });
+  $('#ptf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, mins = Math.round(num(f.mins.value)) || 0;
+    const rec = (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
+    const item = { what: 'PT session', pt: 1, focus, mins: mins > 0 && mins < 600 ? mins : 60, effort, note: f.note.value.trim() };
+    rec.extra = [...(rec.extra || []), item];
+    await db.put('kv', rec, dayKey(date)); sync.day(rec); fun.buzz(); fun.confetti();
+    if (f.own?.checked) await setOwnCoach(true, true);
+    badgeCheckQuiet(); if (state.tab === 'today') renderToday();
+    if (sync.enabled() && (await myGroups()).length) ptShareSheet(item); else { closeSheet(true); toast('PT session logged 💪'); }
+  });
+}
+async function ptShareSheet(item) {
+  const groups = await myGroups(), tags = await groupTags();
+  sheet(`<div class="sheet-head"><h2>💪 Session logged</h2><button class="btn small" data-close>Close</button></div>
+    <p>It counts for your week and your groups can high-five you. Want to tell them how it went?</p>
+    <form class="form" id="ptsh"><label>Message<span class="field"><input name="m" maxlength="200" value="Done a PT session today${item.focus ? ': ' + esc(item.focus.toLowerCase()) : ''} 💪"></span></label>
+    <p class="lbl">Send to the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+    <p class="err" id="ptsh-err"></p><button class="btn primary wide">Send</button>
+    <button type="button" class="btn wide" id="ptsh-photo" style="margin-top:8px">📸 Share a photo instead</button>
+    <button type="button" class="btn wide ghost" data-close style="margin-top:8px">Not now</button></form>`);
+  $('#ptsh-photo').addEventListener('click', () => photoSheet());
+  $('#ptsh').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, m = f.m.value.trim(), gs = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value);
+    if (!m || !gs.length) return; const btn = f.querySelector('.primary'); btn.disabled = true;
+    try { for (const g of gs) await sync.chatSend(g, m); closeSheet(true); toast('Sent to your group 💚'); }
+    catch (er) { $('#ptsh-err').textContent = er.message; btn.disabled = false; }
+  });
 }
 async function goalShareSheet() {
   const groups = await myGroups(), tags = await groupTags();
@@ -1921,6 +1990,7 @@ function openSettings() {
     </form>
     <h2>Your plan</h2>
     ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I train with my own personal trainer<br><small class="kv">Hides the app's workouts. Log your PT sessions and activities, and keep your streak, goal, check-ins and groups.</small></span></label>` : ''}
     ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(state.profile.target.startWeight)} → ${esc(state.profile.target.targetWeight)} kg` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
     <button class="btn wide" id="redo">Redo setup questions</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
@@ -1947,6 +2017,7 @@ function openSettings() {
   $('#inst')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; if (!e) return; e.prompt(); await e.userChoice.catch(() => null); closeSheet(true); });
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
+  $('#set-own')?.addEventListener('change', (e) => setOwnCoach(e.target.checked, true));
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
     st.textContent = acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
