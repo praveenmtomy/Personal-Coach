@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '36';
+export const APP_VERSION = '37';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -70,6 +70,8 @@ async function boot() {
   if (state.pendingJoin) return go('friends');
   go(location.hash.slice(1) || 'today');
 }
+// the logo and the page title take you home (Today) from any screen
+document.addEventListener('click', (e) => { if (e.target.closest('#btn-home, #title') && state.profile) { if ($('#sheet').open) closeSheet(true); go('today'); } });
 function go(tab) {
   if (!state.profile) return renderSetup();
   if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }

@@ -357,3 +357,9 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .pick-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
 .pick-row .chip { font-size: .9rem; padding: 8px 12px; }
 .note.own .row { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* v37 home logo */
+.home-logo { background: none; border: 0; padding: 0; margin-right: 10px; display: grid; place-items: center; cursor: pointer; }
+.home-logo img { width: 30px; height: 30px; border-radius: 8px; display: block; }
+#title { cursor: pointer; }
+.home-logo + h1 { flex: 1; }
