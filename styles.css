@@ -26,7 +26,7 @@ h1,h2,h3{font-family:var(--head);line-height:1.05;margin:0;letter-spacing:.2px}
 .top h1{font-size:2rem}
 .icon-btn{width:44px;height:44px;border:0;background:none;border-radius:12px;display:grid;place-items:center;color:var(--mute)}
 main{padding:16px 16px calc(96px + var(--safe-b));max-width:640px;margin:0 auto;outline:none}
-.tabs{position:fixed;inset:auto 0 0 0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);
+.tabs{position:fixed;inset:auto 0 0 0;z-index:6;display:grid;grid-template-columns:repeat(3,1fr);
   background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
 .tabs button{border:0;background:none;padding:8px 0 10px;display:grid;justify-items:center;gap:2px;font-size:0.8125rem;color:var(--mute);min-height:56px}
 .tabs svg{width:26px;height:26px}
@@ -366,3 +366,20 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 
 /* v39 group code */
 .bigcode { font: 700 2rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 14px; margin: 4px 0 12px; border-radius: 14px; background: var(--card, #fff); border: 2px dashed #14a37f; user-select: all; -webkit-user-select: all; }
+/* v41: Me tab switches between History, Progress and Exercises */
+.subnav{display:grid;grid-template-columns:repeat(3,1fr);gap:0;max-width:608px;margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:3px}
+@media (max-width:640px){.subnav{margin:12px 16px 0}}
+.subnav[hidden]{display:none}
+.subnav button{border:0;background:none;border-radius:11px;min-height:44px;font-weight:600;font-size:1rem;color:var(--mute)}
+.subnav .on{background:var(--ink);color:var(--bg)}
+body.setup .subnav{display:none}
+.quick .quick-s{margin:-2px 0 8px}
+/* v41: walks and sport show clearly in History */
+.cal-d.active{background:color-mix(in srgb,var(--amber) 26%,var(--card));border-color:var(--amber)}
+.legend.big{font-size:.9375rem;color:var(--ink)}
+.legend b.sq{width:14px;height:14px;border-radius:4px;border:1px solid}
+.legend b.sq.tr{background:color-mix(in srgb,var(--teal) 22%,var(--card));border-color:var(--teal)}
+.legend b.sq.ex{background:color-mix(in srgb,var(--amber) 26%,var(--card));border-color:var(--amber)}
+.active-day{display:inline-block;margin:0 0 8px;padding:6px 12px;border-radius:999px;font-weight:700;background:color-mix(in srgb,var(--teal) 16%,var(--card));color:var(--teal-ink)}
+.xact{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--amber);border-radius:12px;padding:10px 12px;margin:0 0 8px}
+details.notes{margin-top:14px}details.notes summary{font-weight:700;font-size:1.0625rem;min-height:44px;display:flex;align-items:center;cursor:pointer}

@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '40';
+export const APP_VERSION = '41';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -53,6 +53,7 @@ async function boot() {
   account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
+  $('#subnav').addEventListener('click', (e) => { const b = e.target.closest('[data-me]'); if (b) go(b.dataset.me); });
   $('#btn-settings').addEventListener('click', openSettings);
   $('#file-cap').addEventListener('change', onFilePicked);
   if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -76,14 +77,22 @@ window.addEventListener('error', (e) => showSetupError(e.message || 'error'));
 window.addEventListener('unhandledrejection', (e) => showSetupError(e.reason?.message || String(e.reason || 'error')));
 // the logo and the page title take you home (Today) from any screen
 document.addEventListener('click', (e) => { if (e.target.closest('#btn-home, #title') && state.profile) { if ($('#sheet').open) closeSheet(true); go('today'); } });
+const ME_TABS = [['history', 'History'], ['progress', 'Progress'], ['library', 'Exercises']];
 function go(tab) {
   if (!state.profile) return renderSetup();
   if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }
+  if (tab === 'me') tab = state.meTab || 'history';
   if (!['today', 'history', 'progress', 'friends', 'library'].includes(tab)) tab = 'today';
   state.tab = tab;
+  // three tabs: Today, Together (groups) and Me (History, Progress and Exercises behind small switches)
+  const me = ME_TABS.some(([k]) => k === tab);
+  if (me) state.meTab = tab;
   history.replaceState(null, '', '#' + tab);
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#title').textContent = { today: 'Today', history: 'History', progress: 'Progress', friends: 'Friends', library: 'Library' }[tab];
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (me ? 'me' : tab)));
+  $('#title').textContent = me ? 'Me' : { today: 'Today', friends: 'Together' }[tab];
+  const sub = $('#subnav');
+  sub.hidden = !me;
+  sub.innerHTML = me ? ME_TABS.map(([k, label]) => `<button class="${k === tab ? 'on' : ''}" data-me="${k}" aria-pressed="${k === tab}">${label}</button>`).join('') : '';
   ({ today: renderToday, history: renderHistory, progress: renderProgress, friends: renderFriends, library: renderLibrary })[tab]();
   refreshUnread();
   scrollTo(0, 0);
@@ -511,7 +520,7 @@ async function renderHistory() {
   for (let d = 1; d <= daysIn; d++) {
     const k = ymd(new Date(m.getFullYear(), m.getMonth(), d)), x = by[k];
     const marks = x ? [x.s.length && 'm-tr', x.day?.extra?.length && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt', x.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0) && 'm-hw'].filter(Boolean) : [];
-    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length || (x?.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0)) ? 'trained' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
+    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length || (x?.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0)) ? 'trained' : x?.day?.extra?.length ? 'active' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
       <span>${d}</span><i>${marks.map((c) => `<b class="${c}"></b>`).join('')}</i></button>`);
   }
   const monthName = m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -519,7 +528,7 @@ async function renderHistory() {
   view.innerHTML = `<div class="cal-head"><button class="btn small" id="pm" aria-label="Previous month">‹</button><h2>${esc(monthName)}</h2><button class="btn small" id="nm" aria-label="Next month">›</button></div>
     <p class="kv">${trainedThisMonth} active day${trainedThisMonth === 1 ? '' : 's'} this month</p>
     <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="cal-w">${d}</span>`).join('')}${cells.join('')}</div>
-    <p class="legend"><span><b class="m-tr"></b>Workout</span><span><b class="m-ex"></b>Extra activity</span><span><b class="m-vd"></b>Video</span><span><b class="m-nt"></b>Note</span><span><b class="m-wt"></b>Weigh-in</span><span><b class="m-hw"></b>Apple Watch active</span></p>
+    <p class="legend big"><span><b class="sq tr"></b>Workout</span><span><b class="sq ex"></b>Walk or sport</span>${[['m-vd', 'Video'], ['m-nt', 'Note'], ['m-wt', 'Weigh-in'], ['m-hw', 'Apple Watch active']].filter(([c]) => cells.some((h) => h.includes(c))).map(([c, l]) => `<span><b class="${c}"></b>${l}</span>`).join('')}</p>
     <div id="dayv"></div>`;
   $('#pm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderHistory(); });
   $('#nm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderHistory(); });
@@ -543,22 +552,24 @@ async function renderDay(d, x) {
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
-    ${sess || (dayRec.extra?.length ? '<p class="kv">✓ Active day. Your activities count toward your week, your streak and your groups.</p>' : '<p class="kv">Nothing logged yet.</p>')}
+    ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
+    ${dayRec.extra.map((e, i) => `<div class="xrow xact"><span><b>${esc(e.pt ? sync.ptName(e) : e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+    ${sess}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
-    <h3 class="h3">Extra activity</h3>
-    ${dayRec.extra.map((e, i) => `<div class="xrow"><span><b>${esc(e.pt ? sync.ptName(e) : e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+    <h3 class="h3">Add a walk or sport</h3>
     <form class="form xform" id="xf">
       <div class="row" style="flex-wrap:nowrap"><select name="what" aria-label="Activity" style="flex:1">${ACTIVITIES.map((a) => `<option>${a}</option>`).join('')}</select>
       <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="30" aria-label="Minutes"><span>min</span></label></div>
       <label class="field"><input name="note" placeholder="Details, e.g. 5 km easy, felt good" aria-label="Activity details"></label>
-      <button class="btn">Add activity</button>
+      <button class="btn">Add it</button>
     </form>
+    <details class="notes" ${dayRec.note || wk.note ? 'open' : ''}><summary>Notes</summary>
     <h3 class="h3">Day note</h3>
     <textarea class="ta" id="dnote" rows="3" placeholder="How did today go? Sleep, energy, food, pain…">${esc(dayRec.note)}</textarea>
     <h3 class="h3">Note for the week of ${esc(fmtDate(weekKey(d)))}</h3>
-    <textarea class="ta" id="wnote" rows="3" placeholder="Wins, what to change next week…">${esc(wk.note)}</textarea>
+    <textarea class="ta" id="wnote" rows="3" placeholder="Wins, what to change next week…">${esc(wk.note)}</textarea></details>
     <p class="kv" id="saved" aria-live="polite"></p>`;
   const saveDay = async () => { await db.put('kv', dayRec, dayKey(d)); sync.day(dayRec); };
   const flash = () => { const s = $('#saved'); if (s) { s.textContent = 'Saved'; setTimeout(() => { if (s.isConnected) s.textContent = ''; }, 1500); } };
@@ -600,7 +611,7 @@ function watchSteps() {
       <li>Add <b>Find Health Samples</b>: Type <b>Workouts</b>, Start Date <b>is today</b>. Add <b>Count</b>. Rename it <b>Workouts</b>.</li>
       <li>Add <b>Format Date</b>: Current Date, Date Format <b>Custom</b>, <code>yyyy-MM-dd</code>.</li>
       <li>Add <b>Get Contents of URL</b> with the Sheet link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
-      <li>Tap the run button once and allow access to Health. Your numbers show up in History tomorrow, or after you pull to refresh.</li>
+      <li>Tap the run button once and allow access to Health. Your numbers show up in Me → History tomorrow, or after you pull to refresh.</li>
     </ol>
     <h3 class="h3">Run it every night</h3>
     <ol class="steps-ol"><li>In Shortcuts, open <b>Automation → +</b>, choose <b>Time of Day</b>, set <b>9:30 PM</b>, <b>Daily</b>, and <b>Run Immediately</b>.</li><li>Pick <b>Coach health sync</b>. Done.</li></ol>
@@ -645,13 +656,13 @@ async function heroHtml(goalCard = '') {
   const doneToday = st.today, left = Math.max(0, st.target - st.week);
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
-  const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button><button class="btn wide" id="hero-log" style="margin-top:8px">Log a walk or activity</button>' : '<button class="btn wide" id="hero-log">Log a walk or activity</button>')
+  const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
     : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my PT session</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}
-    <div class="quick"><p class="hero-k">Quick log for today</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
+    <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'PT session', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i) {
@@ -847,7 +858,7 @@ async function goalStatus() {
   const status = state.profile.goalReached ? 'reached' : weeks < 2 ? 'start' : (recent[1] >= tgt || recent[0] >= tgt) ? 'on' : 'behind';
   return { t, pct: state.profile.goalReached ? 1 : timePct, daysLeft, status, hit, weeks, tgt, reached: !!state.profile.goalReached };
 }
-const GOAL_STATUS = { on: ['✅', 'On track'], behind: ['⚠️', 'A bit behind. One more active day this week gets you back on track.'], weigh: ['⚖️', 'Weigh in on Progress to see if you\'re on track'], start: ['🚀', 'Just started. Keep showing up.'], reached: ['🎉', 'Goal reached!'] };
+const GOAL_STATUS = { on: ['✅', 'On track'], behind: ['⚠️', 'A bit behind. One more active day this week gets you back on track.'], weigh: ['⚖️', 'Weigh in under Me → Progress to see if you\'re on track'], start: ['🚀', 'Just started. Keep showing up.'], reached: ['🎉', 'Goal reached!'] };
 async function goalCardHtml(inCheckin) {
   if (!state.profile) return '';
   const g = await goalStatus();
@@ -1185,7 +1196,7 @@ const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display n
 let frToken = 0;
 async function renderFriends() {
   const token = ++frToken, live = () => token === frToken && state.tab === 'friends';
-  if (!sync.enabled()) { view.innerHTML = '<p class="empty">Friends groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
+  if (!sync.enabled()) { view.innerHTML = '<p class="empty">Groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
   // show what's on the phone straight away; if the server knows different, redraw
   refreshMyGroups().then((changed) => { if (changed && token === frToken && state.tab === 'friends') renderFriends(); });
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
@@ -1355,7 +1366,7 @@ function renderJoin(code) {
   setTimeout(fillPeople, 0);
   view.innerHTML = `<p class="ppl"></p><p class="lead">You're invited to a group</p>
     <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
-    ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Friends and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
+    ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Together and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
   $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } renderFriends(); });
@@ -1400,11 +1411,11 @@ function createGroupSheet() {
 }
 function inviteSheet(g) {
   const url = sync.inviteLink(g.id);
-  const msg = `Join my group "${g.name}" on Fitkin so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Friends → ＋ → Join with code: ${g.id}`;
+  const msg = `Join my group "${g.name}" on Fitkin so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → ＋ → Join with code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
     <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
-    <p class="kv">Your friend taps the link, or enters the code in Fitkin (Friends → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
+    <p class="kv">Your friend taps the link, or enters the code in Fitkin (Together → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
     <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
   const copy = async (text, btn, label) => { try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied ✓'; } catch { btn.textContent = 'Copy failed'; } setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
   $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Fitkin', text: msg }).catch(() => {}));
@@ -1474,7 +1485,7 @@ async function groupSettings(g, b) {
 /* ---------- Library: every exercise, plus your videos ---------- */
 const lib = { mode: 'ex', q: '', muscle: 'All', equip: 'All' };
 async function renderLibrary() {
-  const seg = `<div class="seg" role="tablist"><button role="tab" aria-selected="${lib.mode === 'ex'}" class="${lib.mode === 'ex' ? 'on' : ''}" data-mode="ex">Exercises</button>
+  const seg = `<div class="seg" role="tablist"><button role="tab" aria-selected="${lib.mode === 'ex'}" class="${lib.mode === 'ex' ? 'on' : ''}" data-mode="ex">All</button>
     <button role="tab" aria-selected="${lib.mode === 'vid'}" class="${lib.mode === 'vid' ? 'on' : ''}" data-mode="vid">My videos</button></div>`;
   if (lib.mode === 'vid') { await renderVideos(seg); bindSeg(); return; }
   const muscles = ['All', ...new Set(Object.values(META).flatMap((m) => m.muscles))];
@@ -2129,8 +2140,8 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Friends groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
-    <h3>Leaving</h3><p>Leave a group any time in Friends → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>Fitkin gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
