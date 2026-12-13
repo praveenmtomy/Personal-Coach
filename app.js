@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '35';
+export const APP_VERSION = '36';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -27,7 +27,7 @@ function blockInfo() {
   return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28), weeks: Math.floor(days / 7) };
 }
 const ownCoach = () => !!state.settings?.ownCoach;
-const homeToday = () => state.settings?.homeDay === ymd() && state.profile?.place !== 'bodyweight' && state.profile?.exp !== 'starting';
+const homeToday = () => state.settings?.homeDay === ymd() && !['bodyweight', 'bands'].includes(state.profile?.place) && state.profile?.exp !== 'starting';
 const makePlan = (p) => buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
   const out = [];
@@ -120,7 +120,7 @@ async function renderToday() {
   } else {
     body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
   }
-  const homeBtn = PROGRAM.beginner || state.profile.place === 'bodyweight' || !PROGRAM.days[state.day] ? ''
+  const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
   const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You train with your own coach.</b> Log each session here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a PT session</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
@@ -161,7 +161,7 @@ async function renderToday() {
 }
 function swapSheet(it) {
   const key = it.swapped || it.id, opts = swapOptions(key, state.profile).filter((x) => x !== it.id);
-  const gear = { Bodyweight: 'No equipment', 'Dumbbell or kettlebell': 'Dumbbell or kettlebell', Machine: 'Gym machine' };
+  const gear = { Bodyweight: 'No equipment', 'Resistance band': 'Resistance band', 'Dumbbell or kettlebell': 'Dumbbell or kettlebell', Machine: 'Gym machine' };
   sheet(`<div class="sheet-head"><h2>Swap ${esc(EXERCISES[it.id].name)}</h2><button class="btn small" data-close>Close</button></div>
     <p class="kv">Same muscles, sorted by the least equipment. ${state.profile.injuries?.length ? 'Moves that are hard on your ' + esc(state.profile.injuries.join(', ')) + ' are left out. ' : ''}Your pick is used every time this move comes up.</p>
     ${it.swapped ? `<button class="sw-opt orig" data-pick="${esc(key)}"><span class="ex-thumb">${demoImg(key)}</span><span><b>Back to ${esc(EXERCISES[key].name)}</b><small>The original move</small></span></button>` : ''}
@@ -1828,7 +1828,7 @@ const STEPS = [
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
     { k: 'days', label: 'Days a week', type: 'pick', req: true, opts: [[2, '2'], [3, '3'], [4, '4'], [5, '5']] },
     { k: 'minutes', label: 'Minutes per session', type: 'pick', req: true, opts: [[30, '30'], [45, '45'], [60, '60']] },
-    { k: 'place', label: 'Where you train', type: 'pick', req: true, opts: [['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bodyweight', 'Bodyweight only']] },
+    { k: 'place', label: 'Where you train', type: 'pick', req: true, opts: [['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']] },
   ] },
   { title: 'Health and safety', sub: 'So the plan goes easy where it needs to.', fields: [
     { k: 'injuries', label: 'Any pain or injury in these areas? Tick all that apply.', type: 'multi', opts: [['back', 'Lower back'], ['knee', 'Knees'], ['shoulder', 'Shoulders']] },
@@ -1990,7 +1990,9 @@ function openSettings() {
     </form>
     <h2>Your plan</h2>
     ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
-    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I train with my own personal trainer<br><small class="kv">Hides the app's workouts. Log your PT sessions and activities, and keep your streak, goal, check-ins and groups.</small></span></label>` : ''}
+    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I train with my own personal trainer<br><small class="kv">Hides the app's workouts. Log your PT sessions and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
+      <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p>` : ''}
     ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(state.profile.target.startWeight)} → ${esc(state.profile.target.targetWeight)} kg` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
     <button class="btn wide" id="redo">Redo setup questions</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
@@ -2018,6 +2020,11 @@ function openSettings() {
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
   $('#set-own')?.addEventListener('change', (e) => setOwnCoach(e.target.checked, true));
+  $('#set-place')?.addEventListener('change', async (e) => {
+    state.profile = { ...state.profile, place: e.target.value, swaps: {} }; await db.put('kv', state.profile, 'profile');
+    PROGRAM = state.plan = makePlan(state.profile); sync.setProfile?.(state.profile); sync.person(state.profile);
+    toast(`Plan updated: ${PROGRAM.name}`);
+  });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
     st.textContent = acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
