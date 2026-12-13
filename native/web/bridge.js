@@ -129,13 +129,13 @@ function showSheet(html) {
 async function phoneSheet(welcome = false) {
   const healthOn = ls.get('health') === 'on', pushOn = ls.get('push') === 'on';
   showSheet(`<div class="sheet-head"><h2>${welcome ? 'Welcome to the app' : 'Phone app'}</h2><button class="btn small" data-nclose>${welcome ? 'Later' : 'Close'}</button></div>
-    ${welcome ? '<p>Two things the app can do that the website couldn\'t. Pick what you\'d like.</p>' : ''}
+    ${welcome ? `<p>${Push ? 'Two things' : 'Something'} the app can do that the website couldn't.</p>` : ''}
     <h2>Steps and workouts</h2>
     <label class="check"><input type="checkbox" id="n-health" ${welcome || healthOn ? 'checked' : ''}> <span>Read my steps and workouts from ${HEALTH}<br><small class="kv">Your daily steps, exercise minutes and number of workouts are sent to Fitkin, so your groups see your active days and step challenges count. Nothing else is read, and nothing is written to ${HEALTH}.</small></span></label>
     <p class="kv" id="n-hst"></p>
-    <h2>Notifications</h2>
+    ${Push ? `<h2>Notifications</h2>
     <label class="check"><input type="checkbox" id="n-push" ${welcome || pushOn ? 'checked' : ''}> <span>Tell me about new group messages, @mentions and high-fives<br><small class="kv">The notification shows the group, who wrote, and the start of the message.</small></span></label>
-    <p class="kv" id="n-pst"></p>
+    <p class="kv" id="n-pst"></p>` : ''}
     ${welcome ? '<button class="btn primary wide" id="n-go">Continue</button>' : ''}`);
   const apply = async (which) => {
     const box = $('#n-' + which), st = $('#n-' + (which === 'health' ? 'hst' : 'pst'));
@@ -159,7 +159,7 @@ async function phoneSheet(welcome = false) {
     });
   } else {
     $('#n-health').addEventListener('change', () => apply('health'));
-    $('#n-push').addEventListener('change', () => apply('push'));
+    $('#n-push')?.addEventListener('change', () => apply('push'));
   }
 }
 async function maybeWelcome() {
