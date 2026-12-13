@@ -1,0 +1,85 @@
+# Builds the Fitkin phone apps from the web app. Free on GitHub for public repositories.
+# - Android: a debug APK you can install on any Android phone (download it from the run's "Artifacts").
+# - iOS: a simulator build, to prove the Xcode project compiles. Installing on an iPhone needs a Mac
+#   or a paid Apple Developer account (see native/README.md).
+# The website (GitHub Pages) is not touched by this workflow.
+name: Native apps
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-apps.yml'
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: native/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Firebase config for push (optional, from the GOOGLE_SERVICES_JSON secret)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json; fi
+      - run: node scripts/build-web.mjs
+      - run: npx cap sync android
+      - name: Build debug APK
+        working-directory: native/android
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fitkin-android-debug
+          path: native/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+  ios:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: native/package-lock.json
+      - run: npm ci
+      - name: Firebase config for push (optional, from the GOOGLE_SERVICE_INFO_PLIST secret)
+        env:
+          GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: if [ -n "$GOOGLE_SERVICE_INFO_PLIST" ]; then printf '%s' "$GOOGLE_SERVICE_INFO_PLIST" > ios/App/App/GoogleService-Info.plist; fi
+      - run: node scripts/build-web.mjs
+      - run: npx cap sync ios
+      - name: Build for the iOS Simulator (no signing)
+        working-directory: native/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 60
+          test "${PIPESTATUS[0]}" = 0
+      - name: Zip the simulator app
+        working-directory: native/ios/App
+        run: cd build/Build/Products/Debug-iphonesimulator && zip -qry ../../../../Fitkin-simulator.zip App.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fitkin-ios-simulator
+          path: native/ios/App/Fitkin-simulator.zip
+          retention-days: 14

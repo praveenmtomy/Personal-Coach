@@ -1,0 +1,10 @@
+node_modules/
+www/
+# Firebase files are safe to commit, but keep them out until Tomy adds his own
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+# signing keys never go in git
+*.jks
+*.keystore
+!android/app/fitkin-debug.keystore
+keystore.properties

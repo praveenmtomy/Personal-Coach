@@ -1,0 +1,23 @@
+{
+  "appId": "com.fitkin.app",
+  "appName": "Fitkin",
+  "webDir": "www",
+  "backgroundColor": "#0c1a17",
+  "ios": {
+    "contentInset": "never",
+    "scheme": "Fitkin"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "backgroundColor": "#0c1a17",
+      "showSpinner": false
+    },
+    "FirebaseMessaging": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}
