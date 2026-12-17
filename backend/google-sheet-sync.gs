@@ -43,7 +43,7 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const body = JSON.parse(e.postData.contents);
-    if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) { const r = groupAction(body); usersSoon(); return out(r); }
+    if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) return out(groupAction(body)); // no Users-tab rebuild here: people are waiting on these
     if (body && body.action) return out(account(body));
     const records = Array.isArray(body) ? body : [body];
     records.forEach(upsert);
