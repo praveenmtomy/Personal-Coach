@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '45';
+export const APP_VERSION = '46';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -1254,16 +1254,20 @@ async function renderFriends() {
     $('#g-chat')?.addEventListener('click', () => chatSheet(g, () => { if (live() && b) { b.chatUnread = false; draw(); } }));
     $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
-      const nudge = !!x.dataset.nudge, who = (b.people || []).find((pp) => pp.id === (x.dataset.cheer || x.dataset.nudge));
+      const nudge = !!x.dataset.nudge, id = x.dataset.cheer || x.dataset.nudge, who = (b.people || []).find((pp) => pp.id === id);
       x.disabled = true; x.textContent = nudge ? '👋 Nudged' : '👏 High-fived'; fun.buzz();
-      if (!nudge) { await db.put('kv', ((await db.get('kv', 'cheersGiven').catch(() => null)) || 0) + 1, 'cheersGiven'); badgeCheckQuiet(); }
-      const sent = sync.groupCheer(g.id, x.dataset.cheer || x.dataset.nudge, nudge ? 'nudge' : 'cheer');
-      if (!nudge && who) cheerNoteSheet(g, who, sent.catch(() => null), async () => { try { const nb = await sync.groupBoard(g.id); if (live()) { b = nb; draw(); } } catch { /* later */ } });
-      try { await sent; const nb = await sync.groupBoard(g.id); if (!live()) return; b = nb; draw(); }
-      catch (er) { if (!live()) return; x.disabled = false; x.textContent = er.message; }
+      // Show it straight away; the server call runs in the background (it can take a few seconds).
+      if (who) { if (nudge) who.nudged = true; else { who.cheered = true; who.cheersToday = (who.cheersToday || 0) + 1; } }
+      const sent = sync.groupCheer(g.id, id, nudge ? 'nudge' : 'cheer');
+      if (!nudge && who) cheerNoteSheet(g, who, sent, () => { if (live()) draw(); });
+      if (!nudge) db.put('kv', ((await db.get('kv', 'cheersGiven').catch(() => null)) || 0) + 1, 'cheersGiven').then(badgeCheckQuiet).catch(() => {});
+      try { await sent; } catch (er) {
+        if (who) { if (nudge) who.nudged = false; else { who.cheered = false; who.cheersToday = Math.max(0, (who.cheersToday || 1) - 1); } }
+        if (live()) { draw(); toast(`Didn't send: ${er.message}`); }
+      }
     }));
     view.querySelectorAll('[data-hfnote]').forEach((x) => x.addEventListener('click', () => {
-      const who = (b.people || []).find((pp) => pp.id === x.dataset.hfnote); if (who) cheerNoteSheet(g, who, Promise.resolve(), async () => { try { const nb = await sync.groupBoard(g.id); if (live()) { b = nb; draw(); } } catch { /* later */ } });
+      const who = (b.people || []).find((pp) => pp.id === x.dataset.hfnote); if (who) cheerNoteSheet(g, who, Promise.resolve(), () => { if (live()) draw(); });
     }));
   };
   err = navigator.onLine ? 'Loading…' : 'Offline. Showing the last saved board.'; draw();
@@ -1357,11 +1361,12 @@ function cheerNoteSheet(g, who, sent, done) {
     <div class="hf-picks">${HF_PICKS.map((t) => `<button class="chip" data-pick="${esc(t)}">${esc(t)}</button>`).join('')}</div>
     <form class="cm-f" id="hff"><input name="t" maxlength="120" placeholder="Or write your own…" autocomplete="off" aria-label="Message"><button class="btn primary small">Send</button></form>
     <p class="err" id="hf-err"></p>`);
-  const send = async (t) => {
+  // Close at once and send in the background, so the screen never waits on the server.
+  const send = (t) => {
     t = String(t || '').trim(); if (!t) return;
-    const f = $('#hff'); f.querySelectorAll('input,button').forEach((el) => { el.disabled = true; });
-    try { await sent; await sync.groupCheer(g.id, who.id, 'cheer', t); closeSheet(true); toast(`Message sent to ${first}`); done?.(); }
-    catch (er) { f.querySelectorAll('input,button').forEach((el) => { el.disabled = false; }); $('#hf-err').textContent = er.message; }
+    closeSheet(true); who.noted = true; done?.(); toast(`Message sent to ${first}`);
+    sent.then(() => sync.groupCheer(g.id, who.id, 'cheer', t))
+      .catch((er) => { who.noted = false; done?.(); toast(`Message to ${first} didn't send: ${er.message}`); });
   };
   $('#sheet-body').querySelectorAll('[data-pick]').forEach((c) => c.addEventListener('click', () => send(c.dataset.pick)));
   $('#hff').addEventListener('submit', (e) => { e.preventDefault(); send(e.target.t.value); });
