@@ -5,7 +5,8 @@ PICTURE: the live camera with a skeleton overlay is the hero; demos are animated
 COLOUR and TYPE: iron black and chalk white, teal for good, amber for check, magenta for fix. Barlow Condensed heads, Barlow body.
 LAYOUT: one column, bottom tabs, 48px targets, full-screen recorder.
 */
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap');
+@font-face{font-family:'Fredoka';font-weight:300 700;font-display:swap;src:url(fonts/fredoka.woff2) format('woff2')}
+@font-face{font-family:'Nunito';font-weight:200 1000;font-display:swap;src:url(fonts/nunito.woff2) format('woff2')}
 :root{color-scheme:light dark;
   --bg:light-dark(#f4f3ee,#0f1312);--card:light-dark(#fff,#1a201e);--line:light-dark(#dedcd3,#2a312f);
   --ink:light-dark(#121614,#eeede7);--mute:light-dark(#5c625f,#9aa39f);
@@ -383,3 +384,39 @@ body.setup .subnav{display:none}
 .active-day{display:inline-block;margin:0 0 8px;padding:6px 12px;border-radius:999px;font-weight:700;background:color-mix(in srgb,var(--teal) 16%,var(--card));color:var(--teal-ink)}
 .xact{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--amber);border-radius:12px;padding:10px 12px;margin:0 0 8px}
 details.notes{margin-top:14px}details.notes summary{font-weight:700;font-size:1.0625rem;min-height:44px;display:flex;align-items:center;cursor:pointer}
+
+/* ---------- v43 Burrow look (test): a cosy family burrow. Sand, grass, soil and lantern amber; night = inside the burrow ---------- */
+:root{--bg:light-dark(#f7efe1,#211812);--card:light-dark(#fffaf2,#2f231a);--line:light-dark(#eadfcd,#45352a);
+  --ink:light-dark(#2b2119,#fbefdc);--mute:light-dark(#7c6d60,#bba893);
+  --teal:#0e9f87;--teal-ink:light-dark(#0a7d69,#3fd1b4);--amber-ink:light-dark(#a96a07,#ffcf7a);
+  --soil:light-dark(#8b6648,#d7b48f);--soil-d:light-dark(#4a3528,#f2dcc0);
+  --head:'Fredoka',system-ui,sans-serif;--body:'Nunito',system-ui,-apple-system,sans-serif}
+body{font-weight:600}
+h1,h2,h3,.lead,.stat .v,.lb-n,.lb-c{font-weight:600}
+.top h1{font-size:1.75rem}.lead{font-size:2.25rem}h2{font-size:1.4rem}.sheet-head h2{font-size:1.5rem}
+.btn{border-radius:16px;border-width:1.5px;font-weight:800;box-shadow:0 3px 0 var(--line)}
+.btn.primary{background:var(--teal);border-color:var(--teal);color:#fff;box-shadow:0 4px 0 #0a7d69}
+.btn.big{font-weight:600;border-radius:20px;box-shadow:0 4px 0 #0a7d69}
+@media (prefers-color-scheme:dark){.btn.primary,.btn.big{background:#f2a31b;border-color:#f2a31b;color:#2b2119;box-shadow:0 4px 0 #b87509}}
+:root[style*="dark"] .btn.primary,:root[style*="dark"] .btn.big{background:#f2a31b;border-color:#f2a31b;color:#2b2119;box-shadow:0 4px 0 #b87509}
+:root[style*="light"] .btn.primary,:root[style*="light"] .btn.big{background:var(--teal);border-color:var(--teal);color:#fff;box-shadow:0 4px 0 #0a7d69}
+.hero,.note,.stat,.ex,.lb,.feed,.vid,.chart,.recap{border-radius:22px;border-width:1.5px}
+.chip{border-width:1.5px;font-weight:800}.chip.on{background:var(--soil-d);border-color:var(--soil-d);color:var(--bg)}
+.subnav .on{background:var(--soil-d);color:var(--bg)}
+.tabs button{font-weight:800}.tabs .on{color:var(--teal-ink)}
+/* burrow-door arches for days */
+.cal-d{border-radius:22px 22px 8px 8px;border-width:1.5px}
+.lb-days i{border-radius:6px 6px 2px 2px}
+.av-pick{border-radius:18px 18px 8px 8px}
+/* the group's burrow: everyone has a room; it glows when they were active today */
+.burrow{position:relative;margin:4px 0 14px;border-radius:22px;overflow:hidden;border:1.5px solid var(--line)}
+.burrow svg{display:block;width:100%;height:auto}
+.burrow .bw-k{position:absolute;left:14px;top:10px;font-weight:900;font-size:.9375rem;color:light-dark(#5a3f2c,#fbefdc)}
+.burrow .bw-a{position:absolute;transform:translate(-50%,-50%);line-height:0}
+.burrow .bw-a .av{width:32px;height:32px;font-size:.8rem;box-shadow:0 0 0 2px #fff6df}
+.burrow .bw-a.off{opacity:.5;filter:grayscale(.7)}
+.bw-sky{fill:light-dark(#fbf2e2,#1a2433)}.bw-sun{fill:light-dark(#f2a31b,#fbefc8)}
+.bw-s1{stop-color:light-dark(#c59a6d,#5a3f2c)}.bw-s2{stop-color:light-dark(#8b6648,#2e2017)}
+.bw-grass{fill:light-dark(#3fb48e,#1f6b5a)}.bw-tun{stroke:light-dark(#6b4d37,#170f0a)}
+.bw-room{fill:light-dark(#5a412f,#140d08)}
+.bw-name{font:900 12px Nunito,sans-serif;fill:#fff6df}.bw-name.off{fill:rgba(255,246,223,.6)}

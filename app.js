@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '41';
+export const APP_VERSION = '43';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -699,7 +699,7 @@ async function celebrate() {
 async function badgeCheckQuiet() { const { fresh } = await fun.checkBadges(await myStats()); if (fresh.length) fun.confetti(); }
 
 /* ---------- Profile picture: a fun avatar or your own photo ---------- */
-const AVATARS = ['🦁', '🐯', '🐻', '🦊', '🐼', '🐨', '🐸', '🐵', '🦉', '🐢', '🐬', '🦄', '🐝', '🦅', '🐺', '🐙', '🌟', '⚡', '🔥', '🌊', '🏃', '🚴', '🏊', '🎾', '⚽', '🏀', '🧘', '💪'];
+const AVATARS = ['🐰', '🦘', '🦔', '🦁', '🐯', '🐻', '🦊', '🐼', '🐨', '🐸', '🐵', '🦉', '🐢', '🐬', '🦄', '🐝', '🦅', '🐺', '🐙', '🌟', '⚡', '🔥', '🌊', '🏃', '🚴', '🏊', '🎾', '⚽', '🏀', '🧘', '💪'];
 function avatarHtml(av, name, cls = '') {
   const v = String(av || '');
   if (v.startsWith('e:')) return `<span class="av emo ${cls}">${esc(v.slice(2))}</span>`;
@@ -1285,6 +1285,7 @@ function groupHtml(g, tag, b, msg) {
       <button class="icon-btn" id="g-set" aria-label="Group settings">${ico('M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z')}</button></div></div>
     <div class="g-act"><button class="btn primary" id="g-photo">📸 Share a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button></div>
     ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
+    ${burrowHtml(b)}
     ${chHtml}
     <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
     ${recapHtml(b)}
@@ -1293,6 +1294,30 @@ function groupHtml(g, tag, b, msg) {
     <p class="kv small">On track = 3+ active days a week.</p>
     ${feedHtml(b)}
     <p class="ppl"></p>`;
+}
+// The group's burrow: an underground cross-section, one room per person, lit amber when they were active today
+const BW_ROOMS = [[80, 100], [200, 90], [300, 120], [250, 185], [120, 180], [45, 250], [175, 255], [300, 250]];
+function burrowHtml(b) {
+  const ppl = (b?.people || []).slice().sort((x, y) => (y.activeToday ? 1 : 0) - (x.activeToday ? 1 : 0) || (y.me ? 1 : 0) - (x.me ? 1 : 0));
+  if (!ppl.length) return '';
+  const shown = ppl.slice(0, BW_ROOMS.length), lit = ppl.filter((x) => x.activeToday).length;
+  const h = shown.length <= 3 ? 170 : shown.length <= 5 ? 235 : 300;
+  const pts = shown.map((_, i) => BW_ROOMS[i]);
+  let tun = 'M40 48'; let prev = [40, 48];
+  for (const [x, y] of pts) { tun += ` Q${(prev[0] + x) / 2 + 10} ${Math.max(prev[1], y) + 18} ${x} ${y}`; prev = [x, y]; }
+  const rooms = shown.map((x, i) => { const [cx, cy] = pts[i]; const on = !!x.activeToday;
+    return `${on ? `<ellipse cx="${cx}" cy="${cy}" rx="62" ry="42" fill="url(#bwHalo)"/>` : ''}<ellipse cx="${cx}" cy="${cy}" rx="36" ry="24" class="${on ? '' : 'bw-room'}" ${on ? 'fill="url(#bwGlow)"' : ''}/>
+      <text x="${cx}" y="${cy + 38}" text-anchor="middle" class="bw-name ${on ? '' : 'off'}">${esc(x.me ? 'You' : String(x.name).split(' ')[0].slice(0, 10))}</text>`; }).join('');
+  const avs = shown.map((x, i) => `<span class="bw-a ${x.activeToday ? '' : 'off'}" style="left:${(pts[i][0] / 350 * 100).toFixed(1)}%;top:${((pts[i][1] - 3) / h * 100).toFixed(1)}%">${avatarHtml(x.avatar, x.name)}</span>`).join('');
+  const label = `${lit} of ${ppl.length} lantern${ppl.length === 1 ? '' : 's'} lit today`;
+  return `<div class="burrow" role="img" aria-label="${esc(label)}. A lit room means that person was active today.">
+    <svg viewBox="0 0 350 ${h}" aria-hidden="true"><defs><linearGradient id="bwSoil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="bw-s1"/><stop offset="1" class="bw-s2"/></linearGradient>
+      <radialGradient id="bwGlow"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".55" stop-color="#f6b440"/><stop offset="1" stop-color="#d98a1e"/></radialGradient>
+      <radialGradient id="bwHalo"><stop offset="0" stop-color="#ffd27a" stop-opacity=".7"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/></radialGradient></defs>
+      <rect width="350" height="${h}" class="bw-sky"/><circle cx="318" cy="22" r="12" class="bw-sun"/>
+      <path d="M0 50Q90 34 175 46T350 44V${h}H0Z" fill="url(#bwSoil)"/><path d="M0 50Q90 34 175 46T350 44V56Q260 52 175 58T0 62Z" class="bw-grass"/>
+      <path d="${tun}" fill="none" class="bw-tun" stroke-width="15" stroke-linecap="round" opacity=".85"/>${rooms}</svg>
+    <span class="bw-k">${esc(label)}${ppl.length > shown.length ? ` · +${ppl.length - shown.length} more below` : ''}</span>${avs}</div>`;
 }
 function recapHtml(b) {
   const r = b?.recap; if (!r || r.members < 2) return '';
