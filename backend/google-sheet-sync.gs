@@ -32,11 +32,13 @@ const TABS = {
   photo_comments: ['id', 'photo_id', 'group_id', 'person_id', 'text', 'updated'],
   // Group chat: text, plus an optional photo or 10-second video (kept PHOTO_DAYS in "blobs"). Text is deleted after 30 days.
   chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
+  // Phone app (iOS / Android) notification addresses. Only used to send "new message" pings. Removed with Delete my data.
+  push_tokens: ['id', 'person_id', 'token', 'platform', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'push_register', 'push_unregister'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -303,6 +305,7 @@ function chatAction(b, g, me, act, members) {
     const id = Utilities.getUuid(), fileId = md ? Utilities.getUuid() : '';
     if (md) blobPut('chat:' + fileId, md); // kept in this Sheet, only read by this script
     groupSheet('chat').appendRow([id, gid, me, clean(text), fileId, new Date(), md ? (isVideo ? 'video' : 'photo') : '']);
+    try { pushChat(g, me, act, names, text, md ? (isVideo ? 'video' : 'photo') : ''); } catch (err) { /* a failed ping never stops the message */ }
     return { ok: true, key: chatKey(id) };
   }
   if (b.action === 'chat_photo') {
@@ -404,6 +407,7 @@ function groupAction(b) {
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (b.action === 'push_register' || b.action === 'push_unregister') return pushRegister(b, me);
   if (b.action === 'chat_unread') {
     // new chat messages from others in each of my groups, since I last opened that chat (never opened: last 3 days)
     const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}, mineIds = {};
@@ -519,6 +523,7 @@ function groupAction(b) {
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
     const note = kind === 'cheer' ? clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)) : '';
     upsertRaw('cheers', [g.id + ':' + me + ':' + m.person_id + ':' + today + ':' + kind, g.id, me, String(m.person_id), today, kind, new Date(), note]);
+    try { pushCheer(g, me, members, String(m.person_id), kind, note); } catch (err) { /* never stops the high-five */ }
     return { ok: true };
   }
   if (!owner) return { ok: false, error: 'Only the person who made the group can change it' };
@@ -546,7 +551,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'push_tokens') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -644,4 +649,70 @@ function account(b) {
 function authorise() {
   SpreadsheetApp.getActiveSpreadsheet().getName();
   return 'OK';
+}
+
+/* ---------- Phone app notifications (iOS and Android apps only; the website never gets these) ----------
+   Off until you paste a Firebase service account key into Project Settings → Script Properties as
+   FCM_SERVICE_ACCOUNT (see native/README.md). Until then nothing is sent and nothing changes.
+   What a ping shows: the group name, the sender's display name and the first 100 characters of the message. */
+function pushRegister(b, me) {
+  const token = String(b.token || '').trim();
+  if (!/^[A-Za-z0-9_:\-]{20,4096}$/.test(token)) return { ok: false, error: 'Bad notification token' };
+  const sh = groupSheet('push_tokens'), rows = rowsOf('push_tokens');
+  rows.filter((r) => String(r.token) === token).reverse().forEach((r) => sh.deleteRow(r._row));
+  if (b.action === 'push_register') {
+    if (rows.filter((r) => String(r.person_id) === me && String(r.token) !== token).length >= 5) {
+      // keep the newest few phones per person
+      rowsOf('push_tokens').filter((r) => String(r.person_id) === me).slice(0, -4).reverse().forEach((r) => sh.deleteRow(r._row));
+    }
+    sh.appendRow([Utilities.getUuid(), me, token, b.platform === 'ios' ? 'ios' : 'android', new Date()]);
+  }
+  return { ok: true };
+}
+function pushChat(g, me, act, names, text, media) {
+  if (!pushOn()) return;
+  const from = names[me] || 'Someone', gname = String(g.name || 'Your group');
+  const body = text ? text.slice(0, 100) + (text.length > 100 ? '…' : '') : (media === 'video' ? '🎥 Video' : '📷 Photo');
+  const lower = ' ' + String(text || '').toLowerCase();
+  const msgs = [];
+  act.forEach((m) => {
+    const pid = String(m.person_id); if (pid === me) return;
+    const nm = String(names[pid] || '').toLowerCase().trim();
+    const mentioned = nm && (lower.indexOf('@' + nm) >= 0 || lower.indexOf('@' + nm.split(' ')[0]) >= 0 || lower.indexOf('@all') >= 0);
+    msgs.push({ person: pid, title: mentioned ? from + ' mentioned you in ' + gname : gname, body: mentioned ? body : from + ': ' + body, data: { kind: 'chat', group: String(g.id) }, thread: String(g.id) });
+  });
+  pushSend(msgs);
+}
+function pushCheer(g, me, members, to, kind, note) {
+  if (!pushOn()) return;
+  const name = (members.filter((m) => String(m.group_id) === String(g.id) && String(m.person_id) === me)[0] || {}).display_name || 'Someone';
+  pushSend([{ person: to, title: String(g.name || 'Fitkin'), body: kind === 'nudge' ? '👋 ' + name + ' gave you a nudge. Time to move?' : '🙌 ' + name + ' high-fived you' + (note ? ': ' + String(note).replace(/^'/, '') : ''), data: { kind: kind, group: String(g.id) }, thread: String(g.id) }]);
+}
+function pushOn() { return !!PropertiesService.getScriptProperties().getProperty('FCM_SERVICE_ACCOUNT'); }
+function pushSend(msgs) {
+  if (!msgs.length) return;
+  const sa = JSON.parse(PropertiesService.getScriptProperties().getProperty('FCM_SERVICE_ACCOUNT'));
+  const tokens = rowsOf('push_tokens'), auth = 'Bearer ' + fcmAccessToken(sa), reqs = [], sent = [];
+  msgs.forEach((m) => tokens.filter((t) => String(t.person_id) === m.person).forEach((t) => {
+    sent.push(t);
+    reqs.push({ url: 'https://fcm.googleapis.com/v1/projects/' + sa.project_id + '/messages:send', method: 'post', contentType: 'application/json', headers: { Authorization: auth }, muteHttpExceptions: true,
+      payload: JSON.stringify({ message: { token: String(t.token), notification: { title: m.title, body: m.body }, data: m.data,
+        android: { priority: 'high', notification: { tag: m.thread, channel_id: 'chat' } },
+        apns: { payload: { aps: { sound: 'default', 'thread-id': m.thread } } } } }) });
+  }));
+  if (!reqs.length) return;
+  const res = UrlFetchApp.fetchAll(reqs), sh = groupSheet('push_tokens'), dead = [];
+  res.forEach((r, i) => { const c = r.getResponseCode(); if (c === 404 || (c === 400 && /registration token|UNREGISTERED/i.test(r.getContentText()))) dead.push(String(sent[i].token)); });
+  if (dead.length) rowsOf('push_tokens').filter((r) => dead.indexOf(String(r.token)) >= 0).reverse().forEach((r) => sh.deleteRow(r._row));
+}
+// Short-lived Google sign-in for sending pings, made from the service account key and kept for 50 minutes
+function fcmAccessToken(sa) {
+  const cache = CacheService.getScriptCache(), hit = cache.get('fcm_token'); if (hit) return hit;
+  const now = Math.floor(Date.now() / 1000), enc = (o) => Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, '');
+  const head = enc({ alg: 'RS256', typ: 'JWT' }), claim = enc({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const sig = Utilities.base64EncodeWebSafe(Utilities.computeRsaSha256Signature(head + '.' + claim, sa.private_key)).replace(/=+$/, '');
+  const r = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', { method: 'post', payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: head + '.' + claim + '.' + sig } });
+  const tok = JSON.parse(r.getContentText()).access_token;
+  cache.put('fcm_token', tok, 3000);
+  return tok;
 }
