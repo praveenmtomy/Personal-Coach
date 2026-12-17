@@ -88,7 +88,7 @@ export async function board() {
   await db.put('kv', { at: Date.now(), ...j }, 'board'); return j;
 }
 // Apple Watch / Apple Health days sent by the person's iPhone Shortcut
-// How many people use Fitkin (counts only), cached for a few hours
+// How many people use FitBurrow (counts only), cached for a few hours
 export async function stats() {
   const c = await db.get('kv', 'stats').catch(() => null);
   if (c?.people && Date.now() - c.at < 3600e3) return c;

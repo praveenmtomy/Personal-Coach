@@ -1,13 +1,13 @@
 {
-  "name": "Fitkin",
-  "short_name": "Fitkin",
+  "name": "FitBurrow",
+  "short_name": "FitBurrow",
   "description": "Get fit with your people: workouts, form checks, and private groups with friends and family.",
   "start_url": "./#today",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0c1a17",
-  "theme_color": "#0c1a17",
+  "background_color": "#f7efe1",
+  "theme_color": "#0a7d69",
   "icons": [
     {
       "src": "icons/icon-192.png",

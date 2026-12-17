@@ -19,7 +19,7 @@ function open() {
       res(d);
     };
     r.onerror = () => { dbp = null; rej(r.error); };
-    r.onblocked = () => { dbp = null; rej(new Error('Storage is busy. Close other Fitkin tabs and try again')); };
+    r.onblocked = () => { dbp = null; rej(new Error('Storage is busy. Close other FitBurrow tabs and try again')); };
   });
   return dbp;
 }

@@ -16,7 +16,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '43';
+export const APP_VERSION = '45';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -140,10 +140,10 @@ async function renderToday() {
   const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You train with your own coach.</b> Log each session here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a PT session</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
-  view.innerHTML = `${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
-  bindGoalCard(view);
+  bindGoalCard(view); bindRenameNote();
   if (!state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
@@ -628,7 +628,7 @@ let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
 function installHtml() {
   if (STANDALONE) return '';
-  if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add Fitkin to your home screen</button>';
+  if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add FitBurrow to your home screen</button>';
   if (IOS) return '<h2>Install</h2><p class="kv">In Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens full screen like an app and works offline.</p>';
   if (ANDROID) return '<h2>Install</h2><p class="kv">In Chrome, tap the ⋮ menu, then <b>Add to Home screen</b> (or <b>Install app</b>). It then opens full screen like an app and works offline.</p>';
   return '';
@@ -1140,6 +1140,22 @@ async function refreshInbox(force) {
   } catch { /* try later */ }
   inboxBusy = false;
 }
+// v45: the app is now FitBurrow. iPhone never updates a Home Screen icon or name, so tell iPhone Home Screen users once how to get the new one.
+async function renameNote() {
+  if (!(IOS && STANDALONE) || await db.get('kv', 'renameSeen').catch(() => null)) return '';
+  const acc = account.enabled() ? await account.get().catch(() => null) : null;
+  return `<div class="note rename"><p><b>🏡 Fitkin is now FitBurrow!</b> Your data stays the same. iPhone keeps the old icon until you add the app again.</p>
+    <ol><li>${acc ? `You're signed in as <b>${esc(acc.user)}</b>. Tap <b>Back up now</b> first.` : '<b>Create a sign-in first</b> so nothing is lost.'}</li>
+    <li>Press and hold the old icon on your Home Screen, then tap <b>Remove App</b>.</li>
+    <li>Open <b>praveenmtomy.github.io/Personal-Coach</b> in Safari, tap Share, then <b>Add to Home Screen</b>.</li>
+    <li>Open it and sign in. Everything comes back.</li></ol>
+    <p class="kv" id="rn-st"></p><div class="row">${acc ? '<button class="btn primary small" id="rn-bk">Back up now</button>' : (account.enabled() ? '<button class="btn primary small" id="rn-mk">Create sign-in</button>' : '')}<button class="btn small" id="rn-ok">Got it, hide this</button></div></div>`;
+}
+function bindRenameNote() {
+  $('#rn-ok')?.addEventListener('click', async () => { await db.put('kv', 1, 'renameSeen'); renderToday(); });
+  $('#rn-mk')?.addEventListener('click', () => drawCreateAccount(false));
+  $('#rn-bk')?.addEventListener('click', async () => { const st = $('#rn-st'); st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = 'Backed up just now. You can remove the old icon.'; } catch (x) { st.textContent = x.message + '.'; } });
+}
 async function inboxNote() {
   const ib = await db.get('kv', 'inbox').catch(() => null), seen = new Set((await db.get('kv', 'inboxSeen').catch(() => null)) || []);
   const fresh = (ib?.items || []).filter((x) => !seen.has(x.id)); if (!fresh.length) return '';
@@ -1350,11 +1366,11 @@ function cheerNoteSheet(g, who, sent, done) {
   $('#sheet-body').querySelectorAll('[data-pick]').forEach((c) => c.addEventListener('click', () => send(c.dataset.pick)));
   $('#hff').addEventListener('submit', (e) => { e.preventDefault(); send(e.target.t.value); });
 }
-// "People on Fitkin": counts only, never names
+// "People on FitBurrow": counts only, never names
 async function fillPeople() {
   const st = await sync.stats().catch(() => null); if (!st?.people) return;
   const n = (x, one, many) => `${Number(x).toLocaleString()} ${x === 1 ? one : many}`;
-  const t = `💚 ${n(st.people, 'person', 'people')} on Fitkin${st.groups ? ` · ${n(st.groups, 'group', 'groups')}` : ''}${st.active7 ? ` · ${n(st.active7, 'active this week', 'active this week')}` : ''}`;
+  const t = `💚 ${n(st.people, 'person', 'people')} on FitBurrow${st.groups ? ` · ${n(st.groups, 'group', 'groups')}` : ''}${st.active7 ? ` · ${n(st.active7, 'active this week', 'active this week')}` : ''}`;
   document.querySelectorAll('.ppl').forEach((el) => { el.textContent = t; el.classList.add('on'); });
 }
 function feedHtml(b) {
@@ -1391,7 +1407,7 @@ function renderJoin(code) {
   setTimeout(fillPeople, 0);
   view.innerHTML = `<p class="ppl"></p><p class="lead">You're invited to a group</p>
     <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
-    ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using Fitkin from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Together and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
+    ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using FitBurrow from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Together and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
   $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } renderFriends(); });
@@ -1436,14 +1452,14 @@ function createGroupSheet() {
 }
 function inviteSheet(g) {
   const url = sync.inviteLink(g.id);
-  const msg = `Join my group "${g.name}" on Fitkin so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → ＋ → Join with code: ${g.id}`;
+  const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → ＋ → Join with code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
     <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
-    <p class="kv">Your friend taps the link, or enters the code in Fitkin (Together → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
+    <p class="kv">Your friend taps the link, or enters the code in FitBurrow (Together → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
     <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
   const copy = async (text, btn, label) => { try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied ✓'; } catch { btn.textContent = 'Copy failed'; } setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
-  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on Fitkin', text: msg }).catch(() => {}));
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on FitBurrow', text: msg }).catch(() => {}));
   $('#inv-copy').addEventListener('click', (e) => copy(g.id, e.target, 'Copy code'));
   $('#inv-link').addEventListener('click', (e) => copy(url, e.target, 'Copy the link instead'));
 }
@@ -1907,7 +1923,7 @@ function drawStep() {
   const dots = `<div class="steps">${[...STEPS, 0].map((_, i) => `<i class="${i <= stepI ? 'on' : ''}"></i>`).join('')}</div>`;
   if (last) return drawReview(dots);
   const st = STEPS[stepI];
-  const brand = stepI === 0 && !state.profile ? `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>fitkin</b><span>Get fit with your people</span></div></div>` : '';
+  const brand = stepI === 0 && !state.profile ? `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>Fit<i>Burrow</i></b><span>Get fit with your people</span></div></div>` : '';
   const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
   const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note">${state.pendingJoin
     ? `<span>✓ You'll join your friend's group (code <b class="code">${esc(state.pendingJoin)}</b>) when you finish.</span>`
@@ -2090,7 +2106,7 @@ function openSettings() {
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
-    <p class="kv" id="usage"></p><p class="kv">Fitkin version ${APP_VERSION}</p>`);
+    <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
   $('#delme').addEventListener('click', deleteEverything);
   $('#sheet-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
     setTheme(b.dataset.theme); $('#sheet-body').querySelectorAll('[data-theme]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
@@ -2167,7 +2183,7 @@ function openPrivacy() {
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
-    <h3>Your health</h3><p>Fitkin gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
+    <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>

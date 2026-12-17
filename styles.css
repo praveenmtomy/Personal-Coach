@@ -6,6 +6,7 @@ COLOUR and TYPE: iron black and chalk white, teal for good, amber for check, mag
 LAYOUT: one column, bottom tabs, 48px targets, full-screen recorder.
 */
 @font-face{font-family:'Fredoka';font-weight:300 700;font-display:swap;src:url(fonts/fredoka.woff2) format('woff2')}
+@font-face{font-family:'Barlow Condensed';font-weight:800;font-display:swap;src:url(fonts/barlow-condensed-800.woff2) format('woff2')}
 @font-face{font-family:'Nunito';font-weight:200 1000;font-display:swap;src:url(fonts/nunito.woff2) format('woff2')}
 :root{color-scheme:light dark;
   --bg:light-dark(#f4f3ee,#0f1312);--card:light-dark(#fff,#1a201e);--line:light-dark(#dedcd3,#2a312f);
@@ -420,3 +421,8 @@ h1,h2,h3,.lead,.stat .v,.lb-n,.lb-c{font-weight:600}
 .bw-grass{fill:light-dark(#3fb48e,#1f6b5a)}.bw-tun{stroke:light-dark(#6b4d37,#170f0a)}
 .bw-room{fill:light-dark(#5a412f,#140d08)}
 .bw-name{font:900 12px Nunito,sans-serif;fill:#fff6df}.bw-name.off{fill:rgba(255,246,223,.6)}
+/* v45 FitBurrow wordmark */
+.brand img{border-radius:15px}
+.brand b{font:800 2.6rem/1 'Barlow Condensed',var(--head);letter-spacing:0;color:light-dark(#083f36,#fbefdc)}
+.brand b i{font-style:normal;color:light-dark(#8b7462,#c2ab95)}
+.note.rename ol{margin:8px 0;padding-left:22px}.note.rename li{margin:4px 0}
