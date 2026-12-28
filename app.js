@@ -9,6 +9,7 @@ import * as account from './account.js';
 import * as fun from './fun.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
+import { gearHtml } from './gear.js';
 import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
@@ -28,7 +29,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '55';
+export const APP_VERSION = '56';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -100,15 +101,15 @@ window.addEventListener('error', (e) => showSetupError(e.message || 'error'));
 window.addEventListener('unhandledrejection', (e) => showSetupError(e.reason?.message || String(e.reason || 'error')));
 // the logo and the page title take you home (Today) from any screen
 document.addEventListener('click', (e) => { if (e.target.closest('#btn-home, #title') && state.profile) { if ($('#sheet').open) closeSheet(true); go('today'); } });
-const ME_TABS = [['history', 'History'], ['progress', 'Progress'], ['library', 'Exercises']];
+const ME_TABS = [['history', 'History'], ['progress', 'Progress'], ['library', 'Exercises'], ['gear', 'Gear']];
 function go(tab) {
   if (!state.profile) return renderSetup();
   document.body.classList.remove('setup'); // the logo also leaves a half-done setup
   if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }
   if (tab === 'me') tab = state.meTab || 'history';
-  if (!['today', 'history', 'progress', 'friends', 'library'].includes(tab)) tab = 'today';
+  if (!['today', 'history', 'progress', 'friends', 'library', 'gear'].includes(tab)) tab = 'today';
   state.tab = tab;
-  // three tabs: Today, Together (groups) and Me (History, Progress and Exercises behind small switches)
+  // three tabs: Today, Together (groups) and Me (History, Progress, Exercises and Gear behind small switches)
   const me = ME_TABS.some(([k]) => k === tab);
   if (me) state.meTab = tab;
   history.replaceState(null, '', '#' + tab);
@@ -117,7 +118,7 @@ function go(tab) {
   const sub = $('#subnav');
   sub.hidden = !me;
   sub.innerHTML = me ? ME_TABS.map(([k, label]) => `<button class="${k === tab ? 'on' : ''}" data-me="${k}" aria-pressed="${k === tab}">${label}</button>`).join('') : '';
-  ({ today: renderToday, history: renderHistory, progress: renderProgress, friends: renderFriends, library: renderLibrary })[tab]();
+  ({ today: renderToday, history: renderHistory, progress: renderProgress, friends: renderFriends, library: renderLibrary, gear: renderGear })[tab]();
   refreshUnread();
   scrollTo(0, 0);
 }
@@ -2105,6 +2106,9 @@ async function openExercise(id) {
   $('#lrec').addEventListener('click', () => { closeSheet(); openRecorder(id); });
 }
 
+/* ---------- Gear: links to other shops ---------- */
+function renderGear() { view.innerHTML = gearHtml(undefined, navigator.onLine); }
+
 /* ---------- Videos ---------- */
 const urls = [];
 async function renderVideos(seg = '') {
@@ -2749,6 +2753,7 @@ function openPrivacy() {
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
+    <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Calorie figures are rough estimates. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
