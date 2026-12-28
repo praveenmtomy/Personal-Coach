@@ -1,4 +1,5 @@
-import { EXERCISES, buildPlan, needsDoctor, STEP, META, swapOptions } from './plan.js';
+import { EXERCISES, buildPlan, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
+import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
@@ -16,7 +17,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '46';
+export const APP_VERSION = '47';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -123,6 +124,7 @@ async function renderToday() {
   if (d) {
     body = `<p class="lead">${esc(d.title)}</p>
       <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}${PROGRAM.beginner ? '' : ` · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4`}</p>
+      ${dayMapHtml(d)}
       ${await blockNote()}
       <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
       ${d.items.map(exCard).join('')}
@@ -137,8 +139,8 @@ async function renderToday() {
   }
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
-  const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You train with your own coach.</b> Log each session here so it counts for your week, your streak and your groups.</p>
-      <div class="row"><button class="btn primary small" data-pt>Log a PT session</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
+  const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
+      <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
@@ -170,6 +172,7 @@ async function renderToday() {
   view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
     const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; if (s.done) fun.buzz(); saveSession(); renderToday();
   }));
+  $('#daymap')?.addEventListener('click', () => daySheet(PROGRAM.days[state.day]));
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
@@ -198,6 +201,64 @@ function setLog(id) {
   return state.session.log[id];
 }
 const bwOnly = (id) => id === 'brisk-walk' || (PROGRAM.beginner && META[id]?.equip === 'Bodyweight');
+/* ---------- Body map: what a workout or a move works ---------- */
+function dayMapHtml(d) {
+  const [m, h] = areasOf(d.items.map((x) => x.id));
+  return `<button class="daymap" id="daymap">${bodyMap(m, h, { labels: false })}<span><small>Today you work</small><b>${esc(areaNames(m))}</b><em>See the muscles ›</em></span></button>`;
+}
+function exMapHtml(id) {
+  const [m, h] = worked(id); if (!m.length) return '';
+  return `<div class="exmap">${bodyMap(m, h, { labels: false })}<div><p><i class="k1"></i><b>${esc(areaNames(m))}</b></p>${h.length ? `<p><i class="k2"></i>${esc(areaNames(h))} <small>${h.length > 1 ? 'help' : 'helps'}</small></p>` : ''}</div></div>`;
+}
+function daySheet(d) {
+  const ids = d.items.map((x) => x.id), [m, h] = areasOf(ids);
+  sheet(`<div class="sheet-head"><h2>${esc(d.title)}: what you work</h2><button class="btn small" data-close>Close</button></div>
+    ${bodyMap(m, h)}<p class="bm-key"><span><i class="k1"></i>Main work</span>${h.length ? '<span><i class="k2"></i>Also helping</span>' : ''}</p>
+    <div class="bm-list">${m.map((a) => `<p><b>${AREAS[a]}</b><span>${ids.filter((id) => worked(id)[0].includes(a)).map((id) => esc(EXERCISES[id].name)).join(', ')}</span></p>`).join('')}</div>
+    <button class="btn wide" id="ds-focus" style="margin-top:12px">Want more for one area? Choose it</button>`);
+  $('#ds-focus').addEventListener('click', focusSheet);
+}
+// Pick areas by tapping the figure, the names or a shortcut: all three stay in step. picked is a Set of area ids.
+function bindPicker(root, picked, onChange = () => {}) {
+  root.classList.add('bm-pick');
+  root.innerHTML = `<div class="bm-quick">${Object.keys(QUICK_AREAS).map((q) => `<button type="button" data-q="${q}">${q}</button>`).join('')}</div>
+    ${bodyMap([...picked])}
+    <div class="pick-row bm-chips">${Object.entries(AREAS).map(([a, n]) => `<button type="button" class="chip" data-a="${a}">${n}</button>`).join('')}</div>`;
+  const allOf = (q) => QUICK_AREAS[q].length === picked.size && QUICK_AREAS[q].every((a) => picked.has(a));
+  const mark = (el, on) => { el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); };
+  const paint = () => {
+    root.querySelectorAll('[data-area]').forEach((g) => g.classList.toggle('on', picked.has(g.dataset.area)));
+    root.querySelectorAll('[data-a]').forEach((b) => mark(b, picked.has(b.dataset.a)));
+    root.querySelectorAll('[data-q]').forEach((b) => mark(b, allOf(b.dataset.q)));
+    onChange();
+  };
+  const toggle = (a) => { if (picked.has(a)) picked.delete(a); else picked.add(a); paint(); };
+  root.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.a)));
+  root.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { const was = allOf(b.dataset.q); picked.clear(); if (!was) QUICK_AREAS[b.dataset.q].forEach((a) => picked.add(a)); paint(); }));
+  // a thumb is wider than a calf: a tap that just misses goes to the nearest muscle
+  root.querySelector('.bm').addEventListener('click', (e) => {
+    let hit = e.target.closest('[data-area]');
+    if (!hit) {
+      let best = 18;
+      root.querySelectorAll('[data-area] path').forEach((p) => {
+        const b = p.getBoundingClientRect(), dx = Math.max(b.left - e.clientX, 0, e.clientX - b.right), dy = Math.max(b.top - e.clientY, 0, e.clientY - b.bottom), dist = Math.hypot(dx, dy);
+        if (dist < best) { best = dist; hit = p.closest('[data-area]'); }
+      });
+    }
+    if (hit) toggle(hit.dataset.area);
+  });
+  paint();
+}
+function focusSheet() {
+  const picked = new Set(state.profile.focus || []);
+  sheet(`<div class="sheet-head"><h2>Where do you want to focus?</h2><button class="btn small" data-close>Close</button></div>
+    <p class="kv" style="margin:0 0 10px">We add more work there and still train your whole body.</p><div id="bmp"></div><button class="btn primary wide" id="focus-save">Save</button>`);
+  bindPicker($('#bmp'), picked);
+  $('#focus-save').addEventListener('click', async () => {
+    state.profile = { ...state.profile, focus: [...picked] }; await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
+    PROGRAM = state.plan = makePlan(state.profile); state.open = null; closeSheet(true); toast('Plan updated'); go(state.tab);
+  });
+}
 function exCard(it) {
   const ex = EXERCISES[it.id], log = state.session.log[it.id] || [], sg = suggest(it);
   const done = log.length && log.filter((s) => s.done).length >= it.sets;
@@ -212,6 +273,7 @@ function exCard(it) {
     </button>
     ${open ? `<div class="sets">
       <div class="demo">${demoImg(it.id)}</div>
+      ${exMapHtml(it.id)}
       <ul class="cues">${ex.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
       ${sets.map((s, i) => `<div class="set ${bwOnly(it.id) ? 'bw' : ''}">
@@ -239,7 +301,9 @@ function openFinish() {
     </form>`);
   const f = $('#fin');
   f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
-  f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
+    s.plan = PROGRAM.days[s.day]?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
+    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
 }
 
 async function blockNote() {
@@ -494,7 +558,7 @@ function drawChart(el, ws, g1, g2) {
 }
 
 /* ---------- History: calendar, notes and extra activities ---------- */
-const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'PT session', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
+const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'My workout', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null;
 async function renderHistory() {
@@ -519,8 +583,8 @@ async function renderHistory() {
   for (let i = 0; i < lead; i++) cells.push('<span></span>');
   for (let d = 1; d <= daysIn; d++) {
     const k = ymd(new Date(m.getFullYear(), m.getMonth(), d)), x = by[k];
-    const marks = x ? [x.s.length && 'm-tr', x.day?.extra?.length && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt', x.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0) && 'm-hw'].filter(Boolean) : [];
-    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length || (x?.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0)) ? 'trained' : x?.day?.extra?.length ? 'active' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
+    const own = x?.day?.extra?.some((e) => e.pt), marks = x ? [(x.s.length || own) && 'm-tr', x.day?.extra?.some((e) => !e.pt) && 'm-ex', x.v.length && 'm-vd', (x.day?.note || x.s.some((s) => s.notes || Object.values(s.exNotes || {}).some(Boolean))) && 'm-nt', x.b && 'm-wt', x.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0) && 'm-hw'].filter(Boolean) : [];
+    cells.push(`<button class="cal-d ${k === ymd() ? 'today' : ''} ${k === histSel ? 'sel' : ''} ${x?.s.length || own || (x?.hw && (x.hw.exercise_min >= 30 || x.hw.workouts > 0)) ? 'trained' : x?.day?.extra?.length ? 'active' : ''}" data-d="${k}" aria-label="${esc(fmtDate(k))}${marks.length ? ', has entries' : ''}">
       <span>${d}</span><i>${marks.map((c) => `<b class="${c}"></b>`).join('')}</i></button>`);
   }
   const monthName = m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -553,7 +617,8 @@ async function renderDay(d, x) {
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
-    ${dayRec.extra.map((e, i) => `<div class="xrow xact"><span><b>${esc(e.pt ? sync.ptName(e) : e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+    ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>
+      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
     ${sess}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
@@ -578,8 +643,9 @@ async function renderDay(d, x) {
   $('#xf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
     const dflt = (QUICK.find((q) => q[1] === f.what.value) || [0, 0, 30])[2];
-    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value) || dflt, note: f.note.value.trim(), ...(f.what.value === 'PT session' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
+    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value) || dflt, note: f.note.value.trim(), ...(f.what.value === 'My workout' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
   });
+  view.querySelectorAll('[data-xedit]').forEach((b) => b.addEventListener('click', () => ptSheet(d, +b.dataset.xedit)));
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
 }
@@ -657,17 +723,17 @@ async function heroHtml(goalCard = '') {
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
   const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
-    : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my PT session</button>'
+    : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🏋️', 'PT session', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i) {
   const [e, what, mins] = QUICK[i], d = ymd();
-  if (what === 'PT session') return ptSheet();
+  if (what === 'My workout') return ptSheet();
   const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
   rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
   await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
@@ -882,43 +948,52 @@ function bindGoalCard(root) {
   root.querySelector('#goal-share')?.addEventListener('click', () => goalShareSheet());
 }
 /* ---------- Personal trainer sessions (for people who train with their own PT) ---------- */
-const PT_FOCUS = ['Full body', 'Legs', 'Upper body', 'Core', 'Cardio', 'Boxing', 'Mobility'];
+const PT_KINDS = ['Cardio', 'Boxing', 'Mobility'];
 const PT_EFFORT = [['Easy', '😌'], ['Moderate', '🙂'], ['Hard', '😤'], ['Very hard', '🥵']];
+// Workouts saved before the body map only have words, e.g. "Upper body"
+const areasIn = (e) => e.areas || QUICK_AREAS[e.focus] || Object.keys(AREAS).filter((a) => AREAS[a] === e.focus);
+const focusText = (areas) => Object.keys(QUICK_AREAS).find((q) => QUICK_AREAS[q].length === areas.length && QUICK_AREAS[q].every((a) => areas.includes(a))) || areaNames(areas);
 async function setOwnCoach(on, quiet) {
   state.settings = { ...state.settings, ownCoach: on ? ymd() : null }; await db.put('kv', state.settings, 'settings');
   if (!quiet) { toast(on ? 'Got it. The app won\'t plan workouts for you.' : 'The app\'s workouts are back.'); if (state.tab === 'today') renderToday(); }
 }
-function ptSheet(date = ymd()) {
-  let focus = '', effort = '';
-  sheet(`<div class="sheet-head"><h2>🏋️ PT session</h2><button class="btn small" data-close>Close</button></div>
+// Log a workout done without the app's plan (alone or with a trainer), or change a saved one (at = its place in that day's list)
+async function ptSheet(date = ymd(), at = null) {
+  const load = async () => (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
+  const old = at == null ? null : (await load()).extra?.[at];
+  if (at != null && !old) return;
+  let effort = old?.effort || ''; const picked = new Set(old ? areasIn(old) : []), kinds = new Set(PT_KINDS.filter((k) => (old?.focus || '').includes(k)));
+  sheet(`<div class="sheet-head"><h2>What did you work?</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="ptf">
-      <p class="lbl">What did you train?</p><div class="pick-row">${PT_FOCUS.map((f) => `<button type="button" class="chip" data-ptf="${f}">${f}</button>`).join('')}</div>
-      <label>How long<span class="field"><input name="mins" inputmode="numeric" value="60" aria-label="Minutes"><span>min</span></span></label>
-      <p class="lbl">How hard was it?</p><div class="pick-row">${PT_EFFORT.map(([l, e]) => `<button type="button" class="chip" data-pte="${l}">${e} ${l}</button>`).join('')}</div>
-      <label>Note for yourself (optional)<span class="field"><input name="note" maxlength="200" placeholder="e.g. New deadlift PB, sore shoulder"></span></label>
-      <p class="kv small">Your group sees "PT session" and what you trained. Effort and notes stay on your phone.</p>
-      ${ownCoach() ? '' : '<label class="check"><input type="checkbox" name="own"> <span>I only train with my trainer. Hide the app\'s workouts.</span></label>'}
-      <button class="btn primary wide">Save session</button></form>`);
-  const pick = (attr, set) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll(`[${attr}]`).forEach((x) => x.classList.toggle('on', x === b)); set(b.getAttribute(attr));
-  }));
-  pick('data-ptf', (v) => { focus = v; }); pick('data-pte', (v) => { effort = v; });
+      <p class="kv" style="margin:0">Tap the body or the names. Pick as many as you like.</p><div id="bmp"></div>
+      <div class="pick-row bm-chips">${PT_KINDS.map((k) => `<button type="button" class="chip ${kinds.has(k) ? 'on' : ''}" aria-pressed="${kinds.has(k)}" data-ptk="${k}">${k}</button>`).join('')}</div>
+      <label>How long<span class="field"><input name="mins" inputmode="numeric" value="${esc(old?.mins || 60)}" aria-label="Minutes"><span>min</span></span></label>
+      <p class="lbl">How hard was it?</p><div class="pick-row">${PT_EFFORT.map(([l, e]) => `<button type="button" class="chip ${effort === l ? 'on' : ''}" data-pte="${l}">${e} ${l}</button>`).join('')}</div>
+      <label>Note for yourself (optional)<span class="field"><input name="note" maxlength="200" value="${esc(old?.note || '')}" placeholder="e.g. New deadlift PB, sore shoulder"></span></label>
+      <p class="kv small">Your group sees that you worked out and which areas. Effort and notes stay on your phone.</p>
+      ${ownCoach() || old ? '' : '<label class="check"><input type="checkbox" name="own"> <span>I do my own workouts. Hide the app\'s plan.</span></label>'}
+      <button class="btn primary wide">${old ? 'Save changes' : 'Save workout'}</button></form>`);
+  bindPicker($('#bmp'), picked);
+  document.querySelectorAll('[data-ptk]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.ptk, on = !kinds.has(k); if (on) kinds.add(k); else kinds.delete(k); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }));
+  document.querySelectorAll('[data-pte]').forEach((b) => b.addEventListener('click', () => { effort = b.dataset.pte; document.querySelectorAll('[data-pte]').forEach((x) => x.classList.toggle('on', x === b)); }));
   $('#ptf').addEventListener('submit', async (e) => {
-    e.preventDefault(); const f = e.target, mins = Math.round(num(f.mins.value)) || 0;
-    const rec = (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
-    const item = { what: 'PT session', pt: 1, focus, mins: mins > 0 && mins < 600 ? mins : 60, effort, note: f.note.value.trim() };
-    rec.extra = [...(rec.extra || []), item];
-    await db.put('kv', rec, dayKey(date)); sync.day(rec); fun.buzz(); fun.confetti();
+    e.preventDefault(); const f = e.target, mins = Math.round(num(f.mins.value)) || 0, areas = Object.keys(AREAS).filter((a) => picked.has(a));
+    const item = { ...old, what: old?.what || 'My workout', pt: 1, areas, focus: [focusText(areas), ...PT_KINDS.filter((k) => kinds.has(k))].filter(Boolean).join(', '), mins: mins > 0 && mins < 600 ? mins : 60, effort, note: f.note.value.trim() };
+    const rec = await load(); rec.extra = [...(rec.extra || [])];
+    if (old) rec.extra[at] = item; else rec.extra.push(item);
+    await db.put('kv', rec, dayKey(date)); sync.day(rec);
+    if (old) { closeSheet(true); toast('Workout updated'); return go(state.tab); }
+    fun.buzz(); fun.confetti();
     if (f.own?.checked) await setOwnCoach(true, true);
     badgeCheckQuiet(); if (state.tab === 'today') renderToday();
-    if (sync.enabled() && (await myGroups()).length) ptShareSheet(item); else { closeSheet(true); toast('PT session logged 💪'); }
+    if (sync.enabled() && (await myGroups()).length) ptShareSheet(item); else { closeSheet(true); toast('Workout logged 💪'); }
   });
 }
 async function ptShareSheet(item) {
   const groups = await myGroups(), tags = await groupTags();
   sheet(`<div class="sheet-head"><h2>💪 Session logged</h2><button class="btn small" data-close>Close</button></div>
     <p>It counts for your week and your groups can high-five you. Want to tell them how it went?</p>
-    <form class="form" id="ptsh"><label>Message<span class="field"><input name="m" maxlength="200" value="Done a PT session today${item.focus ? ': ' + esc(item.focus.toLowerCase()) : ''} 💪"></span></label>
+    <form class="form" id="ptsh"><label>Message<span class="field"><input name="m" maxlength="200" value="Done my workout today${item.focus ? ': ' + esc(item.focus.toLowerCase()) : ''} 💪"></span></label>
     <p class="lbl">Send to the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
     <p class="err" id="ptsh-err"></p><button class="btn primary wide">Send</button>
     <button type="button" class="btn wide" id="ptsh-photo" style="margin-top:8px">📸 Share a photo instead</button>
@@ -1564,7 +1639,8 @@ async function openExercise(id) {
   const best = vids.filter((v) => v.summary?.score != null).sort((a, b) => b.summary.score - a.summary.score)[0];
   sheet(`<div class="sheet-head"><h2>${esc(x.name)}</h2><button class="btn small" data-close>Close</button></div>
     <div class="demo">${demoImg(id)}</div>
-    <p class="kv">${esc((m.muscles || []).join(', '))} · ${esc(m.equip || '')}</p>
+    ${exMapHtml(id)}
+    <p class="kv">${esc(m.equip || '')}</p>
     <ul class="cues">${x.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
     <p class="kv">Film it: ${esc(x.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
     ${vids.length ? `<p class="kv">${vids.length} recorded set${vids.length > 1 ? 's' : ''}${best ? ` · best form score ${best.summary.score}` : ''}</p>` : ''}
@@ -1905,6 +1981,7 @@ const STEPS = [
   { title: 'Your goal', sub: 'A clear target and a date keep you going. Your goal stays on your phone.', custom: 'goal', fields: [
     { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
   ] },
+  { title: 'Where do you want to focus?', sub: 'Tap the body. We add more work there and still train your whole body.', custom: 'focus', fields: [] },
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
     { k: 'days', label: 'Days a week', type: 'pick', req: true, opts: [[2, '2'], [3, '3'], [4, '4'], [5, '5']] },
     { k: 'minutes', label: 'Minutes per session', type: 'pick', req: true, opts: [[30, '30'], [45, '45'], [60, '60']] },
@@ -1936,6 +2013,7 @@ function drawStep() {
   view.innerHTML = `${brand}${dots}${signLink}${codeLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.custom === 'goal' ? goalFields(draft.target || (draft.target = { kind: draft.goal === 'fat' ? 'weight' : draft.goal || '' }), draft.weight) : ''}
+      ${st.custom === 'focus' ? '<div id="bmp"></div>' : ''}
       ${st.fields.map((f) => {
         if (f.type === 'num' || f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" ${f.type === 'num' ? 'inputmode="decimal"' : 'autocomplete="given-name"'} value="${esc(draft[f.k] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</span></label>`;
         const multi = f.type === 'multi';
@@ -1961,6 +2039,10 @@ function drawStep() {
     else draft[k] = v;
     readInputs(); drawStep();
   }));
+  if (st.custom === 'focus') {
+    const picked = new Set(draft.focus || []);
+    bindPicker($('#bmp'), picked, () => { draft.focus = [...picked]; $('#stepf .btn.primary').textContent = picked.size ? 'Next' : 'No preference, next'; });
+  }
   if (st.custom === 'goal') bindGoalFields(view, draft.target, () => { readInputs(); drawStep(); });
   $('#back')?.addEventListener('click', () => { readInputs(); stepI--; drawStep(); });
   $('#go-signin')?.addEventListener('click', openSignin);
@@ -1983,14 +2065,20 @@ function readInputs() {
     draft[i.name] = i.inputMode === 'decimal' ? num(i.value) : i.value.trim();
   });
 }
+function reviewMapHtml(p, plan) {
+  const fo = Object.keys(AREAS).filter((a) => p.focus?.includes(a)); if (!fo.length || fo.length === Object.keys(AREAS).length) return '';
+  const rest = areasOf(Object.values(plan.days).flatMap((d) => d.items.map((i) => i.id))).flat().filter((a) => !fo.includes(a));
+  return `<div class="daymap">${bodyMap(fo, rest, { labels: false })}<span><small>Extra work for</small><b>${esc(areaNames(fo))}</b><small>The rest of your body still gets trained.</small></span></div>`;
+}
 function drawReview(dots) {
   const p = draft, plan = buildPlan(p), t = plan.targets, doc = needsDoctor(p);
   view.innerHTML = `${dots}<p class="lead">${p.name ? esc(p.name) + ', here' : 'Here'}'s your plan</p>
     <p class="sub">${esc(plan.name)} · ${Object.keys(plan.days).length} sessions a week</p>
+    ${reviewMapHtml(p, plan)}
     ${doc && p.doctorOk ? `<p class="kv">✓ You've told us your doctor or physio has given you the all-clear. <button type="button" class="linkish" id="doc-undo">Undo</button></p>` : ''}
     ${doc && !p.doctorOk ? `<div class="warnbox"><b>Check with your doctor first</b><br>${p.age >= 45 ? 'Because you\'re 45 or over' : ''}${p.age >= 45 && (p.injuries?.length || p.conditions) ? ', and ' : ''}${p.injuries?.length ? 'because of the pain you mentioned' : ''}${p.injuries?.length && p.conditions ? ' and ' : ''}${p.conditions ? 'because of your health condition' : ''}, please get the all-clear from your doctor or physio before you start.
       <label class="check" style="margin-top:8px"><input type="checkbox" id="doc-ok"> <span><b>I've already checked with my doctor or physio</b></span></label></div>` : ''}
-    ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
+    ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => i.focus ? `<b class="fo">${esc(EXERCISES[i.id].name)}</b>` : esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
     ${t ? `<div class="stats"><div class="stat"><div class="l">Daily calories</div><div class="v">${t.kcal.toLocaleString()}</div><div class="d">about</div></div>
       <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
       ${p.target ? `<p class="kv">🎯 Your goal: <b>${p.target.kind === 'weight' ? `${esc(r1(p.weight))} → ${esc(p.target.targetWeight)} kg` : esc(p.target.targetText)}</b> by ${esc(fmtDate(p.target.date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
@@ -2091,11 +2179,12 @@ function openSettings() {
     </form>
     <h2>Your plan</h2>
     ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
-    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I train with my own personal trainer<br><small class="kv">Hides the app's workouts. Log your PT sessions and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
+    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
       <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p>` : ''}
     ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(state.profile.target.startWeight)} → ${esc(state.profile.target.targetWeight)} kg` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
-    <button class="btn wide" id="redo">Redo setup questions</button>
+    ${state.profile ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
+    <button class="btn wide" id="redo" style="margin-top:10px">Redo setup questions</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
       <p class="kv" id="syncst"></p>
@@ -2120,6 +2209,7 @@ function openSettings() {
   $('#inst')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; if (!e) return; e.prompt(); await e.userChoice.catch(() => null); closeSheet(true); });
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
+  $('#set-focus')?.addEventListener('click', focusSheet);
   $('#set-own')?.addEventListener('change', (e) => setOwnCoach(e.target.checked, true));
   $('#set-place')?.addEventListener('change', async (e) => {
     state.profile = { ...state.profile, place: e.target.value, swaps: {} }; await db.put('kv', state.profile, 'profile');
