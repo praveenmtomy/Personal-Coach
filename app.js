@@ -32,7 +32,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '64';
+export const APP_VERSION = '65';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1862,7 +1862,8 @@ async function renderFriends() {
     paintUnread();
     $('#g-back').addEventListener('click', () => (history.state?.g ? history.back() : showGroups()));
     $('#g-week')?.addEventListener('click', () => weekSheet(g, b));
-    $('#g-chal')?.addEventListener('click', () => (b.challenge ? challengeView(g, b) : challengeSheet(g, null)));
+    $('#g-chal')?.addEventListener('click', () => (chalInfo(b) ? challengeView(g, b) : challengeSheet(g, b)));
+    chalCheer(g, b);
     $('#g-news')?.addEventListener('click', () => { fr.news = true; draw(); });
     $('#g-ppl')?.addEventListener('click', () => { fr.ppl = true; draw(); });
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
@@ -1919,7 +1920,7 @@ function groupCard(g, tag, b) {
   const line = !b ? (navigator.onLine ? 'Loading…' : 'Open it when you\'re online') : ppl.length <= 1 ? 'Just you so far. Tap to invite someone.'
     : !now ? `${ppl.length} people` : on === ppl.length ? `Everyone is active today 🎉` : on ? `${on} of ${ppl.length} active today` : 'No one active yet today';
   return `<span class="gl-t"><span class="gl-r"><b class="gl-n">${esc(tag || g.name)}</b><span data-un="${esc(g.id)}">${newMsgs(unread[g.id])}</span></span>
-    <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span></span><i class="chev" aria-hidden="true">›</i>`;
+    <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span>${chalLine(b)}</span><i class="chev" aria-hidden="true">›</i>`;
 }
 async function renderGroupList(groups, tags, live) {
   const here = () => live() && !fr.group, boards = {};
@@ -1948,20 +1949,19 @@ async function renderGroupList(groups, tags, live) {
 
 /* One group, top to bottom: talk, who's active, cheer someone on, what's new, then the extras by name */
 function groupHtml(g, tag, b, msg) {
-  const ppl = b?.people || [], now = boardToday(b), ch = b?.challenge, mine = ppl.find((x) => x.me), r = b?.recap;
+  const ppl = b?.people || [], now = boardToday(b), r = b?.recap;
   const more = (id, icon, title, sub) => `<button class="g-row" id="${id}"><span class="g-ri" aria-hidden="true">${icon}</span><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><i class="chev" aria-hidden="true">›</i></button>`;
-  const unit = ch ? { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind] : '';
   return `<div class="g-bar"><button class="btn small" id="g-back">‹ My groups</button><button class="btn small" id="g-invite">＋ Invite</button></div>
     <h2 class="g-title">${esc(g.name)}</h2>${tag && tag !== g.name ? `<p class="g-sub">Your label: ${esc(tag)}</p>` : ''}
     ${msg && msg !== 'Loading…' ? `<p class="kv">${esc(msg)}</p>` : ''}
     <div class="g-act"><button class="btn primary" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button><button class="btn" id="g-photo">📸 Share photo</button></div>
     ${!b ? `<p class="empty">${navigator.onLine ? 'Loading your group…' : 'Connect to the internet to see this group.'}</p>` : ''}
     ${ppl.length === 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
-    ${ppl.length > 1 && now ? burrowHtml(b) + cheerHtml(ppl) : ''}
+    ${ppl.length > 1 && now ? burrowHtml(b) : ''}
+    ${ppl.length > 1 ? chalCard(g, b) : ''}
+    ${ppl.length > 1 && now ? cheerHtml(ppl) : ''}
     ${feedHtml(b)}
     ${ppl.length > 1 ? more('g-week', '📅', 'Everyone\'s week', r && r.members > 1 ? `${r.thisWeek ? 'This week' : 'Last week'}: ${esc(r.total)} active days together` : 'See which days people were active') : ''}
-    ${ch ? more('g-chal', '🏆', `Challenge: ${esc(ch.title)}`, mine ? `You: ${esc(Number(mine.progress || 0).toLocaleString())} of ${esc(Number(ch.target).toLocaleString())} ${unit}` : '')
-      : g.owner && ppl.length > 1 ? more('g-chal', '🏆', 'Start a challenge', 'Give the group a goal to reach') : ''}
     ${more('g-set', '⚙️', 'Group settings', g.owner ? 'Name, members, leave' : 'Label, steps, leave')}`;
 }
 // Only the people you can do something for: high-five those active today, say hi to those who went quiet
@@ -1984,16 +1984,61 @@ function weekSheet(g, b) {
       <span class="lb-days" aria-hidden="true">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}"></i>`).join('')}</span></div>`).join('')}
     <p class="kv">A coloured door is an active day. 3 or more in a week is a good week.</p>`);
 }
+/* Group challenge: one total that everybody adds to.
+   The script stores a title, kind, target and dates. A title that starts with CH_ALL means the target is the
+   whole group's. Older challenges had a target for each person, so theirs is multiplied by the people in the group. */
+const CH_ALL = '🤝 ';
+const chalUnit = (kind, n) => (kind === 'steps' ? 'steps' : kind === 'workouts' ? (n === 1 ? 'workout' : 'workouts') : n === 1 ? 'active day' : 'active days');
+const plus = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+const dayGap = (a, z) => Math.round((parseYmd(z) - parseYmd(a)) / 864e5);
+function chalInfo(b) {
+  const c = b?.challenge, ppl = b?.people || [], today = ymd(); if (!c || !ppl.length || today > plus(c.end, 7)) return null; // the result stays up for a week
+  const all = String(c.title).startsWith(CH_ALL), n = (x) => Number(x.progress) || 0;
+  const target = all ? Number(c.target) : Number(c.target) * ppl.length, total = ppl.reduce((t, x) => t + n(x), 0);
+  const left = dayGap(today, c.end), over = left < 0, won = total >= target;
+  return { ...c, title: all ? String(c.title).slice(CH_ALL.length) : c.title, target, total, over, won, share: Math.max(1, Math.ceil(target / ppl.length)),
+    pc: Math.min(100, Math.round((total / target) * 100)), rows: ppl.slice().sort((x, y) => n(y) - n(x)),
+    when: over ? `Finished ${fmtDate(c.end)}` : today < c.start ? `Starts ${fmtDate(c.start)}` : left === 0 ? 'Last day' : left === 1 ? '1 day left' : `${left} days left` };
+}
+const chalBar = (c) => `<div class="cg-bar ${c.won ? 'won' : ''}" aria-hidden="true"><i style="width:${Math.max(c.total ? 6 : 0, c.pc)}%"></i><span>🏆</span></div>`;
+const chalLine = (b) => { const c = chalInfo(b); return c && !c.over ? `<span class="gl-c">🏆 ${c.won ? 'Challenge done! 🎉' : `Challenge: ${c.total.toLocaleString()} of ${c.target.toLocaleString()} together`}</span>` : ''; };
+function chalCard(g, b) {
+  const c = chalInfo(b);
+  if (!c) return g.owner && b ? `<button class="cg start" id="g-chal"><span class="cg-e" aria-hidden="true">🏆</span><span class="cg-t"><b>Start a challenge</b><small>One goal for the whole group. Everyone is in.</small></span><i class="chev" aria-hidden="true">›</i></button>` : '';
+  const me = c.rows.find((x) => x.me), n = Number(me?.progress) || 0;
+  return `<button class="cg" id="g-chal"><span class="cg-h"><b>${c.won ? '🎉 We did it!' : `🏆 ${esc(c.title)}`}</b><small>${esc(c.when)}</small></span>
+    ${chalBar(c)}<span class="cg-n"><b>${c.total.toLocaleString()}</b> of ${c.target.toLocaleString()} ${chalUnit(c.kind, c.target)} together</span>
+    <span class="cg-f"><span>${n ? `You added ${n.toLocaleString()}` : c.over ? 'Thanks for being part of it' : 'Any walk, sport or workout counts'}</span><span class="cg-go">See everyone ›</span></span></button>`;
+}
+// Confetti once on each phone when the group gets there
+const chalSeen = new Set();
+async function chalCheer(g, b) {
+  const c = chalInfo(b); if (!c?.won) return;
+  const key = 'chalWon:' + g.id, id = c.start + c.end + c.target; if (chalSeen.has(g.id + id)) return; chalSeen.add(g.id + id);
+  if (await db.get('kv', key).catch(() => null) === id) return;
+  await db.put('kv', id, key); fun.confetti(); fun.buzz([20, 40, 20]);
+}
+// The dashboard: the group total, then how each person is going
 function challengeView(g, b) {
-  const ch = b.challenge, unit = { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind];
-  sheet(`<div class="sheet-head"><h2>🏆 ${esc(ch.title)}</h2><button class="btn small" data-close>Close</button></div>
-    <p>Each person aims for <b>${esc(Number(ch.target).toLocaleString())} ${unit}</b>, from ${esc(fmtDate(ch.start))} to ${esc(fmtDate(ch.end))}.</p>
-    ${(b.people || []).slice().sort((x, y) => (y.progress || 0) - (x.progress || 0)).map((x) => {
-      const pc = Math.min(100, Math.round(((x.progress || 0) / ch.target) * 100));
-      return `<div class="cbar ${x.me ? 'me' : ''}"><span>${esc(x.me ? 'You' : x.name)}</span><i><em style="width:${pc}%"></em></i><span>${esc(Number(x.progress || 0).toLocaleString())}${pc >= 100 ? ' ✓' : ''}</span></div>`;
-    }).join('')}
-    ${g.owner ? '<button class="btn wide" id="cv-edit" style="margin-top:14px">Change the challenge</button>' : ''}`);
-  $('#cv-edit')?.addEventListener('click', () => challengeSheet(g, ch));
+  const c = chalInfo(b), wk = b.week ? parseYmd(b.week) : new Date(), now = boardToday(b), top = Math.max(c.share, ...c.rows.map((x) => Number(x.progress) || 0));
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); }), doors = c.kind !== 'steps' && !c.over;
+  const active = c.rows.filter((x) => x.activeToday).length, togo = Math.max(0, c.target - c.total);
+  sheet(`<div class="sheet-head"><h2>🏆 ${esc(c.title)}</h2><button class="btn small" data-close>Close</button></div>
+    <div class="cd-top"><p class="cd-n"><b>${c.total.toLocaleString()}</b> of ${c.target.toLocaleString()} ${chalUnit(c.kind, c.target)}</p>${chalBar(c)}
+      <p class="cd-s">${c.won ? '🎉 We did it, together!' : c.over ? `That's ${c.total.toLocaleString()} ${chalUnit(c.kind, c.total)} you did together 💚` : `${togo.toLocaleString()} to go · ${esc(c.when)}${now ? ` · ${active} active today` : ''}`}</p></div>
+    <div class="cd-h"><h3 class="h3">How everyone is going</h3>${doors ? `<span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span>` : ''}</div>
+    ${c.rows.map((x) => { const n = Number(x.progress) || 0;
+      return `<div class="cd-r ${x.me ? 'me' : ''}">${avatarHtml(x.avatar, x.name)}<div class="cd-m"><div class="cd-l"><b>${esc(x.me ? 'You' : x.name)}</b>${doors ? `<span class="lb-days" aria-hidden="true">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}"></i>`).join('')}</span>` : ''}</div>
+        <div class="cd-b"><i class="${n >= c.share ? 'full' : ''}" style="width:${n ? Math.max(5, Math.round((n / top) * 100)) : 0}%"></i></div>
+        <small>${n ? `${n.toLocaleString()} ${chalUnit(c.kind, n)}${n >= c.share ? ' ⭐' : ''}` : c.over ? 'Next time!' : 'Not started yet'}${now && x.activeToday && !c.over ? ' · active today' : ''}</small></div></div>`; }).join('')}
+    <p class="kv">${doors ? 'The small doors show this week. ' : ''}⭐ means ${c.share.toLocaleString()} or more. ${c.kind === 'days' ? 'Any walk, sport or workout makes an active day.' : c.kind === 'workouts' ? 'Finished workouts and PT sessions count.' : 'Steps come from a connected Apple Watch.'} ${esc(fmtDate(c.start))} to ${esc(fmtDate(c.end))}.</p>
+    ${g.owner ? (c.over || c.won ? '<button class="btn primary wide" id="cv-new">Start a new challenge</button>' : '<p class="err" id="cv-err"></p><button class="btn wide" id="cv-end">End this challenge</button>') : ''}`);
+  $('#cv-new')?.addEventListener('click', () => challengeSheet(g, b));
+  $('#cv-end')?.addEventListener('click', (e) => {
+    const x = e.target; if (!x.dataset.sure) { x.dataset.sure = '1'; x.textContent = 'Tap again to end it for everyone'; return; }
+    x.disabled = true; x.textContent = 'Ending…';
+    sync.groupEdit(g.id, { challenge: null }).then(() => { closeSheet(true); toast('Challenge ended'); renderFriends(); }).catch((er) => { x.disabled = false; x.textContent = 'End this challenge'; $('#cv-err').textContent = `Didn't end: ${er.message}`; });
+  });
 }
 // The group's burrow: an underground cross-section, one room per person, lit amber when they were active today
 const BW_ROOMS = [[80, 100], [200, 90], [300, 120], [250, 185], [120, 180], [45, 250], [175, 255], [300, 250]];
@@ -2191,33 +2236,33 @@ function inviteSheet(g) {
   $('#inv-copy').addEventListener('click', (e) => copy(g.id, e.target, 'Copy code'));
   $('#inv-link').addEventListener('click', (e) => copy(url, e.target, 'Copy the link instead'));
 }
-function challengeSheet(g, cur) {
-  const t = new Date(), end = new Date(); end.setDate(end.getDate() + 27);
-  const c = cur || { title: '', kind: 'days', target: 12, start: ymd(t), end: ymd(end) };
-  const auto = (k, n) => `${Number(n).toLocaleString()} ${{ days: 'active days', workouts: 'workouts', steps: 'steps' }[k]}`;
-  const target = (k, n) => numField({ name: 'target', label: 'Target for each person', val: n, unit: { days: 'days', workouts: 'workouts', steps: 'steps' }[k], min: k === 'steps' ? 5000 : 1, max: k === 'steps' ? 2000000 : 366, step: k === 'steps' ? 5000 : 1, lo: k === 'steps' ? 50000 : 1, hi: k === 'steps' ? 400000 : 31 });
-  sheet(`<div class="sheet-head"><h2>Group challenge</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="ch"><label>Count<span class="field"><select name="kind">
-      <option value="days" ${c.kind === 'days' ? 'selected' : ''}>Active days (workout or activity)</option>
-      <option value="workouts" ${c.kind === 'workouts' ? 'selected' : ''}>Workouts in the app</option>
-      <option value="steps" ${c.kind === 'steps' ? 'selected' : ''}>Steps (needs the iPhone watch link)</option></select></span></label>
-    <div id="ch-t">${target(c.kind, c.target)}</div>
-    ${revealField({ name: 'title', val: c.title || auto(c.kind, c.target), before: 'Called', label: 'Challenge name' })}
-    <div class="row"><label>Start<span class="field"><input name="start" type="date" value="${esc(c.start)}"></span></label><label>End<span class="field"><input name="end" type="date" value="${esc(c.end)}"></span></label></div>
-    <p class="err" id="ch-err"></p><button class="btn primary wide">Save challenge</button>${cur ? '<button type="button" class="btn wide" id="ch-del" style="margin-top:8px">End challenge</button>' : ''}</form>`);
-  const save = async (challenge) => {
-    try { await sync.groupEdit(g.id, { challenge }); closeSheet(true); renderFriends(); } catch (er) { $('#ch-err').textContent = er.message; }
-  };
-  // the name follows the target until someone writes their own
-  let own = !!cur?.title && cur.title !== auto(cur.kind, cur.target); const cf = $('#ch');
-  const rename = () => { if (own) return; const s = auto(cf.kind.value, cf.elements.target.value); cf.elements.title.value = s; cf.querySelector('.treveal b').textContent = s; };
-  cf.elements.title.addEventListener('input', () => { own = true; });
-  cf.addEventListener('input', () => setTimeout(rename)); cf.addEventListener('change', (e) => { if (e.target.name === 'kind') $('#ch-t').innerHTML = target(cf.kind.value, cf.kind.value === 'steps' ? 200000 : 12); rename(); });
-  $('#ch').addEventListener('submit', (e) => {
-    e.preventDefault(); const f = e.target;
-    save({ title: f.elements.title.value.trim() || 'Challenge', kind: f.kind.value, target: Number(f.elements.target.value), start: f.start.value, end: f.end.value });
-  });
-  $('#ch-del')?.addEventListener('click', () => save(null));
+// Start one in two taps: pick how long, check the number, go. Everybody in the group is in it.
+const CHALLENGES = [['🔥', 'Big week', 7, 3], ['⚡', 'Two-week push', 14, 6], ['🏔️', 'Four-week climb', 28, 12]]; // icon, name, days, active days each
+function challengeSheet(g, b) {
+  const n = (b?.people || []).length || 1, start = ymd();
+  sheet(`<div class="sheet-head"><h2>Pick a challenge</h2><button class="btn small" data-close>Close</button></div>
+    <p>Every walk, sport or workout by anyone adds 1 to the group's total.</p>
+    ${CHALLENGES.map(([ic, name, len, each], i) => `<button class="g-row cs" data-i="${i}"><span class="g-ri" aria-hidden="true">${ic}</span><span><b>${name}</b><small>${n * each} active days together in ${len === 7 ? '1 week' : `${len / 7} weeks`}</small></span><i class="chev" aria-hidden="true">›</i></button>`).join('')}`);
+  $('#sheet-body').querySelectorAll('.cs').forEach((x) => x.addEventListener('click', () => {
+    const [ic, name, len, each] = CHALLENGES[x.dataset.i], end = plus(start, len - 1);
+    const say = (t) => `That's about ${Math.round(t / n)} each. All ${n} of you are in.`;
+    sheet(`<div class="sheet-head"><h2>${ic} ${name}</h2><button class="btn small" id="cs-back">‹ Back</button></div>
+      <form class="form" id="cs">${numField({ name: 'target', label: 'Our goal together', val: n * each, unit: 'active days', min: n, max: n * len })}
+      <p class="cs-say" aria-live="polite">${say(n * each)}</p>
+      <p class="kv">📅 Today until ${esc(fmtDate(end))}<br>💬 We'll post it in the group chat, so everyone knows</p>
+      <p class="err" id="cs-err"></p><button class="btn primary big wide">Start the challenge</button></form>`);
+    const f = $('#cs'), val = () => Number(f.elements.target.value);
+    $('#cs-back').addEventListener('click', () => challengeSheet(g, b));
+    ['input', 'change', 'click'].forEach((ev) => f.addEventListener(ev, () => setTimeout(() => { if (f.isConnected) f.querySelector('.cs-say').textContent = say(val()); })));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); const go = f.querySelector('.big'), target = val(); if (go.disabled) return; go.disabled = true; go.textContent = 'Starting…';
+      try { await sync.groupEdit(g.id, { challenge: { title: CH_ALL + name, kind: 'days', target, start, end } }); }
+      catch (er) { go.disabled = false; go.textContent = 'Start the challenge'; $('#cs-err').textContent = er.message; return; }
+      let told = true;
+      try { await sync.chatSend(g.id, `🏆 New challenge: ${name}! Let's do ${target} active days together by ${fmtDate(end)}. Any walk, sport or workout counts. We're all in!`); } catch { told = false; }
+      closeSheet(true); fun.confetti(); toast(told ? 'Challenge started. Everyone has been told 🎉' : 'Challenge started, but the chat message didn\'t send. Tell your group in the chat.'); renderFriends();
+    });
+  }));
 }
 async function groupSettings(g, b) {
   const tags = await groupTags();
