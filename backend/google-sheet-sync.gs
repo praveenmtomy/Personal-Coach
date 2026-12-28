@@ -34,11 +34,15 @@ const TABS = {
   chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
   // Phones that turned notifications on: where to send, the phone's time zone, "quiet at night", and what is waiting for the morning
   web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated'],
+  // Breaks people take (holiday, sick days): only the dates, never why. "list" is [{from, until}], until '' = until they're back
+  breaks: ['id', 'person_id', 'list', 'updated'],
+  // Someone went quiet and one friend (from_id) was asked to say hi to them (to_id). status: '' waiting, 'hi' said hi, 'no' not now
+  asks: ['id', 'group_id', 'from_id', 'to_id', 'status', 'asked', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off'];
+const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -181,10 +185,12 @@ function groupBoard(group, members, me) {
     .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' ? String(c.note || '').slice(0, 120) : '' }));
   const sentRow = (to, kind) => cheers.filter((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind)[0];
   const sent = (to, kind) => !!sentRow(to, kind);
+  const breaks = breaksOf();
   const people = members.map((m, i) => {
     const pid = String(m.person_id), w = byPerson[pid] || {};
     const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
-    let streak = 0; for (let k = 1; k < 52; k++) { if (size(w[weeksBack(k)]) >= 3) streak++; else break; }
+    const off = breaks[pid] || [];
+    let streak = 0; for (let k = 1; k < 52; k++) { const wk = weeksBack(k); if (size(w[wk]) >= 3) streak++; else if (!breakInWeek(off, wk)) break; }
     if (week.length >= 3) streak++;
     const last4 = [1, 2, 3, 4].reduce((t, k) => t + size(w[weeksBack(k)]), 0);
     const st = steps[pid] || [];
@@ -197,9 +203,11 @@ function groupBoard(group, members, me) {
       }
     }
     const all = Object.keys(Object.assign({}, ...Object.values(w))).sort(), last = all.length ? all[all.length - 1] : '';
+    // on a break, or just back: nobody is told, they simply aren't listed as quiet
+    const back = lastBreakDay(off, today), rest = pausedNow(off, today) ? 0 : back ? daysAgo(back) : Infinity;
     return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
       avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress,
-      last, quiet: last ? daysAgo(last) : null, activeToday: last === today,
+      last: rest ? last : '', quiet: rest === 0 ? 0 : last ? Math.min(daysAgo(last), rest) : null, activeToday: last === today,
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
       cheered: sent(pid, 'cheer'), noted: !!(sentRow(pid, 'cheer') || {}).note, nudged: sent(pid, 'nudge') };
   }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
@@ -358,7 +366,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -421,7 +429,8 @@ function groupAction(b) {
       out[gid] = out[gid] || { n: 0, last: 0 }; out[gid].n++; out[gid].last = Math.max(out[gid].last, t);
     });
     pushSeen(me); // they have the app open, so nothing needs to wait for the morning
-    return { ok: true, groups: out, push_key: pushKey() };
+    const saved = Array.isArray(b.breaks) ? (saveBreaks(me, b.breaks), true) : undefined;
+    return { ok: true, groups: out, push_key: pushKey(), breaks_ok: saved };
   }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
@@ -496,8 +505,9 @@ function groupAction(b) {
         group: String(c.group_id), group_name: (groups.filter((x) => String(x.id) === String(c.group_id))[0] || {}).name || '', from: nameOf(String(c.group_id), String(c.from_id)),
         date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind), note: String(c.kind) === 'cheer' ? String(c.note || '').slice(0, 120) : '' }))
       .filter((c) => c.date >= since && c.from);
-    return { ok: true, items };
+    return { ok: true, items, asks: asksFor(me, members, groups) };
   }
+  if (b.action === 'ask_reply') return askReply(b, me, members, groups);
   const g = find(b.group);
   if (!g) return { ok: false, error: 'That invite link isn\'t valid any more' };
   const owner = String(g.owner_id) === me, mine = myRow(g.id), inGroup = mine && String(mine.active) === 'yes';
@@ -554,7 +564,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -727,8 +737,14 @@ function pushSeen(me) {
   const sh = groupSheet('web_push'), col = TABS.web_push.indexOf('held') + 1;
   rowsOf('web_push').forEach((r) => { if (String(r.person_id) === me && r.held) sh.getRange(r._row, col).setValue(''); });
 }
-// Every 30 minutes: people whose night is over get one notification that sums up what they missed
+// The 30-minute timer (made by authorise)
 function pushMorning() {
+  morningSummary();
+  try { missYou(); } catch (e) { console.error('say hi: ' + e); }
+  pushFlush();
+}
+// People whose night is over get one notification that sums up what they missed
+function morningSummary() {
   const props = PropertiesService.getScriptProperties(); if (!props.getProperty('PUSH_HELD')) return;
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
   try {
@@ -744,7 +760,102 @@ function pushMorning() {
     });
     if (!left) props.deleteProperty('PUSH_HELD');
   } finally { lock.releaseLock(); }
-  pushFlush();
+}
+
+/* ---------- Someone went quiet: ask one friend to say hi ----------
+   Private on purpose: only that friend sees it, the quiet person only ever sees the hello, and nobody is asked
+   about a person who is on a break. */
+const QUIET_DAYS = 3;      // ask after this many full days with nothing logged
+const QUIET_MAX = 10;      // later than this it's too late for a casual hello
+const SAME_PERSON = 14;    // days before anyone is asked about the same person again
+const SAME_FRIEND = 7;     // days before the same friend is asked again
+const AFTER_NOT_NOW = 30;  // ...and after they tapped "Not now"
+const ASK_DAYS = 3;        // how long the friend sees the ask
+const DAY = 864e5;
+
+function parseBreaks(v) {
+  let l = v; try { if (typeof v === 'string') l = JSON.parse(v); } catch (e) { l = []; }
+  const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+  return (Array.isArray(l) ? l : []).filter((x) => x && ok(x.from) && (!x.until || (ok(x.until) && x.until >= x.from))).slice(-12).map((x) => ({ from: x.from, until: x.until || '' }));
+}
+function breaksOf() { const o = {}; rowsOf('breaks').forEach((r) => { o[String(r.person_id)] = parseBreaks(r.list); }); return o; }
+function saveBreaks(me, list) { upsertRaw('breaks', [me, me, JSON.stringify(parseBreaks(list)), new Date()]); }
+const shiftDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * DAY).toISOString().slice(0, 10);
+// One day of slack each side: "today" is not the same date everywhere in the world
+const pausedNow = (list, today) => list.some((x) => x.from <= shiftDay(today, 1) && (!x.until || x.until >= shiftDay(today, -1)));
+const lastBreakDay = (list, today) => list.reduce((t, x) => (x.until && x.until < today && x.until > t ? x.until : t), '');
+const breakInWeek = (list, monday) => list.some((x) => x.from <= shiftDay(monday, 6) && (!x.until || x.until >= monday));
+const sheetToday = () => Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+// When each person was last active, as a moment in time, so it works in every time zone
+function lastActive() {
+  const t = {}, see = (r) => { const id = String(r.person_id); t[id] = Math.max(t[id] || 0, msOf(r.updated)); };
+  rowsOf('days').forEach((r) => { if (String(r.workout) === 'yes' || r.activity) see(r); });
+  rowsOf('health').forEach((r) => { if (Number(r.exercise_min) >= 30 || Number(r.workouts) > 0) see(r); });
+  return t;
+}
+function hourIn(tz) { try { return Number(Utilities.formatDate(new Date(), String(tz), 'H')); } catch (e) { return 12; } }
+function missYou() {
+  const props = PropertiesService.getScriptProperties(), now = Date.now();
+  if (now - Number(props.getProperty('MISS_AT') || 0) < 55 * 60e3) return; // once an hour is plenty
+  props.setProperty('MISS_AT', String(now));
+  const active = lastActive(), breaks = breaksOf(), today = sheetToday(), ago = (v) => (now - msOf(v)) / DAY;
+  // quiet since: the last active moment, or the end of a break if that is later
+  const since = (id) => { const e = lastBreakDay(breaks[id] || [], today); return Math.max(active[id] || 0, e ? Date.parse(e + 'T12:00:00Z') + DAY / 2 : 0); };
+  const quiet = Object.keys(active).filter((id) => { const d = (now - since(id)) / DAY; return d >= QUIET_DAYS && d <= QUIET_MAX && !pausedNow(breaks[id] || [], today); });
+  if (!quiet.length) return;
+  const live = {}, inGroup = {}, asks = rowsOf('asks'), cheers = rowsOf('cheers'), phones = {}, found = [];
+  rowsOf('groups').forEach((g) => { live[String(g.id)] = true; });
+  rowsOf('group_members').forEach((m) => { const g = String(m.group_id); if (live[g] && String(m.active) === 'yes') (inGroup[g] = inGroup[g] || []).push(m); });
+  rowsOf('web_push').forEach((r) => { const id = String(r.person_id), h = hourIn(r.tz); phones[id] = phones[id] || h >= 9 && h < 20; });
+  const busy = {}; // friends who were asked not long ago
+  asks.forEach((a) => { if (ago(a.asked) < (String(a.status) === 'no' ? AFTER_NOT_NOW : SAME_FRIEND)) busy[String(a.from_id)] = true; });
+  quiet.forEach((id) => {
+    if (asks.some((a) => String(a.to_id) === id && ago(a.asked) < SAME_PERSON)) return;
+    if (cheers.some((c) => String(c.to_id) === id && msOf(c.updated) > since(id))) return; // someone already said hi
+    let best = null;
+    Object.keys(inGroup).forEach((g) => {
+      const mine = inGroup[g].filter((m) => String(m.person_id) === id)[0]; if (!mine) return;
+      inGroup[g].forEach((m) => {
+        const f = String(m.person_id);
+        // someone who is around themselves, not on a break, and awake (as far as we know)
+        if (f === id || busy[f] || (now - (active[f] || 0)) / DAY > 2 || pausedNow(breaks[f] || [], today) || phones[f] === false) return;
+        const close = cheers.filter((c) => (String(c.from_id) === f && String(c.to_id) === id) || (String(c.from_id) === id && String(c.to_id) === f)).length;
+        const score = Math.min(5, close) + (phones[f] ? 2 : 0) + Math.random();
+        if (!best || score > best.score) best = { score, f, g, name: plain(mine.display_name) || 'A friend' };
+      });
+    });
+    if (best) { busy[best.f] = true; found.push({ id, best }); }
+  });
+  if (!found.length) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const sh = groupSheet('asks');
+    rowsOf('asks').filter((a) => ago(a.asked) > 60).reverse().forEach((a) => sh.deleteRow(a._row));
+    found.forEach(({ id, best }) => {
+      sh.appendRow([Utilities.getUuid(), best.g, best.f, id, '', new Date(), new Date()]);
+      pushTo({ [best.f]: true }, { title: 'FitBurrow', body: '👋 ' + best.name + ' might like a hello from you', tag: 'ask', kind: 'hi', group: '' }, () => {});
+    });
+  } finally { lock.releaseLock(); }
+}
+// What a friend still sees: gone once the person is active again, takes a break, or either of them left the group
+function openAsks(me, members, groups) {
+  const mine = rowsOf('asks').filter((a) => String(a.from_id) === me && !a.status && Date.now() - msOf(a.asked) < ASK_DAYS * DAY); if (!mine.length) return [];
+  const active = lastActive(), breaks = breaksOf(), today = sheetToday();
+  const row = (g, p) => members.filter((m) => String(m.group_id) === g && String(m.person_id) === p && String(m.active) === 'yes')[0];
+  return mine.map((a) => ({ a, who: row(String(a.group_id), String(a.to_id)), me: row(String(a.group_id), me), g: groups.filter((g) => String(g.id) === String(a.group_id))[0] }))
+    .filter((x) => x.who && x.me && x.g && (active[String(x.a.to_id)] || 0) < msOf(x.a.asked) && !pausedNow(breaks[String(x.a.to_id)] || [], today));
+}
+const asksFor = (me, members, groups) => openAsks(me, members, groups).map((x) => ({ id: String(x.a.id), name: plain(x.who.display_name), group_name: plain(x.g.name) }));
+function askReply(b, me, members, groups) {
+  const x = openAsks(me, members, groups).filter((y) => String(y.a.id) === String(b.ask))[0];
+  if (!x) return { ok: true, gone: true };
+  const hi = b.hi === true, to = String(x.a.to_id), gid = String(x.g.id), today = sheetToday();
+  groupSheet('asks').getRange(x.a._row, TABS.asks.indexOf('status') + 1).setValue(hi ? 'hi' : 'no');
+  if (hi) {
+    upsertRaw('cheers', [gid + ':' + me + ':' + to + ':' + today + ':nudge', gid, me, to, today, 'nudge', new Date(), '']);
+    pushCheer(x.g, x.me.display_name, to, 'nudge', '');
+  }
+  return { ok: true };
 }
 function pushFlush() {
   const q = PUSH_QUEUE; PUSH_QUEUE = []; if (!q.length) return;

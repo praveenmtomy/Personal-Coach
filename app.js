@@ -8,6 +8,7 @@ import * as sync from './sync.js';
 import * as account from './account.js';
 import * as push from './push.js';
 import * as fun from './fun.js';
+import * as br from './breaks.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
 import { gearHtml } from './gear.js';
@@ -31,7 +32,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '63';
+export const APP_VERSION = '64';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -69,7 +70,7 @@ async function boot() {
     sync.setInGroups(true);
     if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
   }).catch(() => {});
-  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked']);
+  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked', 'breaksSent', 'inbox']);
   db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
@@ -206,7 +207,7 @@ async function drawToday(run, at) {
   const day = state.day;
   await loadSession(day);
   // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
-  const heroOffers = !PROGRAM.days[autoDay()] && !(await myStats()).today;
+  const mood = await homeMood(), heroOffers = !PROGRAM.days[autoDay()] && !mood.st.today && !mood.back;
   const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
     .map(([k, l]) => state.locked[k] ? `<button class="chip locked" data-locked="${esc(l)}" aria-disabled="true" aria-label="${esc(l)}, done. Opens again on ${esc(RESET)}">✓ ${l} <span aria-hidden="true">🔒</span></button>` : `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
   const d = dayOf(day);
@@ -229,7 +230,7 @@ async function drawToday(run, at) {
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
-  const html = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? (await inboxNote(true)) + (await chatNote()) + plan : plan + (await inboxNote(true)) + (await chatNote()) + body}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -238,8 +239,8 @@ async function drawToday(run, at) {
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   $('#mkplan')?.addEventListener('click', () => renderSetup(true));
   $('#mkacc')?.addEventListener('click', () => drawCreateAccount(false));
-  bindGoalCard(view); bindRenameNote();
-  if (!noPlan() && !state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
+  bindGoalCard(view); bindRenameNote(); bindBreak();
+  if (!mood.brk && !mood.back && !noPlan() && !state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
@@ -399,7 +400,7 @@ async function nearbyWork() {
 // A new build keeps the moves that already have ticked sets
 async function makeQuick({ areas, mins, place, seed = 0 }) {
   const s = (await db.get('sessions', quickId()).catch(() => null)) || { id: quickId(), date: ymd(), day: 'quick', log: {}, pain: null, notes: '' };
-  const near = await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = (s.quick?.items || []).filter(begun);
+  const near = mins <= 10 ? { recent: [], nextAreas: [], moves: [] } : await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = (s.quick?.items || []).filter(begun);
   const q = buildQuick(state.profile, areas, mins, { place, seed, keep, light: [...new Set([...near.recent, ...near.nextAreas])], avoid: near.moves });
   const was = q.light.filter((a) => near.recent.includes(a)), soon = q.light.filter((a) => near.nextAreas.includes(a) && !was.includes(a));
   const why = [was.length && `you just worked your ${areaNames(was).toLowerCase()}`, soon.length && `${near.next.title} is tomorrow`].filter(Boolean).join(', and ');
@@ -413,8 +414,8 @@ function quickHtml(q) {
     ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Give me another workout'}</button></div>`}
     ${dayMapHtml(q)}
     ${q.why ? `<div class="note">${esc(q.why)}</div>` : ''}
-    ${q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
-    ${q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
+    ${q.mins > 10 && q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
+    ${q.mins > 10 && q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
     ${q.est <= q.mins - 10 ? `<div class="note">This is shorter than ${q.mins} min on purpose. It's enough for these areas in one day. Add another area to train longer.</div>` : ''}
     <div class="note"><b>Warm up:</b> ${esc(q.warmup)}</div>
     ${q.items.map(exCard).join('')}
@@ -423,7 +424,7 @@ function quickHtml(q) {
 }
 function quickSheet() {
   const q = state.quickDone ? null : state.quick, p = state.profile, picked = new Set(q?.areas || []);
-  let mins = q?.mins || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? 'bodyweight' : p.place);
+  let mins = (q?.mins > 10 && q.mins) || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? 'bodyweight' : p.place);
   sheet(`<div class="sheet-head"><h2>Pick your areas</h2><button class="btn small" data-close>Close</button></div>
     <div id="bmp" class="q-pick"></div>
     <p class="lbl">How long?</p><div class="q-mins">${[30, 45, 60].map((m) => `<button type="button" data-qm="${m}"><b>${m === 60 ? '1' : m}</b>${m === 60 ? 'hour' : 'min'}</button>`).join('')}</div>
@@ -571,9 +572,10 @@ async function checkinData() {
   let planned = 0, done;
   if (ownCoach()) { // own trainer: count active days against the weekly target instead of the app's plan
     const days = (await fun.activeDays(sessionDone)).days; done = [...days].filter((d) => d >= from && d <= ymd()).length;
-    planned = Math.max(1, Math.round(weeklyTarget() * ((parseYmd(ymd()) - parseYmd(from)) / 864e5 + 1) / 7));
+    let n = 0; for (let d = from; d <= ymd(); d = br.shift(d, 1)) if (!br.on(state.settings.breaks, d)) n++; // days on a break don't count
+    planned = n && Math.max(1, Math.round(weeklyTarget() * n / 7));
   } else {
-    for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()]) planned++;
+    for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()] && !br.on(state.settings.breaks, ymd(d))) planned++;
     done = new Set(ss.filter((s) => s.date >= from && (PROGRAM.days[s.day] || s.quick) && sessionDone(s)).map((s) => s.date)).size;
   }
   const adherence = planned ? Math.min(1, done / planned) : null;
@@ -1071,28 +1073,74 @@ setTheme(theme());
 /* ---------- Today hero: weekly ring, streak, one big button ---------- */
 const weeklyTarget = () => Math.max(2, Math.min(5, Object.keys(PROGRAM.days).length || state.profile?.days || 3));
 async function myStats() {
-  const a = await fun.activeDays(sessionDone), st = fun.stats(a.days, weeklyTarget());
+  const a = await fun.activeDays(sessionDone), last = [...a.days].filter((d) => d <= ymd()).sort().pop() || '';
+  // an "until I'm back" break ends by itself with the next workout or walk
+  const list = br.settle(state.settings.breaks, last); if (JSON.stringify(list) !== JSON.stringify(state.settings.breaks || [])) await saveBreaks(list);
+  const st = fun.stats(a.days, weeklyTarget(), list);
   const vids = await db.count('videos').catch(() => 0), cheers = (await db.get('kv', 'cheersGiven').catch(() => null)) || 0;
-  return { ...st, workouts: a.workouts, videos: vids, cheers };
+  return { ...st, days: a.days, workouts: a.workouts, videos: vids, cheers };
 }
-async function heroHtml(goalCard = '') {
-  const st = await myStats(), k = autoDay(), planned = PROGRAM.days[k];
+/* ---------- Taking a break, and an easy way back ---------- */
+async function saveBreaks(list) {
+  state.settings = { ...state.settings, breaks: list }; await db.put('kv', state.settings, 'settings');
+  refreshUnread(true); // takes the dates to the server, so no friend is asked about someone who is away
+}
+// What Home should say first: a break that is running, a welcome back, or the usual week
+async function homeMood() { const st = await myStats(), brk = br.current(state.settings.breaks); return { st, brk, back: !brk && br.backAfter(state.settings.breaks, st.last) }; }
+// Would the streak still be alive if the days since the last activity were a break?
+const lostStreak = (st) => { const t = fun.stats(st.days, st.target, br.add(state.settings.breaks, br.shift(st.last, 1), daysAgo(1))).streak; return t > st.streak ? t : 0; };
+function awayHero({ st, brk }) {
+  const text = brk ? ['☕', 'Taking a break', st.streak ? `Rest up. Your ${st.streak}-week streak is safe.` : 'Rest up. See you soon.', brk.until ? `Back on ${fmtDate(br.shift(brk.until, 1))}` : 'Back whenever you\'re ready']
+    : ['👋', `Welcome back${state.profile.name ? ', ' + state.profile.name.trim().split(/\s+/)[0] : ''}`, noPlan() ? 'Good to see you! A 10-minute walk is plenty for today.' : 'Good to see you! 10 easy minutes is plenty for today.', st.streak ? `🔥 Your ${st.streak}-week streak is safe` : ''];
+  const lost = brk ? 0 : lostStreak(st);
+  return `<section class="hero away"><span class="hero-e" aria-hidden="true">${text[0]}</span><div><p class="hero-k">${esc(text[1])}</p><p class="hero-m">${esc(text[2])}</p>${text[3] ? `<p class="hero-s">${esc(text[3])}</p>` : ''}
+    ${lost ? `<button class="linkish" id="brk-keep">Away or not well? Keep my ${lost}-week streak</button>` : ''}</div></section>`;
+}
+function breakSheet() {
+  let pick = 7; const opts = [[3, '3 days'], [7, '1 week'], [14, '2 weeks'], [0, 'Until I\'m back']];
+  sheet(`<div class="sheet-head"><h2>Take a break</h2><button class="btn small" data-close>Close</button></div>
+    <p>Holiday, sick, or just need a rest? Your streak waits for you.</p>
+    <p class="lbl">How long?</p><div class="brk-o">${opts.map(([n, l]) => `<button type="button" data-brk="${n}">${l}</button>`).join('')}</div>
+    <p class="kv" id="brk-when" role="status"></p>
+    <button class="btn primary wide big" id="brk-go">Start my break</button><p class="kv">Your groups aren't told.</p>`);
+  const until = () => (pick ? br.shift(ymd(), pick - 1) : '');
+  const paint = () => { document.querySelectorAll('[data-brk]').forEach((b) => { const on = +b.dataset.brk === pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('#brk-when').textContent = pick ? `Starts today. Back on ${fmtDate(br.shift(until(), 1))}. You can come back sooner.` : 'Starts today. It ends with your next workout or walk.'; };
+  document.querySelectorAll('[data-brk]').forEach((b) => b.addEventListener('click', () => { pick = +b.dataset.brk; paint(); })); paint();
+  $('#brk-go').addEventListener('click', async () => { await saveBreaks(br.add(state.settings.breaks, ymd(), until())); closeSheet(true); await renderToday(); scrollTo(0, 0); });
+}
+function bindBreak() {
+  $('#brk-new')?.addEventListener('click', breakSheet);
+  $('#brk-end')?.addEventListener('click', async () => { await saveBreaks(br.end(state.settings.breaks)); state.day = null; renderToday(); });
+  $('#brk-keep')?.addEventListener('click', async () => { const { last } = await myStats(); await saveBreaks(br.add(state.settings.breaks, br.shift(last, 1), daysAgo(1))); fun.buzz(); await renderToday(); toast('🔥 Your streak is safe'); });
+  $('#hero-ten')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    await makeQuick({ areas: ['legs', 'chest', 'core', 'glutes'], mins: 10, place: 'bodyweight', seed: new Date().getDate() });
+    state.open = state.quick?.items[0]?.id || null; await renderToday(); $('#q-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('#hero-walk')?.addEventListener('click', () => quickLog(QUICK.findIndex((q) => q[1] === 'Walk'), 10));
+}
+async function heroHtml(mood, goalCard = '') {
+  const { st, brk, back } = mood, k = autoDay(), planned = PROGRAM.days[k];
   const doneToday = st.today, left = Math.max(0, st.target - st.week);
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
-  const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
-    : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
-    : state.quick && !state.quickDone ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
+  const going = state.quick && !state.quickDone;
+  const btn = brk && !doneToday ? '<button class="btn wide" id="brk-end">I\'m back</button>' : back && noPlan() ? '<button class="btn primary wide big" id="hero-walk">🚶 I walked for 10 minutes</button>'
+    : back && !going ? '<button class="btn primary wide big" id="hero-ten">Start 10 easy minutes ▸</button>'
+    : doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
+    : ownCoach() && !(back && going) ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
+    : going ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
   const recover = doneToday ? '<button class="btn wide rc-btn" id="hero-rec">🧊 Find recovery near me</button>' : '';
-  return `<section class="hero">${fun.ring(st.week, st.target)}
+  return `${brk || back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
-    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}${recover}<div id="worn-home"></div>
+    <p class="hero-r">Rest days never break your streak. <button class="linkish" id="brk-new">Need a longer break?</button></p></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
-async function quickLog(i) {
-  const [e, what, mins] = QUICK[i], d = ymd();
+async function quickLog(i, short) {
+  const [e, what, usual] = QUICK[i], mins = short || usual, d = ymd();
   if (what === 'My workout') return ptSheet();
   const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
   rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
@@ -1679,8 +1727,8 @@ async function refreshInbox(force) {
   if (!force && ib?.at && Date.now() - ib.at < 2 * 60000) return;
   inboxBusy = true;
   try {
-    const before = JSON.stringify(ib?.items || []), items = await sync.groupInbox();
-    if (JSON.stringify(items) !== before && !$('#sheet').open) { if (state.tab === 'today') renderToday({ keep: true }); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
+    const seen = (x) => JSON.stringify([x?.items || [], x?.asks || []]), now = await sync.groupInbox();
+    if (seen(now) !== seen(ib) && !$('#sheet').open) { if (state.tab === 'today') renderToday({ keep: true }); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
   } catch { /* try later */ }
   inboxBusy = false;
 }
@@ -1703,16 +1751,31 @@ function bindRenameNote() {
 function bindInbox(redraw) {
   $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); redraw(); });
+  view.querySelectorAll('[data-ask]').forEach((b) => b.addEventListener('click', async () => {
+    const hi = b.dataset.hi === '1', ib = await db.get('kv', 'inbox').catch(() => null), a = ib?.asks?.find((x) => x.id === b.dataset.ask); if (!a) return;
+    b.parentNode.querySelectorAll('button').forEach((x) => { x.disabled = true; }); if (hi) { b.textContent = 'Sending…'; fun.buzz(); }
+    try {
+      const r = await sync.askReply(a.id, hi), now = (await db.get('kv', 'inbox').catch(() => null)) || {};
+      await db.put('kv', { ...now, asks: (now.asks || []).filter((x) => x.id !== a.id) }, 'inbox'); redraw();
+      if (hi) toast(r.gone ? 'Thanks! No hello needed right now.' : `👋 Hi sent to ${a.name.split(' ')[0]}`);
+    } catch (er) { redraw(); toast(`Didn't send: ${er.message}`); }
+  }));
 }
-async function inboxNote() {
+// "Sam might like a hello from you": only the one friend who was asked sees this
+function askHtml(asks) {
+  const a = asks?.[0]; if (!a) return ''; const first = esc(a.name.split(' ')[0]);
+  return `<div class="note inbox"><p>👋 <b>${esc(a.name)}</b> might like a hello from you.</p><p class="kv">It's been quiet for a few days. Only you see this.</p>
+    <div class="row"><button class="btn small primary" data-ask="${esc(a.id)}" data-hi="1">Say hi to ${first}</button><button class="btn small" data-ask="${esc(a.id)}">Not now</button></div></div>`;
+}
+async function inboxNote(home) { // on Home the ask has its own place at the top
   const ib = await db.get('kv', 'inbox').catch(() => null), seen = new Set((await db.get('kv', 'inboxSeen').catch(() => null)) || []);
-  const fresh = (ib?.items || []).filter((x) => !seen.has(x.id)); if (!fresh.length) return '';
+  const fresh = (ib?.items || []).filter((x) => !seen.has(x.id)), ask = home ? '' : askHtml(ib?.asks); if (!fresh.length) return ask;
   const cheers = fresh.filter((x) => x.kind === 'cheer'), nudges = fresh.filter((x) => x.kind === 'nudge');
   const names = (l) => { const n = [...new Set(l.map((x) => x.from))]; return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`; };
   const notes = cheers.filter((x) => x.note).slice(0, 4);
-  return `<div class="note inbox">${cheers.length ? `<p>👏 <b>${esc(names(cheers))}</b> high-fived you. Keep it going!</p>` : ''}
+  return `${ask}<div class="note inbox">${cheers.length ? `<p>👏 <b>${esc(names(cheers))}</b> high-fived you. Keep it going!</p>` : ''}
     ${notes.map((x) => `<p class="hfn">💬 <b>${esc(x.from)}</b>: “${esc(x.note)}”</p>`).join('')}
-    ${nudges.length ? `<p>👋 <b>${esc(names(nudges))}</b> said hi to you! Even a 20-minute walk counts today.</p>` : ''}
+    ${nudges.length ? `<p>👋 <b>${esc(names(nudges))}</b> said hi to you! Even a 10-minute walk counts today.</p>` : ''}
     <div class="row"><button class="btn small primary" id="inbox-go" data-g="${esc(fresh[0].group)}">See the group</button><button class="btn small" id="inbox-ok">Thanks</button></div></div>`;
 }
 
@@ -2900,7 +2963,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your group isn't told, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>

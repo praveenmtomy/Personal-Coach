@@ -127,7 +127,10 @@ export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('g
 export async function chatUnread(groups) {
   // how many new chat messages (from others) each of my groups has since I last opened its chat
   const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
-  const j = await gcall('chat_unread', { seen }), out = {};
+  // breaks (dates only) go along until the server has them, so a friend isn't asked about someone who is away
+  const list = (await db.get('kv', 'settings').catch(() => null))?.breaks, now = list && JSON.stringify(list), send = !!now && now !== (await db.get('kv', 'breaksSent').catch(() => null));
+  const j = await gcall('chat_unread', { seen, ...(send ? { breaks: list } : {}) }), out = {};
+  if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
   await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;
@@ -135,7 +138,9 @@ export async function chatUnread(groups) {
 // Phone notifications (push.js)
 export const pushOn = (sub, tz, quiet, hello) => gcall('webpush_on', { sub, tz, quiet, hello });
 export const pushOff = (endpoint) => gcall('webpush_off', { endpoint });
-export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
+export async function groupInbox() { const j = await gcall('group_inbox'), v = { at: Date.now(), items: j.items || [], asks: j.asks || [] }; await db.put('kv', v, 'inbox'); return v; }
+// Answer to "Sam might like a hello from you"
+export const askReply = (ask, hi) => gcall('ask_reply', { ask, hi });
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
