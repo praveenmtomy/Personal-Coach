@@ -621,7 +621,7 @@ async function renderDay(d, x) {
       return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(wt(t.kg || 0))} × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
     return `<div class="note"><b>${esc(plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
-      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && plan?.items?.length ? calHtml({ what: 'session', mins: planMins(), bodyKg: kgThen, worn: s.worn }) : ''}</div>${wornCard(s.worn, `data-wsess="${esc(s.id)}"`)}`;
+      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${wornCard(s.worn, `data-wsess="${esc(s.id)}"`)}`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
@@ -662,7 +662,7 @@ async function renderDay(d, x) {
 }
 
 /* ---------- Worn weights (wrist, arm, leg, vest) and the calorie estimate ---------- */
-const planMins = () => +state.profile?.minutes || 45;
+const planMins = (s) => +s?.quick?.est || +state.profile?.minutes || 45; // a quick workout carries its own length
 async function weightOn(date) {
   const rows = (await db.all('body').catch(() => [])).filter((r) => r.weight).sort((a, b) => a.date.localeCompare(b.date));
   return (rows.filter((r) => r.date <= date).at(-1) || rows[0])?.weight || num(state.profile?.weight);
@@ -813,7 +813,7 @@ async function celebrate() {
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
-  if (state.session) { const id = state.session.id; wornAsk($('#wornq'), { what: 'session', mins: planMins() }, (w) => saveSessionWorn(id, w)); }
+  if (state.session) { const id = state.session.id; wornAsk($('#wornq'), { what: 'session', mins: planMins(state.session) }, (w) => saveSessionWorn(id, w)); }
 }
 async function badgeCheckQuiet() { const { fresh } = await fun.checkBadges(await myStats()); if (fresh.length) fun.confetti(); }
 
