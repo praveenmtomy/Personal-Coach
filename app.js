@@ -32,7 +32,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '67';
+export const APP_VERSION = '68';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1113,22 +1113,45 @@ function awayHero({ st }) {
   return `<section class="hero away"><span class="hero-e" aria-hidden="true">${text[0]}</span><div><p class="hero-k">${esc(text[1])}</p><p class="hero-m">${esc(text[2])}</p>${text[3] ? `<p class="hero-s">${esc(text[3])}</p>` : ''}
     ${lost ? `<button class="linkish" id="brk-keep">Away or not well? Keep my ${lost}-week streak</button>` : ''}</div></section>`;
 }
-function breakSheet() {
+// Groups are told about a break unless the person unticks them, which they can do each time. The groups that were told also hear "I'm back", so nobody keeps waiting.
+let telling = Promise.resolve();
+const breakTold = async () => { const ids = state.settings.breakTold || [], gs = ids.length ? await myGroups() : []; return gs.filter((g) => ids.includes(g.id)); };
+const saveTold = async (ids) => { state.settings = { ...state.settings, breakTold: ids }; await db.put('kv', state.settings, 'settings'); };
+async function tellGroups(ids, text) {
+  const sent = []; for (const g of ids) { try { await sync.chatSend(g, text); sent.push(g); } catch { /* the toast says so */ } }
+  toast(sent.length === ids.length ? `✓ ${ids.length > 1 ? 'Your groups know' : 'Your group knows'}` : sent.length ? 'Some of your groups couldn\'t be told. You can write to them in Chat.' : `Couldn't tell your ${ids.length > 1 ? 'groups' : 'group'}. You can write to them in Chat.`);
+  return sent;
+}
+async function startBreak(until, ids) {
+  await saveBreaks(br.add(state.settings.breaks, ymd(), until)); await saveTold([]);
+  if (ids.length) telling = tellGroups(ids, until ? `☕ I'm taking a break. Back on ${fmtDate(br.shift(until, 1))}!` : '☕ I\'m taking a break. I\'ll be back when I\'m ready!').then(saveTold);
+}
+async function endBreak() {
+  await saveBreaks(br.end(state.settings.breaks)); state.day = null;
+  telling = telling.then(async () => { const ids = (await breakTold()).map((g) => g.id); await saveTold([]); if (ids.length) await tellGroups(ids, '👋 I\'m back from my break!'); });
+}
+async function breakSheet() {
+  const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags();
   let pick = 7; const opts = [[3, '3 days'], [7, '1 week'], [14, '2 weeks'], [0, 'Until I\'m back']];
   sheet(`<div class="sheet-head"><h2>Take a break</h2><button class="btn small" data-close>Close</button></div>
     <p>Holiday, sick, or just need a rest? Your streak waits for you.</p>
     <p class="lbl">How long?</p><div class="brk-o">${opts.map(([n, l]) => `<button type="button" data-brk="${n}">${l}</button>`).join('')}</div>
     <p class="kv" id="brk-when" role="status"></p>
-    <button class="btn primary wide big" id="brk-go">Start my break</button><p class="kv">Your groups aren't told.</p>`);
+    ${groups.length ? `<label class="check"><input type="checkbox" id="brk-all" checked> <span><b>${groups.length > 1 ? 'Let my groups know' : `Let ${esc(tags[groups[0].id] || groups[0].name)} know`}</b></span></label><div class="brk-g" ${groups.length > 1 ? '' : 'hidden'}>${groups.map((g) => `<label class="check"><input type="checkbox" name="bt" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}</div><p class="kv" id="brk-tell" role="status"></p>` : ''}
+    <button class="btn primary wide big" id="brk-go">Start my break</button>`);
+  const told = () => [...document.querySelectorAll('#sheet [name=bt]:checked')].map((x) => x.value);
   const until = () => (pick ? br.shift(ymd(), pick - 1) : '');
   const paint = () => { document.querySelectorAll('[data-brk]').forEach((b) => { const on = +b.dataset.brk === pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-    $('#brk-when').textContent = pick ? `Starts today. Back on ${fmtDate(br.shift(until(), 1))}. You can come back sooner.` : 'Starts today. It ends with your next workout or walk.'; };
-  document.querySelectorAll('[data-brk]').forEach((b) => b.addEventListener('click', () => { pick = +b.dataset.brk; paint(); })); paint();
-  $('#brk-go').addEventListener('click', async () => { await saveBreaks(br.add(state.settings.breaks, ymd(), until())); closeSheet(true); go('today'); });
+    $('#brk-when').textContent = pick ? `Starts today. Back on ${fmtDate(br.shift(until(), 1))}. You can come back sooner.` : 'Starts today. It ends with your next workout or walk.';
+    if (groups.length) $('#brk-tell').textContent = !told().length ? 'Nobody will be told.' : `They'll get a chat message that you're on a break${pick ? ` until ${fmtDate(br.shift(until(), 1))}` : ''}, and another when you tap "I'm back". It never says why.`; };
+  document.querySelectorAll('[data-brk]').forEach((b) => b.addEventListener('click', () => { pick = +b.dataset.brk; paint(); })); const ticks = [...document.querySelectorAll('#sheet [name=bt]')], all = $('#brk-all');
+  all?.addEventListener('change', () => { ticks.forEach((x) => { x.checked = all.checked; }); paint(); });
+  ticks.forEach((x) => x.addEventListener('change', () => { all.checked = told().length > 0; paint(); })); paint();
+  $('#brk-go').addEventListener('click', async (e) => { e.currentTarget.disabled = true; await startBreak(until(), told()); closeSheet(true); go('today'); });
 }
 function bindBreak() {
   $('#brk-new')?.addEventListener('click', breakSheet);
-  $('#brk-end')?.addEventListener('click', async () => { await saveBreaks(br.end(state.settings.breaks)); state.day = null; renderToday(); });
+  $('#brk-end')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; await endBreak(); renderToday(); });
   $('#brk-keep')?.addEventListener('click', async () => { const { last } = await myStats(); await saveBreaks(br.add(state.settings.breaks, br.shift(last, 1), daysAgo(1))); fun.buzz(); await renderToday(); toast('🔥 Your streak is safe'); });
   $('#hero-ten')?.addEventListener('click', async (e) => {
     e.currentTarget.disabled = true;
@@ -2946,7 +2969,7 @@ function openSettings() {
   $('#inst')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; if (!e) return; e.prompt(); await e.userChoice.catch(() => null); closeSheet(true); });
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
-  $('#set-break')?.addEventListener('click', async () => { if (!br.current(state.settings.breaks)) return breakSheet(); await saveBreaks(br.end(state.settings.breaks)); state.day = null; closeSheet(true); go('today'); });
+  $('#set-break')?.addEventListener('click', async () => { if (!br.current(state.settings.breaks)) return breakSheet(); await endBreak(); closeSheet(true); go('today'); });
   $('#set-focus')?.addEventListener('click', focusSheet);
   $('#set-own')?.addEventListener('change', async (e) => {
     const on = e.target.checked; await setOwnCoach(on, true); if (state.tab === 'today') renderToday();
@@ -3027,7 +3050,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your group isn't told, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>

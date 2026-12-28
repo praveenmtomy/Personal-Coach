@@ -633,3 +633,4 @@ dialog:focus,dialog:focus-visible{outline:none}
 /* iPhone Home Screen apps measure a short page without the strip under the clock, so the menu floated that far up:
    every page is at least the full screen tall */
 @supports (-webkit-touch-callout:none){@media (display-mode:standalone){html{height:auto;min-height:calc(100% + var(--safe-t))}}}
+.brk-g{margin:0 0 4px 34px}#brk-tell{margin:2px 0 14px}
