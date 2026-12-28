@@ -1,5 +1,6 @@
 // The fun bits: weekly ring, streaks, badges, confetti and a little buzz.
 import * as db from './db.js';
+import { inWeek } from './breaks.js';
 
 const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const monday = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return ymd(x); };
@@ -12,16 +13,17 @@ export async function activeDays(isDone) {
   for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) { set.add(x.date); if (x.extra.some((e) => e.pt)) workouts.add('pt:' + x.date); }
   return { days: set, workouts: workouts.size };
 }
-export function stats(days, target) {
+// breaks: a week with a holiday or sick day in it never ends the streak (it counts if the target was met anyway)
+export function stats(days, target, breaks = []) {
   const byWeek = {};
   for (const d of days) { const w = monday(parse(d)); byWeek[w] = (byWeek[w] || 0) + 1; }
   const thisWeek = monday(new Date());
   let streak = 0; const x = parse(thisWeek);
-  for (let i = 1; i < 104; i++) { x.setDate(x.getDate() - 7); if ((byWeek[ymd(x)] || 0) >= target) streak++; else break; }
+  for (let i = 1; i < 104; i++) { x.setDate(x.getDate() - 7); if ((byWeek[ymd(x)] || 0) >= target) streak++; else if (!inWeek(breaks, ymd(x))) break; }
   const week = byWeek[thisWeek] || 0;
   if (week >= target) streak++;
   const fullWeeks = Object.values(byWeek).filter((n) => n >= target).length;
-  return { week, target, streak, fullWeeks, today: days.has(ymd()) };
+  return { week, target, streak, fullWeeks, today: days.has(ymd()), last: [...days].filter((d) => d <= ymd()).sort().pop() || '' };
 }
 
 export const BADGES = [

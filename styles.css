@@ -16,7 +16,7 @@ LAYOUT: one column, bottom tabs, 48px targets, full-screen recorder.
   --safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-html,body{height:100%}
+html{height:100%}body{min-height:100%}
 /* follow the iPhone's Text Size setting (Dynamic Type) */
 @supports (font:-apple-system-body){html{font:-apple-system-body}}
 html{-webkit-text-size-adjust:100%}
@@ -436,7 +436,7 @@ h1,h2,h3,.lead,.stat .v{font-weight:600}
 .q-mins b{display:block;font:600 1.45rem/1.1 var(--head)}.q-mins .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
 .q-pick .bm{max-width:200px;margin:8px auto 6px}.q-pick .bm-quick button{min-height:44px}.q-pick .bm-chips{gap:6px;margin-bottom:4px}
 .q-place{display:flex;gap:6px;margin:4px 0 6px}.q-place .chip{flex:1 1 auto;padding:8px 6px;font-size:.9rem}
-.q-go{position:sticky;bottom:calc(-18px - var(--safe-b));margin:0 0 calc(-18px - var(--safe-b));padding:8px 0 calc(14px + var(--safe-b));background:var(--card)}.q-row{margin:0 0 12px}#q-top{scroll-margin-top:calc(var(--top-h,64px) + 8px)}
+.q-go{position:sticky;bottom:calc(-18px - var(--safe-b));margin:0 0 calc(-18px - var(--safe-b));padding:8px 0 calc(14px + var(--safe-b));background:var(--card)}.q-row{margin:0 0 12px}#q-top{scroll-margin-top:calc(var(--top-h) + 8px)}
 /* v48 My 12 months */
 :root{--lv0:light-dark(#e3d3b8,#54412f);--lv1:light-dark(#7fbfae,#7d5b2a);--lv2:light-dark(#38998a,#b87c22);--lv3:light-dark(#0a5c4e,#f7b23c)}
 .bm-a.lv0{fill:var(--lv0)}.bm-a.lv1{fill:var(--lv1)}.bm-a.lv2{fill:var(--lv2)}.bm-a.lv3{fill:var(--lv3)}
@@ -539,7 +539,7 @@ details.exn{margin-top:4px}details.exn summary{font-size:1rem;min-height:44px;di
 .wn-step button{width:56px;height:56px;flex:none;border:0;border-radius:50%;background:light-dark(#4a3528,#f2dcc0);color:light-dark(#fff7e8,#2b2119);font:600 1.8rem/1 var(--head);touch-action:manipulation}
 #wornq .note h3{margin:0 0 6px}.wn-done{text-align:center}.wn-done p{margin:2px 0}.cal-est{margin:6px 0 0}
 #toast:not(.on){pointer-events:none;visibility:hidden}
-#wornq,#worn-home{scroll-margin-top:72px}
+#wornq{scroll-margin-top:72px}#worn-home{scroll-margin-top:calc(var(--top-h) + 8px)}
 .xact:has(.cal-est){flex-wrap:wrap}.xact:has(.cal-est)>span:first-child{flex:1 1 100%}.wn-add{display:block;margin:-6px 0 10px 4px}
 
 /* ---------- v52 Together: a list of groups, then one simple page per group ---------- */
@@ -588,3 +588,26 @@ span.cb.sent{color:var(--teal-ink);font-weight:800}
 .rc-i{display:grid;justify-items:center;gap:2px;background:var(--card);border:1.5px solid var(--line);border-radius:22px;padding:14px 8px;color:inherit;text-decoration:none;text-align:center}
 .rc-i span{font-size:2.25rem;line-height:1.2}.rc-i b{font-size:1.0625rem}.rc-i small{color:var(--teal-ink);font-weight:800;font-size:.875rem}
 .rc-safe{margin:14px 0 0}.rc-safe b{font-weight:800}.rc-sent{text-align:center;color:var(--teal-ink);font-weight:800;margin:0;min-height:48px;display:grid;place-items:center}
+
+/* ---------- v63 steadier screens ---------- */
+/* --top-h = height of the bar at the top, which now stays put however far you scroll */
+:root{--top-gap:10px;--top-h:calc(var(--safe-t) + var(--top-gap) + 55px)}
+.top{padding-top:calc(var(--safe-t) + var(--top-gap))}
+.ex{scroll-margin-top:calc(var(--top-h) + 8px)}.ex-head{scroll-margin-top:calc(var(--top-h) + 8px)}
+/* newer iPhones fade the first 30 points or so under the clock in Home Screen apps: keep the title and buttons below that */
+@supports (-webkit-touch-callout:none){@media (display-mode:standalone){:root{--top-gap:24px}}}
+/* a sheet has one scroller, clears the faded strip, and the page behind it stays still (typing excepted: iPhone moves the page for the keyboard) */
+dialog{max-height:min(92vh,100dvh - var(--safe-t) - 32px)}
+#sheet[open]{display:flex;flex-direction:column;overflow:hidden}
+#sheet-body{flex:1 1 auto;min-height:0;max-height:none;overscroll-behavior:contain;outline:none}
+@media (pointer:coarse){html:has(#sheet[open]):not(:has(body.kb)){overflow:hidden}}
+/* quick repeated taps never zoom the page */
+button,label,select,summary,a{touch-action:manipulation}
+.set-ok{margin:6px 0 0;color:var(--teal-ink);font-weight:800}.set-ok:empty{display:none}
+
+/* ---------- v64 taking a break and coming back ---------- */
+.hero-e{flex:none;font-size:3.25rem;line-height:1}.hero.away .hero-m{font-size:1.125rem}.hero .linkish{min-height:44px;text-align:left}
+.hero-r .linkish{display:block;font-size:inherit}
+.brk-o{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}.brk-o button{min-height:60px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font:600 1.125rem/1.1 var(--head);color:inherit}
+.brk-o .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
+#brk-end{margin-bottom:14px}
