@@ -618,7 +618,7 @@ button,label,select,summary,a{touch-action:manipulation}
 
 /* ---------- v64 taking a break and coming back ---------- */
 .hero-e{flex:none;font-size:3.25rem;line-height:1}.hero.away .hero-m{font-size:1.125rem}.hero .linkish{min-height:44px;text-align:left}
-.hero-r .linkish{display:block;font-size:inherit}
+#brk-new{margin-top:8px;min-height:44px}
 .brk-o{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}.brk-o button{min-height:60px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font:600 1.125rem/1.1 var(--head);color:inherit}
 .brk-o .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
 #brk-end{margin-bottom:14px}
