@@ -443,6 +443,12 @@ h1,h2,h3,.lead,.stat .v,.lb-n,.lb-c{font-weight:600}
 .bm-chips{justify-content:center}.bm-chips .chip.on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
 .logmap{display:grid;grid-template-columns:112px 1fr;gap:16px;align-items:center}.logmap.nomap{grid-template-columns:1fr}.logmap p{margin:2px 0 6px}
 .fo{color:var(--teal-ink);font-weight:800}
+/* Quick workout */
+.q-mins{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 14px}.q-mins button{min-height:64px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font-weight:800;color:inherit}
+.q-mins b{display:block;font:600 1.45rem/1.1 var(--head)}.q-mins .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
+.q-pick .bm{max-width:200px;margin:8px auto 6px}.q-pick .bm-quick button{min-height:44px}.q-pick .bm-chips{gap:6px;margin-bottom:4px}
+.q-place{display:flex;gap:6px;margin:4px 0 6px}.q-place .chip{flex:1 1 auto;padding:8px 6px;font-size:.9rem}
+.q-go{position:sticky;bottom:calc(-18px - var(--safe-b));margin:0 0 calc(-18px - var(--safe-b));padding:8px 0 calc(14px + var(--safe-b));background:var(--card)}.q-row{margin:0 0 12px}#q-top{scroll-margin-top:calc(var(--top-h,64px) + 8px)}
 /* v48 My 12 months */
 :root{--lv0:light-dark(#e3d3b8,#54412f);--lv1:light-dark(#7fbfae,#7d5b2a);--lv2:light-dark(#38998a,#b87c22);--lv3:light-dark(#0a5c4e,#f7b23c)}
 .bm-a.lv0{fill:var(--lv0)}.bm-a.lv1{fill:var(--lv1)}.bm-a.lv2{fill:var(--lv2)}.bm-a.lv3{fill:var(--lv3)}
