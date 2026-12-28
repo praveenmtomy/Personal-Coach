@@ -271,7 +271,7 @@ function startPlan(p, week) {
     return items.map((x) => worked(x.id)[0].some((a) => focus.includes(a)) ? { ...x, focus: true } : x);
   };
   keys.forEach((k, i) => { days[k] = { title: 'Day ' + k, items: [{ id: 'brisk-walk', sets: 1, reps: stage.walk, unit: 'min', each: false }, ...addFocus(mk(stage.moves[k]), i)] }; });
-  if (n >= 4) days.D = { title: 'Walk day', items: [{ id: 'brisk-walk', sets: 2, reps: stage.walk, unit: 'min', each: false }] };
+  if (n >= 4) days.D = { title: 'Day D', items: [{ id: 'brisk-walk', sets: 2, reps: stage.walk, unit: 'min', each: false }] };
   const order = Object.keys(days), schedule = {};
   DAY_SETS[order.length].forEach((wd, i) => { schedule[wd] = order[i]; });
   const left = Math.max(0, START_WEEKS - week);
