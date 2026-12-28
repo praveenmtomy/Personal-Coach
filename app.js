@@ -3,6 +3,7 @@ import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
 import * as db from './db.js';
+import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, areasIn, level, shift } from './yearmap.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
 import * as fun from './fun.js';
@@ -497,6 +498,123 @@ async function openCheckin() {
   });
 }
 
+/* ---------- My 12 months: areas trained, fortnightly weight, what's next ---------- */
+const LEVEL = ['Not yet', 'A little', 'Some', 'Plenty'];
+const howOften = (w) => w >= 1.75 ? 'about twice a week or more' : w >= 1.25 ? 'between once and twice a week' : w >= 0.75 ? 'about once a week' : w > 0 ? 'less than once a week' : 'not yet';
+const areaList = (l) => l.map((a) => AREAS[a].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1');
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+const dateName = (k, o = { month: 'long' }) => parseYmd(k.length === 7 ? k + '-01' : k).toLocaleDateString(undefined, o);
+// The move people would get if they added this area to their plan. Null when the plan can't take one (equipment, sore spots).
+function moveFor(a) {
+  const focus = [...new Set([...(state.profile.focus || []), a])]; if (focus.length >= Object.keys(AREAS).length) return null; // all 8 areas means no focus
+  return Object.values(makePlan({ ...state.profile, focus }).days).flatMap((d) => d.items).find((x) => worked(x.id)[0].includes(a))?.id || null;
+}
+async function yearData() {
+  const [sessions, kv, body] = await Promise.all([db.all('sessions'), db.all('kv'), db.all('body')].map((x) => x.catch(() => [])));
+  const y = yearSummary({ sessions, dayRecords: kv.filter((x) => x?.kind === 'day'), injuries: state.profile.injuries, today: ymd() });
+  return { y, pts: fortnights(body, ymd()) };
+}
+function heatMap(y, opt) { // the shared body figure, shaded by how often each area was worked
+  const t = document.createElement('div'); t.innerHTML = bodyMap([], [], opt);
+  t.querySelectorAll('[data-area]').forEach((g) => g.classList.add('lv' + (y.areas ? level(y.areas[g.dataset.area].week) : 0)));
+  t.firstElementChild.setAttribute('aria-label', y.areas ? y.order.map((a) => `${AREAS[a]}: ${LEVEL[level(y.areas[a].week)]}`).join(', ') : 'No workouts yet');
+  return t.innerHTML;
+}
+const yearSpan = (y) => y.fullYear || y.weeksIn >= 50 ? 'the last 12 months' : y.weeksIn >= 9 ? `the last ${Math.round(y.weeksIn / 4.35)} months` : y.weeksIn >= 2 ? `your first ${y.weeksIn} weeks` : 'your first days';
+async function yearCard() {
+  const { y } = await yearData();
+  return `<button class="daymap yearcard" id="year-open">${heatMap(y, { labels: false })}<span><small>${y.workouts ? cap(yearSpan(y)) : 'Your training picture'}</small><b>${y.workouts ? `${y.workouts} workout${y.workouts === 1 ? '' : 's'}` : 'Starts with your first workout'}</b><em>See my summary ›</em></span></button>`;
+}
+async function renderYear() {
+  const { y, pts } = await yearData(), p = state.profile, tw = p.target?.kind === 'weight' ? p.target.targetWeight : null;
+  $('#title').textContent = 'My 12 months'; $('#subnav').hidden = true;
+  const top = y.order?.slice(0, 2), low = y.order?.filter((a) => level(y.areas[a].week) < 3).slice(-2).reverse();
+  const early = y.weeksIn < 4;
+  view.innerHTML = `<button class="btn small" id="yr-back">‹ Back</button>
+    <h2 class="yr-h">${y.workouts ? `${y.workouts} workout${y.workouts === 1 ? '' : 's'} in ${yearSpan(y)}` : 'Your first workout starts the picture'}</h2>
+    ${y.workouts ? `<p class="yr-sum">${early ? `Good start. Most work so far: <b>${areaList(top)}</b>.` : `Most work: <b>${areaList(top)}</b>. ${low.length ? `Least: <b>${areaList(low)}</b>.` : 'Every area gets plenty.'}`}</p>` : ''}
+    <div class="note yr-map">${heatMap(y, {})}
+      <p class="bm-key yr-key">${[0, 1, 2, 3].map((i) => `<span><i class="lv${i}"></i>${LEVEL[i]}</span>`).join('')}</p>
+      <p class="kv yr-hint">Tap a body part to see more. Plenty means about twice a week.</p></div>
+    ${weightHtml(pts, tw)}
+    <h2>What's next</h2>${nextHtml(y)}`;
+  $('#yr-back').addEventListener('click', () => go('progress'));
+  if (y.areas) {
+    view.querySelector('.yr-map .bm').setAttribute('role', 'group');
+    view.querySelectorAll('.yr-map [data-area]').forEach((g) => {
+      const a = g.dataset.area, open = () => areaSheet(y, a);
+      g.setAttribute('role', 'button'); g.setAttribute('tabindex', '0'); g.setAttribute('aria-label', `${AREAS[a]}: ${LEVEL[level(y.areas[a].week)]}`);
+      g.addEventListener('click', open); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
+  }
+  $('#yr-weigh')?.addEventListener('click', () => weighSheet(renderYear));
+  view.querySelectorAll('[data-pt-i]').forEach((c) => c.addEventListener('click', () => { const q = pts[c.dataset.ptI]; $('#wt-say').textContent = `${fmtDate(q.date)}: ${wt(q.kg)}`; }));
+  view.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', async () => {
+    state.profile = { ...state.profile, focus: [...new Set([...(state.profile.focus || []), b.dataset.focus])] };
+    await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
+    PROGRAM = state.plan = makePlan(state.profile); state.open = null; b.textContent = '✓ In your plan'; b.disabled = true;
+  }));
+}
+function nextHtml(y) {
+  if (y.weeksIn < 4) return `<div class="note"><b>Your look-ahead opens after 4 weeks</b>
+    <div class="bar"><i style="width:${Math.round((y.weeksIn / 4) * 100)}%"></i></div><span class="kv">${y.workouts ? `${4 - y.weeksIn} more week${y.weeksIn === 3 ? '' : 's'}. Until then we don't know enough to guess, so just keep to your plan.` : 'Do your first workout and we start counting.'}</span></div>`;
+  if (y.stopped) return `<div class="note"><b>Welcome back</b><p class="yr-p">You've had a break of 4 weeks or more. Start with one easy workout this week. We'll suggest areas again after that.</p></div>`;
+  const q = y.projection, soreIn = Object.keys(AREAS).filter((a) => y.sore.has(a));
+  return `<div class="note"><b>If you keep your current pace</b>
+      <p class="yr-big">About ${q.workouts} more workouts <span class="yr-when">by ${dateName(q.until, { day: 'numeric', month: 'long' })}</span></p>
+      ${q.onTrack.length ? `<p class="yr-line"><i class="ok">✓</i><span>On track for twice a week: <b>${areaList(q.onTrack)}</b></span></p>` : ''}
+      ${q.low.length ? `<p class="yr-line"><i class="lo">!</i><span>Will stay below that: <b>${areaList(q.low)}</b></span></p>` : ''}
+      <p class="kv yr-hint" style="text-align:left">A guess from your last 8 weeks, not a promise.</p></div>
+    ${y.focus.length ? `<h3 class="h3">Focus on these</h3>${y.focus.map((a) => focusCard(y, a)).join('')}` : `<div class="note"><b>${y.projection.low.length ? 'Keep it up.' : 'Nicely balanced.'}</b> Keep doing what you're doing.</div>`}
+    ${soreIn.length ? `<div class="note yr-sore"><b>Going easy on your ${esc(state.profile.injuries.map((k) => ({ back: 'lower back', knee: 'knees', shoulder: 'shoulders' }[k] || k)).join(' and '))}</b><p class="yr-p">You told us it hurts there, so we won't suggest extra work there. Ask your doctor or physio before doing more.</p></div>` : ''}`;
+}
+function focusCard(y, a) {
+  const id = ownCoach() ? null : moveFor(a), x = y.recent[a], inPlan = (state.profile.focus || []).includes(a);
+  return `<div class="note yr-focus ${id ? '' : 'plain'}">${id ? `<span class="ex-thumb">${demoImg(id)}</span>` : ''}<div><b>${AREAS[a]}</b><p class="kv">${x.main ? `Worked ${howOften(x.week)} lately.` : x.help ? 'Only helping in other moves lately.' : 'Not worked in the last 4 weeks.'}${ownCoach() ? ' Mention it to your trainer.' : id ? ` Try: ${esc(EXERCISES[id].name.toLowerCase())}.` : ''}</p>
+    ${id ? `<button class="btn small" data-focus="${a}" ${inPlan ? 'disabled' : ''}>${inPlan ? '✓ In your plan' : 'Add to my plan'}</button>` : ''}</div></div>`;
+}
+function areaSheet(y, a) {
+  const m = areaMonths(y.days, a, ymd()), max = Math.max(4, ...m.map((x) => x.n)), x = y.areas[a];
+  const moves = {}; for (const [d, t] of Object.entries(y.days)) if (d >= y.from) (t.moves[a] || []).forEach((id) => { moves[id] = (moves[id] || 0) + 1; });
+  const best = Object.entries(moves).sort((p, q) => q[1] - p[1]).slice(0, 3), last = Object.keys(y.days).filter((d) => y.days[d].main.has(a)).sort().at(-1);
+  const W = 320, H = 118, bw = W / 12, top = m.findIndex((q) => q.n === Math.max(...m.map((z) => z.n)));
+  sheet(`<div class="sheet-head"><h2>${AREAS[a]}</h2><button class="btn small" data-close>Close</button></div>
+    <div class="yr-area">${bodyMap([a], [], { labels: false })}<div><p class="yr-big">${x.main} <span>workout${x.main === 1 ? '' : 's'}</span></p><p class="kv">${x.help ? `Also helped in ${x.help} more. ` : ''}${last ? `Last worked ${esc(fmtDate(last))}.` : ''}</p></div></div>
+    <h3 class="h3">Workouts each month</h3>
+    <svg class="yr-bars" viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="${m.map((q) => dateName(q.month) + ' ' + q.n).join(', ')}"><line x1="0" x2="${W}" y1="${H}" y2="${H}"/>
+      ${m.map((q, i) => { const h = (q.n / max) * (H - 20), X = i * bw + 4, w = bw - 8; return `${q.n ? `<path d="M${X},${H} V${H - h + 4} q0,-4 4,-4 h${w - 8} q4,0 4,4 V${H} Z"><title>${dateName(q.month)}: ${q.n}</title></path>` : ''}${q.n && (i === top || i === 11) ? `<text x="${X + w / 2}" y="${H - h - 5}" class="v">${q.n}</text>` : ''}<text x="${X + w / 2}" y="${H + 16}">${dateName(q.month, { month: 'short' })[0]}</text>`; }).join('')}</svg>
+    ${best.length ? `<h3 class="h3">Moves that did it</h3><div class="bm-list yr-moves">${best.map(([id, n]) => `<p><b>${esc(EXERCISES[id]?.name || id)}</b><span>${n} time${n === 1 ? '' : 's'}</span></p>`).join('')}</div>` : ''}`);
+}
+function weightHtml(pts, target) {
+  const head = '<h2>Your weight, every 2 weeks</h2>';
+  if (!pts.length) return target ? `${head}<div class="note"><b>Weigh in once every 2 weeks</b><p class="yr-p">It takes 10 seconds, and your groups never see it.</p><button class="btn primary" id="yr-weigh">Add my weight</button></div>` : '';
+  const a = pts[0], z = pts.at(-1), d = r1(shown(z.kg) - shown(a.kg)), due = weighInDue(pts, ymd()), pr = weightProjection(pts, target, ymd());
+  const change = (x) => x === 0 ? 'Same' : `${x < 0 ? 'Down' : 'Up'} ${r1(Math.abs(x))} ${unit()}`;
+  const look = pr?.low != null;
+  const guess = (kg) => (unit() === 'lb' ? Math.round(shown(kg)) : kg); // a guess doesn't need decimals of a pound
+  const say = pr?.reached ? 'You reached your goal weight.' : pr?.flat ? 'Your weight has been steady for the last 2 months.' : pr?.up ? 'Your weight has gone up a little over the last 2 months.' : pr ? (pr.high <= target ? `At this pace you could reach ${wt(target)} within 12 weeks. A guess, not a promise.` : `At this pace, around ${guess(pr.low) === guess(pr.high) ? guess(pr.low) : `${guess(pr.low)} to ${guess(pr.high)}`} ${unit()} by ${dateName(shift(ymd(), 84), { day: 'numeric', month: 'long' })}. A guess, not a promise.`) : '';
+  return `${head}<div class="note yr-wt"><p class="yr-big">${wt(z.kg)} ${pts.length > 1 ? `<span>${change(d).toLowerCase()} since ${dateName(a.date, a.date.slice(0, 4) === ymd().slice(0, 4) ? { month: 'long' } : { month: 'long', year: 'numeric' })}</span>` : '<span>your first weigh-in</span>'}</p>
+    ${pts.length > 2 ? weightChart(pts, target, look ? pr : null) : ''}
+    <p class="kv" id="wt-say" aria-live="polite">${esc(say || (pts.length < 3 ? 'Your line starts after 3 weigh-ins.' : 'Tap a dot to see that weigh-in.'))}</p>
+    <table class="yr-tab"><thead><tr><th>Weigh-in</th><th class="num">Weight</th><th class="num">Change</th></tr></thead><tbody>${pts.slice(-4).reverse().map((q) => { const b = pts[pts.indexOf(q) - 1]; return `<tr><td>${esc(fmtDate(q.date))}</td><td class="num">${shown(q.kg).toFixed(1)} ${unit()}</td><td class="num">${b ? change(r1(shown(q.kg) - shown(b.kg))) : 'Start'}</td></tr>`; }).join('')}</tbody></table>
+    <button class="btn ${due ? 'primary' : ''} wide" id="yr-weigh">${due ? 'Time to weigh in' : 'Add a weigh-in'}</button></div>`;
+}
+function weightChart(inKg, targetKg, prKg) {
+  // everything below is in the unit shown
+  const pts = inKg.map((q) => ({ ...q, kg: shown(q.kg) })), target = targetKg && shown(targetKg), pr = prKg && { ...prKg, high: shown(prKg.high), low: shown(prKg.low) };
+  const W = 326, H = 170, L = 30, R = pr ? 50 : 14, T = 14, B = 24, t0 = parseYmd(pts[0].date), t1 = parseYmd(pts.at(-1).date);
+  const vals = [...pts.map((q) => q.kg), ...(target ? [target] : [])], lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1), step = Math.max(1, Math.ceil((hi - lo) / 4));
+  const X = (d) => L + ((parseYmd(d) - t0) / Math.max(1, t1 - t0)) * (W - L - R), Y = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B), z = pts.at(-1);
+  const ticks = []; for (let v = lo; v <= hi; v += step) if (!target || Math.abs(Y(v) - Y(target)) > 9) ticks.push(v);
+  const months = pts.filter((q, i) => i && q.date.slice(0, 7) !== pts[i - 1].date.slice(0, 7)).filter((_, i, l) => i % Math.ceil(l.length / 5) === 0);
+  return `<svg class="yr-line-c" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight every 2 weeks, from ${pts[0].kg} to ${z.kg} ${unit()}">
+    ${ticks.map((v) => `<line class="g" x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+    ${target ? `<line class="t" x1="${L}" x2="${W}" y1="${Y(target)}" y2="${Y(target)}"/><text x="${L + 4}" y="${Y(target) - 6}" class="v">Goal ${target} ${unit()}</text>` : ''}
+    ${pr ? `<path class="p" d="M${X(z.date)},${Y(z.kg)} L${W - 4},${Y(pr.high)} L${W - 4},${Y(pr.low)} Z"/>` : ''}
+    <polyline points="${pts.map((q) => `${X(q.date).toFixed(1)},${Y(q.kg).toFixed(1)}`).join(' ')}"/>
+    ${pts.map((q, i) => `<g data-pt-i="${i}"><circle class="hit" cx="${X(q.date)}" cy="${Y(q.kg)}" r="12"/><circle cx="${X(q.date)}" cy="${Y(q.kg)}" r="4"/></g>`).join('')}
+    ${months.map((q) => `<text x="${X(q.date)}" y="${H - 6}" text-anchor="middle">${dateName(q.date, { month: 'short' })}</text>`).join('')}</svg>`;
+}
 /* ---------- Progress ---------- */
 async function badgesHtml() {
   const { have } = await fun.checkBadges(await myStats());
@@ -512,7 +630,7 @@ async function weighSheet(after) {
     <form class="form" id="wf"><p class="kv" style="margin:0">Slide, or tap − and +. Hold to go faster.</p>
       ${weightField({ name: 'weight', label: 'Weight', val: w, min: 30, max: 350, step: 0.1, by: bodyStep(), lo: w ? w - 4 : 40, hi: w ? w + 4 : 160, base: lw })}
       <div id="wst">${today.waist != null ? waist() : '<button type="button" class="btn wide" id="wadd">＋ Add my waist (once a week)</button>'}</div>
-      <p class="err" id="w-err"></p><button class="btn primary wide">Save</button></form>`);
+      <p class="err" id="w-err"></p><button class="btn primary wide">Save</button><p class="kv small" style="margin:0;text-align:center">Your groups never see your weight.</p></form>`);
   $('#wadd')?.addEventListener('click', () => { $('#wst').innerHTML = waist(); });
   $('#wf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, weight = toKg(f.weight.value), wst = num(f.waist?.value);
@@ -535,7 +653,7 @@ async function renderProgress() {
   const pct = lost != null ? (lost / start) * 100 : null;
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
-  view.innerHTML = `${ci}${await badgesHtml()}
+  view.innerHTML = `${await yearCard()}${ci}${await badgesHtml()}
     <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(wt(today.weight)) : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
       <button class="btn ${today.weight != null ? '' : 'primary'}" id="weigh">${today.weight != null || today.waist != null ? 'Change' : 'Log it'}</button></div>
     <div class="stats">
@@ -559,6 +677,7 @@ async function renderProgress() {
   $('#go-set')?.addEventListener('click', openSettings);
   $('#ci-run')?.addEventListener('click', openCheckin);
   $('#weigh').addEventListener('click', () => weighSheet(() => { if (state.tab === 'progress') renderProgress(); }));
+  $('#year-open').addEventListener('click', () => { renderYear(); scrollTo(0, 0); });
   view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await db.del('body', b.dataset.del); renderProgress(); }));
   drawChart($('#chart'), ws, g1, g2);
 }
@@ -1067,7 +1186,6 @@ function bindGoalCard(root) {
 const PT_KINDS = ['Cardio', 'Boxing', 'Mobility'];
 const PT_EFFORT = [['Easy', '😌'], ['Moderate', '🙂'], ['Hard', '😤'], ['Very hard', '🥵']];
 // Workouts saved before the body map only have words, e.g. "Upper body"
-const areasIn = (e) => e.areas || QUICK_AREAS[e.focus] || Object.keys(AREAS).filter((a) => AREAS[a] === e.focus);
 const focusText = (areas) => Object.keys(QUICK_AREAS).find((q) => QUICK_AREAS[q].length === areas.length && QUICK_AREAS[q].every((a) => areas.includes(a))) || areaNames(areas);
 async function setOwnCoach(on, quiet) {
   state.settings = { ...state.settings, ownCoach: on ? ymd() : null }; await db.put('kv', state.settings, 'settings');
