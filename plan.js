@@ -143,25 +143,25 @@ const TEMPLATES = {
     A: [s('goblet-box-squat', 2, 10), s('chest-press', 2, 10), s('chest-supported-row', 2, 12), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('lat-pulldown', 2, 10), s('db-incline-press', 2, 10), s('hip-hinge', 2, 8), s('pallof-press', 2, 10, 'reps', true)],
     C: [s('leg-press', 2, 12), s('seated-cable-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('hamstring-curl', 2, 12), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Bike: 10 min easy' }, warmup: '5 min bike or rower, then the daily routine below.',
+    finisher: { B: 'Bike: 10 min easy' }, warmup: '5 min bike or rower, then one light, slow set of your first move.',
   },
   dumbbells: {
     A: [s('goblet-box-squat', 2, 10), s('db-floor-press', 2, 10), s('db-row', 2, 10, 'reps', true), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('db-row', 2, 12, 'reps', true), s('db-incline-press', 2, 10), s('db-rdl', 2, 8), s('plank', 2, 20, 's')],
     C: [s('reverse-lunge', 2, 8, 'reps', true), s('chest-supported-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('glute-bridge', 2, 15), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then the daily routine below.',
+    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
   },
   bands: {
     A: [s('band-squat', 2, 12), s('band-chest-press', 2, 12), s('band-row', 2, 12), s('band-glute-bridge', 2, 15), s('band-pallof-press', 2, 10, 'reps', true), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('band-pulldown', 2, 12), s('band-shoulder-press', 2, 10), s('band-rdl', 2, 10), s('plank', 2, 20, 's')],
     C: [s('band-split-squat', 2, 8, 'reps', true), s('band-bent-row', 2, 12), s('band-chest-press', 2, 12), s('band-glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then the daily routine below.',
+    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
   },
   bodyweight: {
     A: [s('bw-box-squat', 2, 12), s('incline-push-up', 2, 10), s('inverted-row', 2, 8), s('glute-bridge', 2, 15), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 10, 'reps', true), s('incline-push-up', 2, 12), s('inverted-row', 2, 10), s('hip-hinge', 2, 10), s('plank', 2, 20, 's')],
     C: [s('reverse-lunge', 2, 8, 'reps', true), s('inverted-row', 2, 8), s('incline-push-up', 2, 10), s('glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then the daily routine below.',
+    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
   },
 };
 // Swaps when an area hurts. First match that isn't already in the day wins.
@@ -271,7 +271,7 @@ function startPlan(p, week) {
     return items.map((x) => worked(x.id)[0].some((a) => focus.includes(a)) ? { ...x, focus: true } : x);
   };
   keys.forEach((k, i) => { days[k] = { title: 'Day ' + k, items: [{ id: 'brisk-walk', sets: 1, reps: stage.walk, unit: 'min', each: false }, ...addFocus(mk(stage.moves[k]), i)] }; });
-  if (n >= 4) days.D = { title: 'Walk day', items: [{ id: 'brisk-walk', sets: 2, reps: stage.walk, unit: 'min', each: false }] };
+  if (n >= 4) days.D = { title: 'Day D', items: [{ id: 'brisk-walk', sets: 2, reps: stage.walk, unit: 'min', each: false }] };
   const order = Object.keys(days), schedule = {};
   DAY_SETS[order.length].forEach((wd, i) => { schedule[wd] = order[i]; });
   const left = Math.max(0, START_WEEKS - week);
@@ -280,7 +280,6 @@ function startPlan(p, week) {
     name: `Just starting · week ${week + 1}`,
     note: `Small wins build the habit. Any movement counts: a walk with a friend, gardening, a swim. Log it in History.${left ? ` Every 2 weeks it grows a little. In ${left} week${left > 1 ? 's' : ''} you'll be ready for a full plan.` : ' You\'re ready for a full plan: tap Settings, then Redo setup and pick "Coming back after a break".'}`,
     warmup: 'Start the walk slowly for 2 minutes. That\'s your warm-up.',
-    dailyTitle: 'Two-minute stretch', backRoutine: [{ id: 'cat-cow', sets: 1, reps: 8, unit: 'reps', each: false }, { id: 'bird-dog', sets: 1, reps: 4, unit: 'reps', each: true }],
     days, schedule,
     restDay: 'Rest, or a short easy walk if you feel like it. Any movement counts.',
     targets: targets(p),
@@ -363,10 +362,6 @@ export function buildPlan(p, opt = {}) {
   if (GOAL_FIN) for (const k of keys) days[k].finisher = p.conditions === true && kind !== 'strength' ? 'Easy cardio, 10 min, at a pace where you can still talk' : GOAL_FIN;
   const order = Object.keys(days), schedule = {};
   DAY_SETS[n].forEach((wd, i) => { schedule[wd] = order[i]; });
-  const back = injuries.includes('back');
-  const daily = back
-    ? [s('cat-cow', 1, 8), s('bird-dog', 3, 5, 'reps', true), s('side-plank-knees', 3, 10, 's', true), s('curl-up', 3, 5)]
-    : [s('cat-cow', 1, 8), s('bird-dog', 2, 5, 'reps', true), s('dead-bug', 2, 6, 'reps', true)];
   const notes = [deload ? 'Lighter week: same moves, 2 sets, about 60% of your usual weights. Then back to normal.' : careful && !p.extraSet ? 'Weeks 1 to 2: 2 sets. Your check-in will add a 3rd set when you\'re ready.' : '3 sets per move.',
     strength ? 'Rest 2 min. Leave 2 to 3 reps in the tank.' : 'Rest 60 to 90 s. Leave 3 to 4 reps in the tank.'];
   if (focus.length) notes.push(`Extra work for your focus areas: ${areaNames(focus)}.`);
@@ -375,7 +370,6 @@ export function buildPlan(p, opt = {}) {
     block,
     name: `${n}-day ${{ gym: 'gym', dumbbells: 'dumbbell', bands: 'resistance band' }[place] || 'bodyweight'} plan`,
     note: notes.join(' '), warmup: T.warmup,
-    dailyTitle: back ? 'Back routine' : 'Daily core and mobility', backRoutine: daily,
     days, schedule,
     restDay: 'Walk 30 to 40 min at a pace where you can still talk. Build toward 8,000 to 10,000 steps a day.',
     targets: targets(p),

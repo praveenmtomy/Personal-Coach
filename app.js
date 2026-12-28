@@ -31,7 +31,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '60';
+export const APP_VERSION = '61';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -43,7 +43,7 @@ function blockInfo() {
 }
 // Joined a friend's group with just a name: no body, goal or health answers yet, so the app plans no workouts for them
 const noPlan = () => !!state.profile?.lite;
-const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, backRoutine: [], targets: null };
+const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, targets: null };
 const ownCoach = () => !!state.settings?.ownCoach || noPlan();
 const homeToday = () => state.settings?.homeDay === ymd() && !['bodyweight', 'bands'].includes(state.profile?.place) && state.profile?.exp !== 'starting';
 const makePlan = (p) => p.lite ? NO_PLAN : buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
@@ -162,12 +162,12 @@ async function renderToday() {
   state.quick = qs?.quick || null; state.quickDone = !!qs && qs.pain != null;
   state.day ??= state.quick && !state.quickDone ? 'quick' : autoDay();
   if (state.day === 'quick' && !state.quick) state.day = autoDay();
+  if (!dayOf(state.day)) state.day = autoDay();
   const day = state.day;
   await loadSession(day);
-  if (!dayOf(day) && !['rest', 'back'].includes(day)) state.day = 'rest';
   // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
   const heroOffers = !PROGRAM.days[autoDay()] && !(await myStats()).today;
-  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title]), ['rest', 'Walk'], ['back', PROGRAM.dailyTitle]]
+  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
     .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
   const d = dayOf(day);
   let body;
@@ -182,12 +182,7 @@ async function renderToday() {
       ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
       <div class="note">${esc(PROGRAM.note)}</div>
       <button class="btn primary wide" id="finish">${state.session.pain != null ? 'Session saved · edit' : 'Finish session'}</button>`;
-  } else if (day === 'rest') {
-    body = `<p class="lead">Walk and recover</p><p class="sub">${esc(PROGRAM.restDay)}</p>
-      <h2>${esc(PROGRAM.dailyTitle)}</h2>${PROGRAM.backRoutine.map(exCard).join('')}`;
-  } else {
-    body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
-  }
+  } else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
@@ -265,7 +260,7 @@ function swapSheet(it) {
 }
 function planItem(id) {
   const d = dayOf(state.day);
-  return (d ? d.items : PROGRAM.backRoutine).find((x) => x.id === id);
+  return (d?.items || []).find((x) => x.id === id);
 }
 function setLog(id) {
   const it = planItem(id);
@@ -886,7 +881,7 @@ async function renderDay(d, x) {
       if (!done.length && !note) return '';
       return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(wt(t.kg || 0))} × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
-    return `<div class="note"><b>${esc((s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
+    return `<div class="note"><b>${esc((s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Daily routine', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
       <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
