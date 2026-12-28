@@ -28,7 +28,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '51';
+export const APP_VERSION = '52';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -67,7 +67,7 @@ async function boot() {
   db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
-  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.tab === 'friends') Object.assign(fr, { group: null, list: false }); go(b.dataset.tab); }));
   $('#subnav').addEventListener('click', (e) => { const b = e.target.closest('[data-me]'); if (b) go(b.dataset.me); });
   $('#btn-settings').addEventListener('click', openSettings);
   $('#file-cap').addEventListener('change', onFilePicked);
@@ -1107,14 +1107,15 @@ function avatarSheet() {
 }
 
 /* ---------- Post-workout photo, for the groups you pick ---------- */
-async function photoSheet() {
-  const groups = await myGroups(), tags = await groupTags(); let img = '', cap = '', shown = false;
+// only: opened from inside one group, so just that group is ticked to start with
+async function photoSheet(only) {
+  const groups = await myGroups(), tags = await groupTags(); let img = '', cap = '', shown = false, picked = groups.map((g) => g.id).filter((id) => !only || id === only);
   const draw = () => {
-    if (shown) cap = $('#phf')?.cap?.value ?? cap; shown = true;
+    if (shown && $('#phf')) { cap = $('#phf').cap?.value ?? cap; picked = [...$('#phf').querySelectorAll('[name=g]:checked')].map((x) => x.value); } shown = true;
     sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
       ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="user" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
       <form class="form" id="phf"><div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>
-      <p class="lbl">Share with</p>${groups.length > 1 ? '<label class="check"><input type="checkbox" id="ph-all" checked> <span><b>All my groups</b></span></label>' : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+      <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days. <a href="#" data-privacy>Privacy</a></p>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
@@ -1487,14 +1488,15 @@ async function viewPhoto(key, mine, caption, name, group) {
   try { j = await sync.photoGet(key, group); draw(); } catch (er) { $('#sheet-body .kv').textContent = er.message; }
 }
 
-/* ---------- Unread group chat: badges on the Friends tab, group chips and Chat button, plus a Today shortcut ---------- */
+/* ---------- Unread group chat: badges on the Friends tab, group cards and Chat button, plus a Today shortcut ---------- */
 let unread = {}, unreadAt = 0, unreadBusy = false;
 const unreadTotal = () => Object.values(unread).reduce((a, n) => a + n, 0);
 const cnt = (n) => n ? `<i class="cnt" aria-label="${n} new">${n > 99 ? '99+' : n}</i>` : '';
+const newMsgs = (n) => n ? `<b class="gl-new" aria-label="${n} new message${n > 1 ? 's' : ''}">💬 ${n > 99 ? '99+' : n} new</b>` : '';
 function paintUnread() {
   const tab = document.querySelector('.tabs [data-tab="friends"]'), t = unreadTotal();
   if (tab) { tab.querySelector('.cnt')?.remove(); if (t) tab.insertAdjacentHTML('beforeend', cnt(t)); }
-  document.querySelectorAll('.g-switch .chip[data-g]').forEach((c) => { c.querySelector('.cnt')?.remove(); if (unread[c.dataset.g]) c.insertAdjacentHTML('beforeend', cnt(unread[c.dataset.g])); });
+  document.querySelectorAll('[data-un]').forEach((c) => { c.innerHTML = newMsgs(unread[c.dataset.un]); });
   const gc = $('#g-chat'); if (gc && fr.group) { gc.querySelector('.cnt,.dot')?.remove(); if (unread[fr.group]) gc.insertAdjacentHTML('beforeend', cnt(unread[fr.group])); }
 }
 async function refreshUnread(force) {
@@ -1564,7 +1566,15 @@ async function inboxNote() {
 /* ---------- Friends: private groups ---------- */
 // Each group has its own secret invite link and its own board. People only see the groups they joined,
 // so the school group never sees the tennis group. Labels you give a group stay on your phone.
-const fr = { group: null };
+// fr.group = the group that's open; null = the "My groups" list. fr.list = the person asked for the list.
+const fr = { group: null, list: false, news: false, ppl: false };
+function showGroups() { Object.assign(fr, { group: null, list: true }); renderFriends(); scrollTo(0, 0); }
+function openGroup(id) { Object.assign(fr, { group: id, news: false, ppl: false }); history.pushState({ g: 1 }, '', '#friends'); renderFriends(); scrollTo(0, 0); }
+// the phone's own back button goes from a group to the list
+window.addEventListener('popstate', () => {
+  if (state.tab !== 'friends') { history.replaceState(null, '', '#' + state.tab); return; }
+  if (fr.group && state.profile) { if ($('#sheet').open) closeSheet(true); showGroups(); }
+});
 const myGroups = async () => (await db.get('kv', 'groups').catch(() => null)) || [];
 const groupTags = async () => (await db.get('kv', 'groupTags').catch(() => null)) || {};
 async function flushLeaves() {
@@ -1622,33 +1632,30 @@ async function renderFriends() {
   }
   state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ }
   if (!groups.length) return renderNoGroups();
-  if (!fr.group || !groups.some((g) => g.id === fr.group)) fr.group = pend || groups[0].id;
+  if (pend) fr.group = pend;
+  if (!groups.some((g) => g.id === fr.group)) fr.group = groups.length === 1 && !fr.list ? groups[0].id : null; // only one group: straight in
+  if (!fr.group) return renderGroupList(groups, tags, live);
   const g = groups.find((x) => x.id === fr.group);
-  const chips = groups.map((x) => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-g="${esc(x.id)}" aria-pressed="${x.id === g.id}">${esc(tags[x.id] || x.name)}</button>`).join('')
-    + '<button class="chip ghost" id="g-add" aria-label="New group or join with code">＋</button>';
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
   const draw = () => {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
-    document.documentElement.style.setProperty('--top-h', ($('.top')?.offsetHeight || 64) + 'px');
-    const sc = $('.g-switch')?.scrollLeft || 0;
-    view.innerHTML = `<div class="day-pick g-switch">${chips}</div>${groupHtml(g, tags[g.id], b, err)}`; fillPeople();
-    paintUnread(); $('.g-switch').scrollLeft = sc; $('.g-switch .chip.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-    view.querySelectorAll('[data-g]').forEach((x) => x.addEventListener('click', () => { if (x.dataset.g !== fr.group) { fr.group = x.dataset.g; renderFriends(); } }));
-    $('#g-add').addEventListener('click', () => {
-      sheet(`<div class="sheet-head"><h2>Groups</h2><button class="btn small" data-close>Close</button></div>
-        <button class="btn primary wide" id="ga-new">Create a new group</button><button class="btn wide" id="ga-code" style="margin-top:10px">Join with code</button>`);
-      $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
-    });
+    view.innerHTML = groupHtml(g, tags[g.id], b, err);
+    paintUnread();
+    $('#g-back').addEventListener('click', () => (history.state?.g ? history.back() : showGroups()));
+    $('#g-week')?.addEventListener('click', () => weekSheet(g, b));
+    $('#g-chal')?.addEventListener('click', () => (b.challenge ? challengeView(g, b) : challengeSheet(g, null)));
+    $('#g-news')?.addEventListener('click', () => { fr.news = true; draw(); });
+    $('#g-ppl')?.addEventListener('click', () => { fr.ppl = true; draw(); });
     $('#g-invite')?.addEventListener('click', () => inviteSheet(g));
     $('#g-invite2')?.addEventListener('click', () => inviteSheet(g));
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name, g.id)));
-    $('#g-photo')?.addEventListener('click', () => photoSheet());
+    $('#g-photo')?.addEventListener('click', () => photoSheet(g.id));
     $('#g-chat')?.addEventListener('click', () => chatSheet(g, () => { if (live() && b) { b.chatUnread = false; draw(); } }));
     $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
       const nudge = !!x.dataset.nudge, id = x.dataset.cheer || x.dataset.nudge, who = (b.people || []).find((pp) => pp.id === id);
-      x.disabled = true; x.textContent = nudge ? '👋 Nudged' : '👏 High-fived'; fun.buzz();
+      x.disabled = true; x.textContent = nudge ? '👋 Said hi' : '👏 High-fived'; fun.buzz();
       // Show it straight away; the server call runs in the background (it can take a few seconds).
       if (who) { if (nudge) who.nudged = true; else { who.cheered = true; who.cheersToday = (who.cheersToday || 0) + 1; } }
       const sent = sync.groupCheer(g.id, id, nudge ? 'nudge' : 'cheer');
@@ -1663,7 +1670,7 @@ async function renderFriends() {
       const who = (b.people || []).find((pp) => pp.id === x.dataset.hfnote); if (who) cheerNoteSheet(g, who, Promise.resolve(), () => { if (live()) draw(); });
     }));
   };
-  err = navigator.onLine ? 'Loading…' : 'Offline. Showing the last saved board.'; draw();
+  err = navigator.onLine ? 'Loading…' : 'You\'re offline. This is how it looked last time.'; draw();
   if (!navigator.onLine) return;
   await sync.flush();
   if (!live()) return;
@@ -1672,41 +1679,94 @@ async function renderFriends() {
     if (b.group && (b.group.name !== g.name || b.group.owner !== g.owner)) { Object.assign(g, b.group); await db.put('kv', groups, 'groups'); }
   } catch (e) {
     if (/not in this group|isn't valid/.test(e.message)) { await saveGroups(groups.filter((x) => x.id !== g.id)); toastSheet('Group removed', `You're no longer in ${esc(g.name)}.`, '<button class="btn wide" data-close>OK</button>'); $('#sheet [data-close]').addEventListener('click', () => { closeSheet(); renderFriends(); }); return; }
-    err = 'Couldn\'t refresh. Showing the last saved board.';
+    err = 'Couldn\'t refresh. This is how it looked last time.';
   }
   draw();
 }
-function groupHtml(g, tag, b, msg) {
-  const wk = b?.week ? parseYmd(b.week) : null;
-  const days = wk ? Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); }) : [];
-  const ch = b?.challenge;
-  const unit = ch ? { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind] : '';
-  const chHtml = ch ? `<div class="note chal"><b>${esc(ch.title)}</b><small>${esc(Number(ch.target).toLocaleString())} ${unit} · ${esc(fmtDate(ch.start))} to ${esc(fmtDate(ch.end))}</small>
-      ${(b.people || []).slice().sort((x, y) => (y.progress || 0) - (x.progress || 0)).map((x) => {
-        const pc = Math.min(100, Math.round(((x.progress || 0) / ch.target) * 100));
-        return `<div class="cbar ${x.me ? 'me' : ''}"><span>${esc(x.name)}</span><i><em style="width:${pc}%"></em></i><span>${esc(Number(x.progress || 0).toLocaleString())}${pc >= 100 ? ' ✓' : ''}</span></div>`;
-      }).join('')}</div>` : '';
-  const rows = (b?.people || []).map((x, i) => `<div class="lb ${x.me ? 'me' : ''}">
-      <span class="lb-n">${i + 1}</span>
-      <span class="lb-name">${avatarHtml(x.avatar, x.name)}<b>${esc(x.name)}${x.me ? ' (you)' : ''}${x.cheersToday ? ` <span class="hf">👏 ${x.cheersToday}</span>` : ''}</b><small>${x.streak ? `${x.streak}-week streak · ` : ''}avg ${esc(x.avg4)} days/wk${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps/day` : ''}</small>${cheerBtn(x)}</span>
-      <span class="lb-days">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}" title="${esc(d)}"></i>`).join('')}</span>
-      <span class="lb-c ${x.count >= 3 ? 'ok' : ''}">${x.count}</span></div>`).join('');
-  const ico = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-  return `<div class="g-head"><div><h2 class="g-title">${esc(g.name)}</h2>
-      <p class="g-sub">${tag && tag !== g.name ? `${esc(tag)} · ` : ''}${g.owner ? 'You run this group' : 'Member'}${wk ? ' · week of ' + esc(fmtDate(b.week)) : ''}</p></div>
-      <div class="g-icons"><button class="icon-btn" id="g-invite" aria-label="Invite friends">${ico('M15 19c0-2.8-2.7-5-6-5s-6 2.2-6 5M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M19 8v6M16 11h6')}</button>
-      <button class="icon-btn" id="g-set" aria-label="Group settings">${ico('M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z')}</button></div></div>
-    <div class="g-act"><button class="btn primary" id="g-photo">📸 Share a photo</button><button class="btn" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button></div>
-    ${msg ? `<p class="kv">${esc(msg)}</p>` : ''}
-    ${burrowHtml(b)}
-    ${chHtml}
-    <div class="lb-head"><span></span><span></span><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span><span>Days</span></div>
-    ${recapHtml(b)}
-    ${rows}
-    ${b && (b.people || []).length <= 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
-    <p class="kv small">On track = 3+ active days a week.</p>
-    ${feedHtml(b)}
+// Boards are saved on the phone. One saved on an earlier day can't say who is active today.
+const boardToday = (b) => !!b && ymd(new Date(b.at || Date.now())) === ymd();
+
+/* My groups: every group on one page, each as a card you tap */
+function groupCard(g, tag, b) {
+  const ppl = b?.people || [], now = boardToday(b), on = ppl.filter((x) => x.activeToday).length;
+  const faces = ppl.slice().sort((x, y) => (now ? (y.activeToday ? 1 : 0) - (x.activeToday ? 1 : 0) : 0)).slice(0, 4);
+  const line = !b ? (navigator.onLine ? 'Loading…' : 'Open it when you\'re online') : ppl.length <= 1 ? 'Just you so far. Tap to invite someone.'
+    : !now ? `${ppl.length} people` : on === ppl.length ? `Everyone is active today 🎉` : on ? `${on} of ${ppl.length} active today` : 'No one active yet today';
+  return `<span class="gl-t"><span class="gl-r"><b class="gl-n">${esc(tag || g.name)}</b><span data-un="${esc(g.id)}">${newMsgs(unread[g.id])}</span></span>
+    <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span></span><i class="chev" aria-hidden="true">›</i>`;
+}
+async function renderGroupList(groups, tags, live) {
+  const here = () => live() && !fr.group, boards = {};
+  for (const g of groups) boards[g.id] = await db.get('kv', 'gboard:' + g.id).catch(() => null);
+  if (!here()) return;
+  view.innerHTML = `<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
+    ${groups.map((g) => `<button class="gl" data-g="${esc(g.id)}">${groupCard(g, tags[g.id], boards[g.id])}</button>`).join('')}
+    <div class="gl-add"><button class="btn" id="ga-new">＋ Start a new group</button><button class="btn" id="ga-code">🔑 Join a friend's group</button></div>
     <p class="ppl"></p>`;
+  fillPeople();
+  view.querySelectorAll('.gl').forEach((x) => x.addEventListener('click', () => openGroup(x.dataset.g)));
+  $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
+  if (!navigator.onLine) return;
+  await sync.flush();
+  // one at a time (the server handles one request at a time), and stop as soon as a group is opened
+  for (const g of groups) {
+    if (!here()) return;
+    if (Date.now() - (boards[g.id]?.at || 0) < 60000) continue;
+    let b; try { b = await sync.groupBoard(g.id); } catch { b = null; }
+    const card = here() && [...view.querySelectorAll('.gl')].find((x) => x.dataset.g === g.id);
+    if (card && b) card.innerHTML = groupCard(g, tags[g.id], b);
+    else if (card && !boards[g.id]) card.querySelector('.gl-s').textContent = 'Tap to open';
+  }
+}
+
+/* One group, top to bottom: talk, who's active, cheer someone on, what's new, then the extras by name */
+function groupHtml(g, tag, b, msg) {
+  const ppl = b?.people || [], now = boardToday(b), ch = b?.challenge, mine = ppl.find((x) => x.me), r = b?.recap;
+  const more = (id, icon, title, sub) => `<button class="g-row" id="${id}"><span class="g-ri" aria-hidden="true">${icon}</span><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><i class="chev" aria-hidden="true">›</i></button>`;
+  const unit = ch ? { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind] : '';
+  return `<div class="g-bar"><button class="btn small" id="g-back">‹ My groups</button><button class="btn small" id="g-invite">＋ Invite</button></div>
+    <h2 class="g-title">${esc(g.name)}</h2>${tag && tag !== g.name ? `<p class="g-sub">Your label: ${esc(tag)}</p>` : ''}
+    ${msg && msg !== 'Loading…' ? `<p class="kv">${esc(msg)}</p>` : ''}
+    <div class="g-act"><button class="btn primary" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button><button class="btn" id="g-photo">📸 Share photo</button></div>
+    ${!b ? `<p class="empty">${navigator.onLine ? 'Loading your group…' : 'Connect to the internet to see this group.'}</p>` : ''}
+    ${ppl.length === 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
+    ${ppl.length > 1 && now ? burrowHtml(b) + cheerHtml(ppl) : ''}
+    ${feedHtml(b)}
+    ${ppl.length > 1 ? more('g-week', '📅', 'Everyone\'s week', r && r.members > 1 ? `${r.thisWeek ? 'This week' : 'Last week'}: ${esc(r.total)} active days together` : 'See which days people were active') : ''}
+    ${ch ? more('g-chal', '🏆', `Challenge: ${esc(ch.title)}`, mine ? `You: ${esc(Number(mine.progress || 0).toLocaleString())} of ${esc(Number(ch.target).toLocaleString())} ${unit}` : '')
+      : g.owner && ppl.length > 1 ? more('g-chal', '🏆', 'Start a challenge', 'Give the group a goal to reach') : ''}
+    ${more('g-set', '⚙️', 'Group settings', g.owner ? 'Name, members, leave' : 'Label, steps, leave')}`;
+}
+// Only the people you can do something for: high-five those active today, say hi to those who went quiet
+function cheerHtml(ppl) {
+  const all = ppl.filter((x) => !x.me && cheerBtn(x)).sort((x, y) => (y.activeToday ? 1 : 0) - (x.activeToday ? 1 : 0));
+  if (!all.length) return '';
+  const some = fr.ppl || all.length <= 5 ? all : all.slice(0, 4);
+  return `<h2>Cheer someone on</h2><div class="g-card">${some.map((x) => `<div class="ch-p">${avatarHtml(x.avatar, x.name)}<span><b>${esc(x.name)}</b><small>${x.activeToday ? (x.cheered ? 'High-fived ✓' : 'Active today') : x.quiet ? `Quiet for ${esc(x.quiet)} days` : 'Not started yet'}</small></span>${cheerBtn(x)}</div>`).join('')}
+    ${some.length < all.length ? `<button class="g-more" id="g-ppl">Show ${all.length - some.length} more</button>` : ''}</div>`;
+}
+function weekSheet(g, b) {
+  const wk = b.week ? parseYmd(b.week) : new Date();
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return ymd(d); });
+  sheet(`<div class="sheet-head"><h2>Everyone's week</h2><button class="btn small" data-close>Close</button></div>
+    ${recapHtml(b)}
+    <h3 class="h3">This week so far</h3>
+    <div class="wk-h"><span class="lb-days">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<em>${d}</em>`).join('')}</span></div>
+    ${b.people.map((x) => `<div class="wk-r ${x.me ? 'me' : ''}">${avatarHtml(x.avatar, x.name)}
+      <span class="wk-n"><b>${esc(x.me ? 'You' : x.name)}</b><small>${x.count ? `${x.count} active day${x.count > 1 ? 's' : ''}` : 'No active days yet'}${x.streak > 1 ? ` · 🔥 ${x.streak} good weeks in a row` : ''}${x.steps != null ? ` · ${Number(x.steps).toLocaleString()} steps a day` : ''}</small></span>
+      <span class="lb-days" aria-hidden="true">${days.map((d) => `<i class="${(x.days || []).includes(d) ? 'on' : ''}"></i>`).join('')}</span></div>`).join('')}
+    <p class="kv">A coloured door is an active day. 3 or more in a week is a good week.</p>`);
+}
+function challengeView(g, b) {
+  const ch = b.challenge, unit = { days: 'active days', workouts: 'workouts', steps: 'steps' }[ch.kind];
+  sheet(`<div class="sheet-head"><h2>🏆 ${esc(ch.title)}</h2><button class="btn small" data-close>Close</button></div>
+    <p>Each person aims for <b>${esc(Number(ch.target).toLocaleString())} ${unit}</b>, from ${esc(fmtDate(ch.start))} to ${esc(fmtDate(ch.end))}.</p>
+    ${(b.people || []).slice().sort((x, y) => (y.progress || 0) - (x.progress || 0)).map((x) => {
+      const pc = Math.min(100, Math.round(((x.progress || 0) / ch.target) * 100));
+      return `<div class="cbar ${x.me ? 'me' : ''}"><span>${esc(x.me ? 'You' : x.name)}</span><i><em style="width:${pc}%"></em></i><span>${esc(Number(x.progress || 0).toLocaleString())}${pc >= 100 ? ' ✓' : ''}</span></div>`;
+    }).join('')}
+    ${g.owner ? '<button class="btn wide" id="cv-edit" style="margin-top:14px">Change the challenge</button>' : ''}`);
+  $('#cv-edit')?.addEventListener('click', () => challengeSheet(g, ch));
 }
 // The group's burrow: an underground cross-section, one room per person, lit amber when they were active today
 const BW_ROOMS = [[80, 100], [200, 90], [300, 120], [250, 185], [120, 180], [45, 250], [175, 255], [300, 250]];
@@ -1722,7 +1782,7 @@ function burrowHtml(b) {
     return `${on ? `<ellipse cx="${cx}" cy="${cy}" rx="62" ry="42" fill="url(#bwHalo)"/>` : ''}<ellipse cx="${cx}" cy="${cy}" rx="36" ry="24" class="${on ? '' : 'bw-room'}" ${on ? 'fill="url(#bwGlow)"' : ''}/>
       <text x="${cx}" y="${cy + 38}" text-anchor="middle" class="bw-name ${on ? '' : 'off'}">${esc(x.me ? 'You' : String(x.name).split(' ')[0].slice(0, 10))}</text>`; }).join('');
   const avs = shown.map((x, i) => `<span class="bw-a ${x.activeToday ? '' : 'off'}" style="left:${(pts[i][0] / 350 * 100).toFixed(1)}%;top:${((pts[i][1] - 3) / h * 100).toFixed(1)}%">${avatarHtml(x.avatar, x.name)}</span>`).join('');
-  const label = `${lit} of ${ppl.length} lantern${ppl.length === 1 ? '' : 's'} lit today`;
+  const label = lit === ppl.length ? 'Everyone is active today 🎉' : lit ? `${lit} of ${ppl.length} active today` : 'No one active yet today';
   return `<div class="burrow" role="img" aria-label="${esc(label)}. A lit room means that person was active today.">
     <svg viewBox="0 0 350 ${h}" aria-hidden="true"><defs><linearGradient id="bwSoil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="bw-s1"/><stop offset="1" class="bw-s2"/></linearGradient>
       <radialGradient id="bwGlow"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".55" stop-color="#f6b440"/><stop offset="1" stop-color="#d98a1e"/></radialGradient>
@@ -1730,19 +1790,19 @@ function burrowHtml(b) {
       <rect width="350" height="${h}" class="bw-sky"/><circle cx="318" cy="22" r="12" class="bw-sun"/>
       <path d="M0 50Q90 34 175 46T350 44V${h}H0Z" fill="url(#bwSoil)"/><path d="M0 50Q90 34 175 46T350 44V56Q260 52 175 58T0 62Z" class="bw-grass"/>
       <path d="${tun}" fill="none" class="bw-tun" stroke-width="15" stroke-linecap="round" opacity=".85"/>${rooms}</svg>
-    <span class="bw-k">${esc(label)}${ppl.length > shown.length ? ` · +${ppl.length - shown.length} more below` : ''}</span>${avs}</div>`;
+    <span class="bw-k">${esc(label)}</span>${avs}</div>`;
 }
 function recapHtml(b) {
   const r = b?.recap; if (!r || r.members < 2) return '';
   return `<div class="recap"><p class="hero-k">${r.thisWeek ? 'This week' : 'Last week'} together</p>
-    <div class="recap-row"><div><b>${esc(r.total)}</b><small>active days</small></div><div><b>${esc(r.onTrack)}/${esc(r.members)}</b><small>on track</small></div></div>
-    ${r.top ? `<p>🏆 Top effort: <b>${esc(r.top.name)}</b>, ${esc(r.top.n)} day${r.top.n > 1 ? 's' : ''}</p>` : ''}
+    <div class="recap-row"><div><b>${esc(r.total)}</b><small>active days</small></div><div><b>${esc(r.onTrack)}/${esc(r.members)}</b><small>had a good week</small></div></div>
+    ${r.top ? `<p>🏆 Most active days: <b>${esc(r.top.name)}</b>, ${esc(r.top.n)} day${r.top.n > 1 ? 's' : ''}</p>` : ''}
     ${r.improved ? `<p>📈 Most improved: <b>${esc(r.improved.name)}</b>, +${esc(r.improved.d)} day${r.improved.d > 1 ? 's' : ''}</p>` : ''}</div>`;
 }
 function cheerBtn(x) {
   if (x.me) return '';
-  if (x.activeToday) return x.cheered ? (x.noted ? '<span class="cb done">👏 High-fived</span>' : `<button class="cb done" data-hfnote="${esc(x.id)}">💬 Add note</button>`) : `<button class="cb" data-cheer="${esc(x.id)}">👏 High-five</button>`;
-  if (x.quiet == null || x.quiet >= 2) return x.nudged ? '<span class="cb done">👋 Nudged</span>' : `<button class="cb nudge" data-nudge="${esc(x.id)}">👋 Nudge${x.quiet ? ` · quiet ${x.quiet} days` : ''}</button>`;
+  if (x.activeToday) return x.cheered ? (x.noted ? '<span class="cb done">👏 High-fived</span>' : `<button class="cb done" data-hfnote="${esc(x.id)}">💬 Message</button>`) : `<button class="cb" data-cheer="${esc(x.id)}">👏 High-five</button>`;
+  if (x.quiet == null || x.quiet >= 2) return x.nudged ? '<span class="cb done">👋 Said hi</span>' : `<button class="cb nudge" data-nudge="${esc(x.id)}">👋 Say hi</button>`;
   return '';
 }
 // After a high-five: an optional one-line message. The high-five itself is already sent.
@@ -1774,22 +1834,22 @@ async function fillPeople() {
 function feedHtml(b) {
   const f = b?.feed || []; if (!f.length) return '';
   const label = (d) => { const n = Math.round((parseYmd(b.today || ymd()) - parseYmd(d)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }); };
-  let last = '', out = '';
-  for (const x of f) {
+  let last = '', out = ''; const some = fr.news || f.length <= 5 ? f : f.slice(0, 4);
+  for (const x of some) {
     const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
     const av = (b.people || []).find((pp) => pp.id === x.who)?.avatar;
     out += x.kind === 'photo'
-      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}${Object.keys(x.reacts || {}).length || x.comments ? `<small class="fx">${Object.entries(x.reacts || {}).map(([e, n]) => `${e} ${n}`).join(' ')}${x.comments ? ` · 💬 ${x.comments}` : ''}</small>` : ''}</span><em>View ▸</em></button>`
-      : `<div class="feed-i ${x.kind}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${esc(x.text)}${x.toMe ? ' (you)' : ''}${x.note ? `<small class="hfn">“${esc(x.note)}”</small>` : ''}</span></div>`;
+      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}${Object.keys(x.reacts || {}).length || x.comments ? `<small class="fx">${Object.entries(x.reacts || {}).map(([e, n]) => `${e} ${n}`).join(' ')}${x.comments ? ` · 💬 ${x.comments}` : ''}</small>` : ''}</span><em>See photo</em></button>`
+      : `<div class="feed-i ${x.kind}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${esc(x.toMe ? x.text.replace(/^(high-fived|nudged) .*/, '$1 you') : x.text).replace(/^nudged /, 'said hi to ')}${x.note ? `<small class="hfn">“${esc(x.note)}”</small>` : ''}</span></div>`;
   }
-  return `<h2>This week in the group</h2><div class="feed">${out}</div>`;
+  return `<h2>What's new</h2><div class="feed">${out}${some.length < f.length ? `<button class="g-more" id="g-news">Show ${f.length - some.length} more</button>` : ''}</div>`;
 }
 function renderNoGroups() {
   setTimeout(fillPeople, 0);
   view.innerHTML = `<p class="ppl"></p><p class="lead">Get healthier as a team</p>
-    <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Each group has its own invite link, leaderboard and challenges, and groups never see each other.</p>
-    <button class="btn primary wide" id="g-new">Create a group</button>
-    <button class="btn wide" id="g-code" style="margin-top:10px">Join with code</button>
+    <p class="sub">Make a private group for each circle of friends, like school mates, tennis or close friends. Groups never see each other.</p>
+    <button class="btn primary wide" id="g-new">Start a group</button>
+    <button class="btn wide" id="g-code" style="margin-top:10px">Join a friend's group</button>
     <p class="kv" style="margin-top:10px">Got an invite link? Open it on this phone and you'll join their group.</p>`;
   $('#g-new').addEventListener('click', () => createGroupSheet());
   $('#g-code').addEventListener('click', joinCodeSheet);
@@ -1865,11 +1925,11 @@ function createGroupSheet() {
 }
 function inviteSheet(g) {
   const url = sync.inviteLink(g.id);
-  const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → ＋ → Join with code: ${g.id}`;
+  const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → My groups → Join a friend's group. Code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
     <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
-    <p class="kv">Your friend taps the link, or enters the code in FitBurrow (Together → ＋ → Join with code, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
+    <p class="kv">Your friend taps the link, or enters the code in FitBurrow (Together → My groups → Join a friend's group, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
     <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
   const copy = async (text, btn, label) => { try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied ✓'; } catch { btn.textContent = 'Copy failed'; } setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
   $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on FitBurrow', text: msg }).catch(() => {}));
@@ -1908,7 +1968,7 @@ async function groupSettings(g, b) {
   const tags = await groupTags();
   const members = (b?.people || []).filter((x) => !x.me);
   sheet(`<div class="sheet-head"><h2>${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
-    <div class="gs-more" style="margin:0 0 16px">${g.owner ? `<button class="btn wide" id="gs-chal">🏆 ${b?.challenge ? 'Change the challenge' : 'Set a challenge'}</button>` : ''}<button class="btn wide" id="gs-watch">⌚ ${WATCH}</button></div>
+    <div class="gs-more" style="margin:0 0 16px"><button class="btn wide" id="gs-watch">⌚ ${WATCH}</button></div>
     <form class="form" id="gs">
     ${g.owner ? revealField({ name: 'name', val: g.name, before: 'Group name:', label: 'Group name (members see this)' }) : ''}
     <div><p class="lbl">My own label <small>optional, only on your phone</small></p>${pickField({ name: 'tag', label: 'My own label', val: tags[g.id] || '', opts: ['Family', 'Friends', 'Work', 'School', 'Sport'], max: 30, optional: true })}</div>
@@ -1916,7 +1976,6 @@ async function groupSettings(g, b) {
     ${g.owner && members.length ? `<h2>Members</h2>${members.map((x) => `<div class="row between"><span>${esc(x.name)}</span><button class="btn small" data-rm="${esc(x.id)}">Remove</button></div>`).join('')}` : ''}
     <div class="row" style="margin-top:14px"><button class="btn small" id="gs-pic">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My profile picture</button><button class="btn small" id="gs-leave">${g.owner ? 'Leave and hide this group' : 'Leave this group'}</button></div>`);
   $('#gs-pic').addEventListener('click', () => avatarSheet());
-  $('#gs-chal')?.addEventListener('click', () => challengeSheet(g, b?.challenge));
   $('#gs-watch').addEventListener('click', watchSteps);
   $('#gs').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
@@ -1938,7 +1997,7 @@ async function groupSettings(g, b) {
     // instant: hide it now, tell the server in the background (and retry later if offline)
     const left = (await db.get('kv', 'leaving').catch(() => null)) || [];
     await db.put('kv', [...new Set([...left, g.id])], 'leaving');
-    await saveGroups((await myGroups()).filter((x) => x.id !== g.id)); fr.group = null; closeSheet(true); renderFriends();
+    await saveGroups((await myGroups()).filter((x) => x.id !== g.id)); closeSheet(true); showGroups();
     toast(`You left ${g.name}`); fun.buzz();
     flushLeaves();
   });
