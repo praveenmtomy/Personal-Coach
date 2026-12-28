@@ -221,8 +221,8 @@ async function renderToday() {
 // Home for someone who joined a group but has no plan yet
 async function starterHtml() {
   const acc = !account.enabled() || (await account.get());
-  return `<div class="note own"><p><b>Want a workout plan?</b></p><p class="kv">Answer a few quick questions about you, your goal and your health. We build a plan that suits you.</p><div class="row"><button class="btn small primary" id="mkplan">Make my plan</button></div></div>
-    ${acc ? '' : '<div class="note own"><p><b>Keep your place</b></p><p class="kv">Pick a name and a PIN, so you stay in your group if you change phones.</p><div class="row"><button class="btn small" id="mkacc">Save my sign-in</button></div></div>'}`;
+  return `<div class="note own"><b>Want a workout plan?</b><p class="kv">Answer a few quick questions about you, your goal and your health. We build a plan that suits you.</p><div class="row"><button class="btn small primary" id="mkplan">Make my plan</button></div></div>
+    ${acc ? '' : '<div class="note own"><b>Keep your place</b><p class="kv">Pick a name and a PIN, so you stay in your group if you change phones.</p><div class="row"><button class="btn small" id="mkacc">Save my sign-in</button></div></div>'}`;
 }
 function swapSheet(it) {
   const key = it.swapped || it.id, inQuick = state.day === 'quick' ? state.quick.items.map((x) => x.id) : [];
