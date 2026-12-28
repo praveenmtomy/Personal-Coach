@@ -11,7 +11,7 @@ const PICS = {
 };
 const PP = 'https://www.powerandpace.com.au/store-1/p/';
 export const SHOPS = [
-  { name: 'Power + Pace', site: 'powerandpace.com.au', note: '', items: [
+  { name: 'Power + Pace', site: 'powerandpace.com.au', note: "FitBurrow's maker is part of Power + Pace.", items: [
     { name: 'Exercise bands', text: 'For band workouts at home or away.', pic: 'bands', url: PP + 'exercise-bands' },
     { name: 'Water kettlebell', text: 'A kettlebell you fill with water.', pic: 'kettlebell', url: PP + 'water-kettlebell' },
     { name: 'Weighted cricket balls', text: 'Set of 4: 110, 180, 220 and 260 g.', pic: 'balls', url: PP + 'weighted-cricket-ball' },
