@@ -569,3 +569,4 @@ span.cb.done{display:inline-flex;align-items:center}
 .wk-h{display:flex;justify-content:flex-end;padding:0 12px 4px;color:var(--mute)}
 .wk-r{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:var(--card);border-radius:18px;padding:9px 11px;margin:0 0 6px}.wk-r.me{border-color:var(--teal)}
 .wk-r .av{flex:none;width:34px;height:34px;font-size:.85rem}.wk-n{flex:1;min-width:0}.wk-n b,.wk-n small{display:block}.wk-n b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wk-n small{color:var(--mute);font-size:.8125rem}.wk-r .lb-days{flex:none}
+span.cb.sent{color:var(--teal-ink);font-weight:800}
