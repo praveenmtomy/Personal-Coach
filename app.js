@@ -28,7 +28,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '53';
+export const APP_VERSION = '54';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -38,9 +38,12 @@ function blockInfo() {
   const days = Math.max(0, Math.floor((parseYmd(ymd()) - parseYmd(s)) / 864e5));
   return { block: Math.floor(days / 28), week: Math.floor((days % 28) / 7) + 1, daysLeft: 28 - (days % 28), weeks: Math.floor(days / 7) };
 }
-const ownCoach = () => !!state.settings?.ownCoach;
+// Joined a friend's group with just a name: no body, goal or health answers yet, so the app plans no workouts for them
+const noPlan = () => !!state.profile?.lite;
+const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, backRoutine: [], targets: null };
+const ownCoach = () => !!state.settings?.ownCoach || noPlan();
 const homeToday = () => state.settings?.homeDay === ymd() && !['bodyweight', 'bands'].includes(state.profile?.place) && state.profile?.exp !== 'starting';
-const makePlan = (p) => buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
+const makePlan = (p) => p.lite ? NO_PLAN : buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
   const out = [];
   for (const k of Object.keys(to.days)) to.days[k].items.forEach((it, i) => { const was = from.days[k]?.items[i]?.id; if (was && was !== it.id) out.push([k, was, it.id]); });
@@ -80,7 +83,12 @@ async function boot() {
   }
   $('#ver').textContent = 'v' + APP_VERSION;
   const join = new URLSearchParams(location.search).get('join');
-  if (join) { state.pendingJoin = join.trim().toLowerCase().slice(0, 20); history.replaceState(null, '', location.pathname + '#friends'); }
+  if (join) {
+    // the part after # is the group's name, for the welcome screen; it never reaches a server
+    let to = ''; try { to = decodeURIComponent(location.hash.match(/^#to=(.+)/)?.[1] || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40); } catch { /* cut-off link */ }
+    try { localStorage.setItem('pendingTo', to); } catch { /* none */ }
+    state.pendingJoin = join.trim().toLowerCase().slice(0, 20); history.replaceState(null, '', location.pathname + '#friends');
+  }
   try { if (state.pendingJoin) localStorage.setItem('pendingJoin', state.pendingJoin); else state.pendingJoin = localStorage.getItem('pendingJoin') || null; } catch { /* none */ }
   if (!state.profile) return renderSetup();
   if (state.pendingJoin) return go('friends');
@@ -95,6 +103,7 @@ document.addEventListener('click', (e) => { if (e.target.closest('#btn-home, #ti
 const ME_TABS = [['history', 'History'], ['progress', 'Progress'], ['library', 'Exercises']];
 function go(tab) {
   if (!state.profile) return renderSetup();
+  document.body.classList.remove('setup'); // the logo also leaves a half-done setup
   if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }
   if (tab === 'me') tab = state.meTab || 'history';
   if (!['today', 'history', 'progress', 'friends', 'library'].includes(tab)) tab = 'today';
@@ -163,15 +172,17 @@ async function renderToday() {
   }
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
-  const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
+  const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
   askWornToday();
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
+  $('#mkplan')?.addEventListener('click', () => renderSetup(true));
+  $('#mkacc')?.addEventListener('click', () => drawCreateAccount(false));
   bindGoalCard(view); bindRenameNote();
-  if (!state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
+  if (!noPlan() && !state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
@@ -206,6 +217,12 @@ async function renderToday() {
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
+}
+// Home for someone who joined a group but has no plan yet
+async function starterHtml() {
+  const acc = !account.enabled() || (await account.get());
+  return `<div class="note own"><b>Want a workout plan?</b><p class="kv">Answer a few quick questions about you, your goal and your health. We build a plan that suits you.</p><div class="row"><button class="btn small primary" id="mkplan">Make my plan</button></div></div>
+    ${acc ? '' : '<div class="note own"><b>Keep your place</b><p class="kv">Pick a name and a PIN, so you stay in your group if you change phones.</p><div class="row"><button class="btn small" id="mkacc">Save my sign-in</button></div></div>'}`;
 }
 function swapSheet(it) {
   const key = it.swapped || it.id, inQuick = state.day === 'quick' ? state.quick.items.map((x) => x.id) : [];
@@ -536,7 +553,7 @@ function checkinAdvice(c) {
   return out;
 }
 async function checkinCard() {
-  if (!state.profile) return '';
+  if (!state.profile || noPlan()) return '';
   const all = (await db.all('kv').catch(() => [])).filter((x) => x?.kind === 'checkin').sort((a, b) => b.date.localeCompare(a.date));
   const start = state.settings.startDate || ymd(new Date(state.profile.agreedAt || Date.now()));
   const due = (Date.now() - parseYmd(all[0]?.date || start)) / 864e5 >= 14;
@@ -645,7 +662,7 @@ function nextHtml(y) {
 }
 function focusCard(y, a) {
   const id = ownCoach() ? null : moveFor(a), x = y.recent[a], inPlan = (state.profile.focus || []).includes(a);
-  return `<div class="note yr-focus ${id ? '' : 'plain'}">${id ? `<span class="ex-thumb">${demoImg(id)}</span>` : ''}<div><b>${AREAS[a]}</b><p class="kv">${x.main ? `Worked ${howOften(x.week)} lately.` : x.help ? 'Only helping in other moves lately.' : 'Not worked in the last 4 weeks.'}${ownCoach() ? ' Mention it to your trainer.' : id ? ` Try: ${esc(EXERCISES[id].name.toLowerCase())}.` : ''}</p>
+  return `<div class="note yr-focus ${id ? '' : 'plain'}">${id ? `<span class="ex-thumb">${demoImg(id)}</span>` : ''}<div><b>${AREAS[a]}</b><p class="kv">${x.main ? `Worked ${howOften(x.week)} lately.` : x.help ? 'Only helping in other moves lately.' : 'Not worked in the last 4 weeks.'}${noPlan() ? '' : ownCoach() ? ' Mention it to your trainer.' : id ? ` Try: ${esc(EXERCISES[id].name.toLowerCase())}.` : ''}</p>
     ${id ? `<button class="btn small" data-focus="${a}" ${inPlan ? 'disabled' : ''}>${inPlan ? '✓ In your plan' : 'Add to my plan'}</button>` : ''}</div></div>`;
 }
 function areaSheet(y, a) {
@@ -1238,7 +1255,7 @@ async function goalStatus() {
 }
 const GOAL_STATUS = { on: ['✅', 'On track'], behind: ['⚠️', 'A bit behind. One more active day this week gets you back on track.'], weigh: ['⚖️', 'Weigh in under Me → Progress to see if you\'re on track'], start: ['🚀', 'Just started. Keep showing up.'], reached: ['🎉', 'Goal reached!'] };
 async function goalCardHtml(inCheckin) {
-  if (!state.profile) return '';
+  if (!state.profile || noPlan()) return '';
   const g = await goalStatus();
   if (!g) return `<div class="goal-card empty"><div><b>🎯 Set your goal</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goal</button></div>`;
   const { t } = g, [ic, label] = GOAL_STATUS[g.status];
@@ -1633,7 +1650,7 @@ async function renderFriends() {
     }
     return renderJoin(pend);
   }
-  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ }
+  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); localStorage.removeItem('pendingTo'); } catch { /* none */ }
   if (!groups.length) return renderNoGroups();
   if (pend) fr.group = pend;
   if (!groups.some((g) => g.id === fr.group)) fr.group = groups.length === 1 && !fr.list ? groups[0].id : null; // only one group: straight in
@@ -1868,18 +1885,46 @@ function renderNoGroups() {
 async function joinGroup(code, dn) {
   const j = await sync.groupJoin(code, dn, state.profile.avatar || ''), groups = await myGroups();
   await saveGroups([...groups.filter((x) => x.id !== j.group.id), j.group]);
-  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); localStorage.removeItem('joinNow'); } catch { /* none */ }
+  state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); localStorage.removeItem('joinNow'); localStorage.removeItem('pendingTo'); } catch { /* none */ }
   fr.group = j.group.id; await shareActiveDays(); renderFriends();
+}
+const invitedTo = () => { let to = ''; try { to = localStorage.getItem('pendingTo') || ''; } catch { /* none */ } return to ? `You're invited to ${esc(to)}` : 'You\'re invited to a group'; };
+// Someone new with an invite: a name is enough to join. Body, goal and health questions wait until they ask for a plan.
+function renderQuickJoin(code) {
+  document.body.classList.add('setup');
+  $('#title').textContent = 'Welcome';
+  view.innerHTML = `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>Fit<i>Burrow</i></b><span>Get fit with your people</span></div></div>
+    <p class="lead">${invitedTo()}</p><p class="sub">Cheer each other on, whatever you do: a walk, a class or the gym.</p>
+    <form class="form" id="qj"><label>Your first name<span class="field"><input name="dn" autocomplete="given-name" maxlength="24" enterkeyhint="go"></span></label>
+      <p class="err" id="err" role="alert"></p><button class="btn primary wide big">Join the group</button></form>
+    <div class="note"><b>What the group sees:</b> your name, the days you're active and what you did, like "Walk". Never your weight or health answers. <a href="#" data-privacy>Privacy details</a></div>
+    <p class="kv small">For people 16 and over. General fitness guidance, not medical advice.</p>
+    <div class="note signin-note">Already use FitBurrow? <button type="button" class="btn small" id="go-signin">Sign in</button></div>
+    ${IOS && !STANDALONE ? `<p class="kv small">Is FitBurrow already on your Home Screen? Open it there and join with the code <b class="code">${esc(code)}</b>.</p>` : ''}
+    <button type="button" class="linkish" id="qj-no">Use FitBurrow without joining</button>`;
+  $('#go-signin').addEventListener('click', openSignin);
+  $('#qj-no').addEventListener('click', () => { state.pendingJoin = null; try { ['pendingJoin', 'joinNow', 'pendingTo'].forEach((k) => localStorage.removeItem(k)); } catch { /* none */ } renderSetup(); });
+  $('#qj').addEventListener('submit', async (e) => {
+    e.preventDefault(); const name = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
+    if (!name) { $('#err').textContent = 'Add your first name so your friends know it\'s you.'; return; }
+    btn.disabled = true; btn.textContent = 'Joining…'; $('#err').textContent = '';
+    state.profile = { name, lite: true, injuries: [], community: { name, joinedAt: Date.now() } }; PROGRAM = state.plan = makePlan(state.profile);
+    try { await joinGroup(code, name); } catch (er) {
+      state.profile = null; PROGRAM = state.plan = null; if ($('#qj')) { $('#err').textContent = er.message; btn.disabled = false; btn.textContent = 'Join the group'; }
+      return;
+    }
+    document.body.classList.remove('setup'); go('friends'); fun.confetti(); toast('You\'re in! 🎉');
+  });
 }
 function renderJoin(code) {
   const p = state.profile;
   setTimeout(fillPeople, 0);
-  view.innerHTML = `<p class="ppl"></p><p class="lead">You're invited to a group</p>
+  view.innerHTML = `<p class="ppl"></p><p class="lead">${invitedTo()}</p>
     <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
     ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using FitBurrow from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Together and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
     <form class="form" id="gj">${revealField({ name: 'dn', val: p.community?.name || p.name || '', before: 'Friends will see you as', label: 'Your name in this group', max: 24 })}
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
-  $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } renderFriends(); });
+  $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); localStorage.removeItem('pendingTo'); } catch { /* none */ } renderFriends(); });
   $('#gj').addEventListener('submit', async (e) => {
     e.preventDefault(); const dn = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
     if (!dn) { $('#err').textContent = 'Please add a display name.'; return; }
@@ -1912,7 +1957,7 @@ function joinCodeSheet() {
   $('#jc').addEventListener('submit', (e) => {
     e.preventDefault(); const code = parseCode(e.target.c.value);
     if (!code) { $('#jc-err').textContent = 'That doesn\'t look like an invite code.'; return; }
-    state.pendingJoin = code; try { localStorage.setItem('joinNow', code); } catch { /* none */ } closeSheet(true); go('friends');
+    state.pendingJoin = code; try { localStorage.setItem('joinNow', code); localStorage.removeItem('pendingTo'); } catch { /* none */ } closeSheet(true); go('friends');
   });
 }
 const GROUP_NAMES = ['Our family', 'School friends', 'Work crew', 'Walking group', 'Tennis', 'Gym mates', 'Neighbours'];
@@ -1935,7 +1980,7 @@ function createGroupSheet() {
   });
 }
 function inviteSheet(g) {
-  const url = sync.inviteLink(g.id);
+  const url = `${sync.inviteLink(g.id)}#to=${encodeURIComponent(g.name)}`;
   const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → My groups → Join a friend's group. Code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
     <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
@@ -2406,11 +2451,12 @@ const STEPS = [
 ];
 let draft = null, stepI = 0;
 function renderSetup(redo) {
+  if (!redo && !state.profile && state.pendingJoin && account.enabled()) return renderQuickJoin(state.pendingJoin);
   if (!redo && !draft) { try { const d = JSON.parse(localStorage.getItem('setupDraft') || 'null'); if (d) { draft = d; stepI = STEPS.length; } } catch { /* none */ } }
   draft = redo ? { ...state.profile } : (draft || { injuries: [] }); stepI = redo ? 0 : stepI;
   document.body.classList.add('setup');
   $('#title').textContent = 'Set up your plan';
-  drawStep();
+  drawStep(); scrollTo(0, 0);
 }
 function drawStep() {
   const last = stepI === STEPS.length;
@@ -2419,9 +2465,7 @@ function drawStep() {
   const st = STEPS[stepI];
   const brand = stepI === 0 && !state.profile ? `<div class="brand"><img src="icons/icon.svg" alt="" width="64" height="64"><div><b>Fit<i>Burrow</i></b><span>Get fit with your people</span></div></div>` : '';
   const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
-  const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note">${state.pendingJoin
-    ? `<span>✓ You'll join your friend's group (code <b class="code">${esc(state.pendingJoin)}</b>) when you finish.</span>`
-    : '<span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Add it</button>'}</div>` : '';
+  const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note"><span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Add it</button></div>` : '';
   view.innerHTML = `${brand}${dots}${signLink}${codeLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.custom === 'goal' ? goalFields(draft.target || (draft.target = { kind: draft.goal === 'fat' ? 'weight' : draft.goal || '' }), draft.weight) : ''}
@@ -2435,7 +2479,7 @@ function drawStep() {
           return `<button type="button" class="chip ${on ? 'on' : ''}" data-k="${f.k}" data-v='${JSON.stringify(v)}' data-multi="${multi}" aria-pressed="${on}">${esc(l)}</button>`; }).join('')}</div></fieldset>`;
       }).join('')}
       <p class="err" id="err" role="alert"></p>
-      <div class="row">${stepI ? '<button type="button" class="btn" id="back">Back</button>' : ''}<button class="btn primary" style="flex:1">Next</button></div>
+      <div class="row">${stepI ? '<button type="button" class="btn" id="back">Back</button>' : state.profile ? '<button type="button" class="btn" id="later">Not now</button>' : ''}<button class="btn primary" style="flex:1">Next</button></div>
     </form>`;
   $('#go-code')?.addEventListener('click', () => {
     $('#code-note').innerHTML = `<form id="code-f" class="form" style="flex:1">${pasteField()}<p class="err" id="code-err"></p><button class="btn primary wide" hidden>Use this code</button></form>`;
@@ -2443,7 +2487,7 @@ function drawStep() {
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const code = parseCode(f.c.value);
       if (!code) { $('#code-err').textContent = 'That doesn\'t look like a group code.'; return; }
-      readInputs(); state.pendingJoin = code; try { localStorage.setItem('pendingJoin', code); localStorage.setItem('joinNow', code); } catch { /* none */ } drawStep();
+      readInputs(); state.pendingJoin = code; try { localStorage.setItem('pendingJoin', code); localStorage.removeItem('pendingTo'); } catch { /* none */ } renderSetup();
     });
   });
   view.querySelectorAll('.chip[data-k]').forEach((b) => b.addEventListener('click', () => {
@@ -2458,6 +2502,7 @@ function drawStep() {
   }
   if (st.custom === 'goal') bindGoalFields(view, draft.target, () => { readInputs(); drawStep(); });
   $('#back')?.addEventListener('click', () => { readInputs(); stepI--; drawStep(); });
+  $('#later')?.addEventListener('click', () => { draft = null; go('today'); });
   $('#go-signin')?.addEventListener('click', openSignin);
   $('#stepf').addEventListener('submit', (e) => {
     e.preventDefault(); readInputs();
@@ -2512,18 +2557,19 @@ function drawReview(dots) {
       const r = $('#ok-row'); r.classList.remove('shake'); void r.offsetWidth; r.classList.add('shake'); r.scrollIntoView({ behavior: 'smooth', block: 'center' }); fun.buzz(); return;
     }
     const btn = e.target.querySelector('.primary'); btn.disabled = true; btn.textContent = 'Starting…'; $('#err').textContent = '';
+    const was = state.profile, first = !was || was.lite; delete draft.lite;
     state.profile = { ...draft, agreedAt: Date.now(), consentSync: e.target.share?.checked ? (draft.consentSync || Date.now()) : null };
     try { localStorage.setItem('setupDraft', JSON.stringify(draft)); } catch { /* none */ }
     try { await db.put('kv', state.profile, 'profile'); }
     catch (er) {
-      state.profile = null; btn.disabled = false; btn.textContent = 'Start my plan';
+      state.profile = was; btn.disabled = false; btn.textContent = 'Start my plan';
       $('#err').textContent = `This phone couldn't save your plan (${er?.message || 'storage error'}). Please reload the page and tap Start again: your answers are kept. If you're in a private browsing tab, open the link in a normal Safari tab.`;
       return;
     }
     try { localStorage.removeItem('setupDraft'); } catch { /* none */ }
     sync.setProfile(state.profile); if (state.profile.consentSync) backfill();
     PROGRAM = state.plan = makePlan(state.profile);
-    if (!state.settings.startWeight) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
+    if (!state.settings.startWeight || (was && first)) { state.settings = { ...state.settings, startWeight: state.profile.weight, startDate: ymd() }; await db.put('kv', state.settings, 'settings'); }
     draft = null; stepI = 0; state.day = null; pastCache = null;
     if (account.enabled() && !(await account.get())) return drawCreateAccount(true);
     document.body.classList.remove('setup');
@@ -2592,13 +2638,14 @@ function openSettings() {
       <button class="btn primary wide">Save</button>
     </form>
     <h2>Your plan</h2>
-    ${state.profile ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
-    ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
+    ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
+    ${state.profile && !noPlan() ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
       <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p>` : ''}
-    ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(shown(state.profile.target.startWeight))} → ${esc(wt(state.profile.target.targetWeight))}` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
-    ${state.profile ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
-    <button class="btn wide" id="redo" style="margin-top:10px">Redo setup questions</button>
+    ${state.profile && !noPlan() ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(shown(state.profile.target.startWeight))} → ${esc(wt(state.profile.target.targetWeight))}` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
+    ${state.profile && !noPlan() ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
+    <button class="btn wide" id="redo" style="margin-top:10px">${noPlan() ? 'Make my plan' : 'Redo setup questions'}</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
       <p class="kv" id="syncst"></p>
