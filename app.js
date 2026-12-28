@@ -32,7 +32,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '65';
+export const APP_VERSION = '66';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1107,7 +1107,7 @@ function breakSheet() {
   const paint = () => { document.querySelectorAll('[data-brk]').forEach((b) => { const on = +b.dataset.brk === pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('#brk-when').textContent = pick ? `Starts today. Back on ${fmtDate(br.shift(until(), 1))}. You can come back sooner.` : 'Starts today. It ends with your next workout or walk.'; };
   document.querySelectorAll('[data-brk]').forEach((b) => b.addEventListener('click', () => { pick = +b.dataset.brk; paint(); })); paint();
-  $('#brk-go').addEventListener('click', async () => { await saveBreaks(br.add(state.settings.breaks, ymd(), until())); closeSheet(true); await renderToday(); scrollTo(0, 0); });
+  $('#brk-go').addEventListener('click', async () => { await saveBreaks(br.add(state.settings.breaks, ymd(), until())); closeSheet(true); go('today'); });
 }
 function bindBreak() {
   $('#brk-new')?.addEventListener('click', breakSheet);
@@ -1135,7 +1135,7 @@ async function heroHtml(mood, goalCard = '') {
   const recover = doneToday ? '<button class="btn wide rc-btn" id="hero-rec">🧊 Find recovery near me</button>' : '';
   return `${brk || back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
-    <p class="hero-r">Rest days never break your streak. <button class="linkish" id="brk-new">Need a longer break?</button></p></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
+    <p class="hero-r">Rest days never break your streak.</p><button class="btn small" id="brk-new">☕ Take a break</button></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
@@ -2886,6 +2886,7 @@ function openSettings() {
       <label>Start date<span class="field"><input name="startDate" type="date" value="${esc(s.startDate ?? '')}"></span></label>
       <button class="btn primary wide">Save</button>
     </form>
+    ${state.profile ? `<h2>Taking a break</h2><p class="kv">${br.current(state.settings.breaks) ? 'You\'re on a break. Your streak waits for you.' : 'Holiday, sick, or need a rest? Your streak waits for you.'}</p><button class="btn wide" id="set-break">${br.current(state.settings.breaks) ? 'I\'m back' : '☕ Take a break'}</button>` : ''}
     <h2>Your plan</h2>
     ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
     ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
@@ -2928,6 +2929,7 @@ function openSettings() {
   $('#inst')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; if (!e) return; e.prompt(); await e.userChoice.catch(() => null); closeSheet(true); });
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
+  $('#set-break')?.addEventListener('click', async () => { if (!br.current(state.settings.breaks)) return breakSheet(); await saveBreaks(br.end(state.settings.breaks)); state.day = null; closeSheet(true); go('today'); });
   $('#set-focus')?.addEventListener('click', focusSheet);
   $('#set-own')?.addEventListener('change', async (e) => {
     const on = e.target.checked; await setOwnCoach(on, true); if (state.tab === 'today') renderToday();
