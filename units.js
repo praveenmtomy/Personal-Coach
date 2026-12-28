@@ -14,3 +14,8 @@ export const toKg = (v) => { const x = n(v); return x == null ? null : current =
 // button steps in the unit shown: gym weights and body weight
 export const liftStep = (big = false) => (current === 'lb' ? (big ? 10 : 5) : big ? 5 : 2.5);
 export const bodyStep = () => (current === 'lb' ? 0.2 : 0.1);
+// Pounds for people in the US, kg for everyone else. The language alone isn't enough: many phones elsewhere are set to US English.
+export function guessUnit(lang = navigator.language, zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  const us = /^(America\/(New_York|Detroit|Chicago|Denver|Boise|Phoenix|Los_Angeles|Anchorage|Juneau|Sitka|Metlakatla|Yakutat|Nome|Adak|Menominee|(Indiana|Kentucky|North_Dakota)\/.+)|Pacific\/Honolulu|US\/.+)$/;
+  return us.test(zone || '') && /-US\b/i.test(lang || '') ? 'lb' : 'kg';
+}
