@@ -5,6 +5,9 @@ import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, area
 import * as sync from './sync.js';
 import * as account from './account.js';
 import * as fun from './fun.js';
+import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
+import * as voice from './voice.js';
+import { unit, shown, toKg, liftStep, bodyStep } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -17,8 +20,13 @@ const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new
 const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
+// A weight to enter. Give it kg; it shows the person's unit. Read it back with toKg(input.value).
+function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) {
+  const s = (kg) => (kg == null || kg === '' ? undefined : shown(kg));
+  return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
+}
 const view = $('#view');
-export const APP_VERSION = '48';
+export const APP_VERSION = '49';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -167,12 +175,17 @@ async function renderToday() {
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
   view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
-  view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); saveSession(); renderToday(); }));
+  view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); state.setAt = null; saveSession(); renderToday(); }));
   view.querySelectorAll('[data-exnote]').forEach((t) => t.addEventListener('change', () => { (state.session.exNotes ??= {})[t.dataset.exnote] = t.value.trim(); saveSession(); }));
-  view.querySelectorAll('.set input').forEach((i) => i.addEventListener('change', () => { setLog(i.dataset.ex)[i.dataset.i][i.dataset.k] = i.value; saveSession(); }));
-  view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
-    const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; if (s.done) fun.buzz(); saveSession(); renderToday();
+  view.querySelectorAll('.setnow [data-num]').forEach((i) => i.addEventListener('change', () => { setLog(i.dataset.ex)[i.dataset.i][i.dataset.k] = setVal(i); saveSession(); }));
+  view.querySelectorAll('[data-setat]').forEach((b) => b.addEventListener('click', () => { state.setAt = { id: b.dataset.ex, i: +b.dataset.setat }; renderToday(); }));
+  view.querySelectorAll('[data-setdone]').forEach((b) => b.addEventListener('click', () => {
+    const s = setLog(b.dataset.ex)[b.dataset.setdone]; s.done = !s.done; state.setAt = null;
+    // what is on screen is what gets saved, even if nothing was changed
+    if (s.done) { view.querySelectorAll('.setnow [data-num]').forEach((i) => { s[i.dataset.k] = setVal(i); }); fun.buzz(); }
+    saveSession(); renderToday();
   }));
+  view.querySelectorAll('[data-feel]').forEach((b) => b.addEventListener('click', () => { const f = (state.session.feel ??= {}), k = b.dataset.ex; f[k] = f[k] === b.dataset.feel ? undefined : b.dataset.feel; saveSession(); renderToday(); }));
   $('#daymap')?.addEventListener('click', () => daySheet(PROGRAM.days[state.day]));
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
@@ -260,6 +273,28 @@ function focusSheet() {
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; closeSheet(true); toast('Plan updated'); go(state.tab);
   });
 }
+// what each set starts from: typed or tapped already, the set before it, then last time's numbers
+function setStart(it, sets, i, sg) {
+  const prev = sets.slice(0, i).reverse().find((x) => x.done || x.kg !== '' || x.reps !== '');
+  return { kg: num(sets[i].kg) ?? num(prev?.kg) ?? sg?.kg ?? 0, reps: num(sets[i].reps) ?? num(prev?.reps) ?? it.reps };
+}
+const setTxt = (it, s) => [bwOnly(it.id) || !num(s.kg) ? '' : `${esc(s.kg)} kg`, `${esc(s.reps || '?')}${it.unit === 'reps' ? '' : ' ' + it.unit}`].filter(Boolean).join(' × ');
+const setVal = (i) => (i.dataset.k === 'kg' ? toKg(i.value) ?? '' : i.value);
+const FEEL = [['easy', 'Too easy'], ['right', 'Just right'], ['heavy', 'Too heavy']];
+function setsHtml(it, sets, sg, unitLabel) {
+  const next = sets.findIndex((s) => !s.done), at = state.setAt?.id === it.id && sets[state.setAt.i] ? state.setAt.i : next;
+  const pills = `<div class="spills">${sets.map((s, i) => `<button type="button" class="spill ${s.done ? 'done' : ''} ${i === at ? 'now' : ''}" data-setat="${i}" data-ex="${it.id}" aria-pressed="${i === at}"><b>Set ${i + 1}</b><span>${s.done ? '✓ ' + setTxt(it, s) : i === next ? 'now' : 'next'}</span></button>`).join('')}</div>`;
+  if (at < 0) {
+    const feel = state.session.feel?.[it.id], kg = Math.max(...sets.map((s) => num(s.kg) || 0)), st = STEP(it.id);
+    return `${pills}${bwOnly(it.id) || !kg ? '' : `<div class="feel"><p class="lbl">How did the weight feel?</p><div class="tchips">${FEEL.map(([k, l]) => `<button type="button" class="chip ${feel === k ? 'on' : ''}" aria-pressed="${feel === k}" data-feel="${k}" data-ex="${it.id}">${l}</button>`).join('')}</div>
+      <p class="kv small">${feel === 'easy' ? `Next time we'll suggest ${kg + st} kg.` : feel === 'heavy' ? (kg > st ? `Next time we'll suggest ${kg - st} kg.` : 'Next time, go without weight.') : feel === 'right' ? 'Good. You move up once every set is clean.' : 'One tap. It sets your weight for next time.'}</p></div>`}`;
+  }
+  const v = setStart(it, sets, at, sg), rs = { reps: 1, sec: 5, m: 5, min: 1 }[it.unit] || 1;
+  return `${pills}<div class="setnow">
+    ${bwOnly(it.id) ? '' : weightField({ label: 'Weight', val: v.kg, min: 0, max: 400, by: unit() === 'lb' ? liftStep() : 1, lo: Math.max(0, v.kg - 15), hi: v.kg ? v.kg + 15 : 60, attrs: `data-ex="${it.id}" data-i="${at}" data-k="kg"` })}
+    ${numField({ label: { reps: 'Reps', sec: 'Seconds', m: 'Metres', min: 'Minutes' }[it.unit] || 'Reps', val: v.reps, unit: unitLabel, min: 0, max: 600, step: rs, attrs: `data-ex="${it.id}" data-i="${at}" data-k="reps"` })}
+    <button class="btn ${sets[at].done ? '' : 'primary'} wide setbtn2" data-setdone="${at}" data-ex="${it.id}">${sets[at].done ? `Set ${at + 1} isn't done` : `Set ${at + 1} done`}</button></div>`;
+}
 function exCard(it) {
   const ex = EXERCISES[it.id], log = state.session.log[it.id] || [], sg = suggest(it);
   const done = log.length && log.filter((s) => s.done).length >= it.sets;
@@ -277,16 +312,11 @@ function exCard(it) {
       ${exMapHtml(it.id)}
       <ul class="cues">${ex.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
-      ${sets.map((s, i) => `<div class="set ${bwOnly(it.id) ? 'bw' : ''}">
-        <span class="n">${i + 1}</span>
-        ${bwOnly(it.id) ? '' : `<label class="field"><input inputmode="decimal" data-ex="${it.id}" data-i="${i}" data-k="kg" value="${esc(s.kg)}" placeholder="${sg?.kg ?? 0}" aria-label="Set ${i + 1} weight"><span>kg</span></label>`}
-        <label class="field"><input inputmode="numeric" data-ex="${it.id}" data-i="${i}" data-k="reps" value="${esc(s.reps)}" placeholder="${it.reps}" aria-label="Set ${i + 1} ${unitLabel}"><span>${unitLabel}</span></label>
-        <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
-      </div>`).join('')}
+      ${setsHtml(it, sets, sg, unitLabel)}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
       <button class="btn" data-addset="${it.id}">+ Set</button>${PROGRAM.beginner || !state.day || !PROGRAM.days[state.day] ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
       ${it.swapped ? `<p class="kv">Swapped in for ${esc(EXERCISES[it.swapped]?.name || '')}.</p>` : ''}
-      <textarea class="ta" data-exnote="${it.id}" rows="2" placeholder="Note for this exercise: seat height, weight to try next time, how it felt…" aria-label="Exercise note">${esc(state.session.exNotes?.[it.id] || '')}</textarea>
+      <details class="notes exn" ${state.session.exNotes?.[it.id] ? 'open' : ''}><summary>📝 Note for next time <small>tap to add</small></summary>${noteField({ val: state.session.exNotes?.[it.id], groups: NOTE.exercise, attrs: `data-exnote="${it.id}"`, ph: 'e.g. seat height 4', mic: voice.micBtn(), label: 'Exercise note' })}</details>
     </div>` : ''}
   </article>`;
 }
@@ -294,14 +324,12 @@ function openFinish() {
   const s = state.session;
   sheet(`<div class="sheet-head"><h2>How was it?</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="fin">
-      <label>Any pain or discomfort right now (0 to 10): <output id="painv">${s.pain ?? 0}</output>
-        <input type="range" min="0" max="10" step="1" name="pain" value="${s.pain ?? 0}"></label>
+      <div><p class="lbl">Any pain or discomfort right now?</p><p class="kv small" style="margin:0 0 6px">0 is none, 10 is the worst.</p>${pickField({ name: 'pain', label: 'Pain from 0 to 10', val: s.pain ?? 0, opts: [...Array(11).keys()], own: '' })}</div>
       <p class="kv">Up to 3 that settles by tomorrow morning is OK. Sharper pain, pain that builds during a set or spreads down a leg: stop that move and check with your doctor or physio.</p>
-      <label>Notes<textarea name="notes" rows="3" style="border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px">${esc(s.notes)}</textarea></label>
+      ${noteField({ name: 'notes', val: s.notes, groups: NOTE.workout, mic: voice.micBtn(), label: 'Workout note' })}
       <button class="btn primary wide">Save session</button>
     </form>`);
-  const f = $('#fin');
-  f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
+  const f = $('#fin'); f.querySelector('.tpick').classList.add('pain');
   f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
     s.plan = PROGRAM.days[s.day]?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
     await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
@@ -342,7 +370,7 @@ async function loadPast() {
 function lastTime(id) {
   for (const s of pastCache?.ss || []) {
     const sets = (s.log?.[id] || []).filter((t) => t.done || t.kg || t.reps);
-    if (sets.length) return { date: s.date, sets };
+    if (sets.length) return { date: s.date, sets, feel: s.feel?.[id] };
   }
   return null;
 }
@@ -358,6 +386,8 @@ function suggest(it) {
   }
   const lastTxt = last.sets.map((t) => `${t.kg || 0}×${t.reps || '?'}`).join(', ');
   if (form != null && form < 70) return { lastTxt, kg: top || null, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
+  if (last.feel === 'heavy' && top) { const kg = Math.max(0, top - STEP(it.id)); return { lastTxt, kg: kg || null, why: kg ? `It felt heavy: try ${kg} kg` : 'It felt heavy: go without weight' }; }
+  if (last.feel === 'easy' && top) return { lastTxt, kg: top + STEP(it.id), why: `It felt easy: try ${top + STEP(it.id)} kg` };
   if (!allClean) return { lastTxt, kg: top || null, why: `Same again: hit ${it.reps} clean reps on every set` };
   if (it.unit !== 'reps') return { lastTxt, kg: top ? top + STEP(it.id) : null, why: top ? `Try ${top + STEP(it.id)} kg` : 'Go a little further or heavier' };
   if (!top) return { lastTxt, kg: null, why: `All clean: aim for ${it.reps + 2} reps` };
@@ -575,27 +605,29 @@ function weightChart(pts, target, pr) {
     ${pts.map((q, i) => `<g data-pt-i="${i}"><circle class="hit" cx="${X(q.date)}" cy="${Y(q.kg)}" r="12"/><circle cx="${X(q.date)}" cy="${Y(q.kg)}" r="4"/></g>`).join('')}
     ${months.map((q) => `<text x="${X(q.date)}" y="${H - 6}" text-anchor="middle">${dateName(q.date, { month: 'short' })}</text>`).join('')}</svg>`;
 }
-// after(): what to redraw once the weight is saved
-async function weighSheet(after) {
-  const last = (await latestWeight())?.weight ?? num(state.profile.weight) ?? 70; let kg = last;
-  sheet(`<div class="sheet-head"><h2>Weigh in</h2><button class="btn small" data-close>Close</button></div>
-    <p class="kv">Starts at your last weight. Tap or slide to change it.</p>
-    <div class="yr-step"><button class="yr-pm" data-w="-0.1" aria-label="Weight down">−</button><p><b id="yw">${last.toFixed(1)}</b> kg</p><button class="yr-pm" data-w="0.1" aria-label="Weight up">+</button></div>
-    <input type="range" id="yws" min="${r1(last - 5)}" max="${r1(last + 5)}" step="0.1" value="${last}" aria-label="Weight in kilograms"><p class="kv yr-hint" id="ywd">Same as last time</p>
-    <button class="btn primary wide" id="yw-save">Save</button><p class="kv yr-hint" style="margin-top:12px">Your groups never see your weight.</p>`);
-  const show = (v) => { kg = r1(v); const d = r1(kg - last); $('#yw').textContent = kg.toFixed(1); $('#yws').value = kg; $('#ywd').textContent = d ? `${d < 0 ? 'Down' : 'Up'} ${Math.abs(d)} kg from last time` : 'Same as last time'; };
-  document.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => show(kg + +b.dataset.w)));
-  $('#yws').addEventListener('input', (e) => show(+e.target.value));
-  $('#yw-save').addEventListener('click', async () => {
-    const old = (await db.get('body', ymd()).catch(() => null)) || {}, rec = { ...old, date: ymd(), weight: kg }; await db.put('body', rec); sync.body(rec);
-    closeSheet(true); toast('Weight saved ✓'); after?.();
-  });
-}
-
 /* ---------- Progress ---------- */
 async function badgesHtml() {
   const { have } = await fun.checkBadges(await myStats());
   return `<h2>Badges</h2><div class="badges">${fun.BADGES.map(([id, e, n, d]) => `<div class="badge ${have[id] ? '' : 'locked'}" title="${esc(d)}"><span>${e}</span><b>${esc(n)}</b><small>${esc(d)}</small></div>`).join('')}</div>`;
+}
+// Weigh-in without a keyboard: starts at the last numbers. Waist is only saved when it was measured.
+async function weighSheet(after) {
+  const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date)), d = ymd(), today = rows.find((x) => x.date === d) || {};
+  const last = (k) => rows.filter((x) => x[k] != null && x.date < d).at(-1)?.[k], lw = last('weight'), lc = last('waist');
+  const w = today.weight ?? lw ?? num(state.profile?.weight), c = today.waist ?? lc;
+  const waist = () => numField({ name: 'waist', label: 'Waist', note: 'at the belly button, relaxed', val: today.waist ?? lc, unit: 'cm', min: 40, max: 200, step: 0.5, lo: c ? c - 8 : 60, hi: c ? c + 8 : 140, base: lc });
+  sheet(`<div class="sheet-head"><h2>Weigh in</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="wf"><p class="kv" style="margin:0">Slide, or tap − and +. Hold to go faster.</p>
+      ${weightField({ name: 'weight', label: 'Weight', val: w, min: 30, max: 350, step: 0.1, by: bodyStep(), lo: w ? w - 4 : 40, hi: w ? w + 4 : 160, base: lw })}
+      <div id="wst">${today.waist != null ? waist() : '<button type="button" class="btn wide" id="wadd">＋ Add my waist (once a week)</button>'}</div>
+      <p class="err" id="w-err"></p><button class="btn primary wide">Save</button><p class="kv small" style="margin:0;text-align:center">Your groups never see your weight.</p></form>`);
+  $('#wadd')?.addEventListener('click', () => { $('#wst').innerHTML = waist(); });
+  $('#wf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, weight = toKg(f.weight.value), wst = num(f.waist?.value);
+    if (weight == null && wst == null) { $('#w-err').textContent = 'Slide to set your weight first.'; return; }
+    const rec = { date: d, weight, waist: wst }; await db.put('body', rec); sync.body(rec);
+    closeSheet(true); toast('Saved'); after?.();
+  });
 }
 async function renderProgress() {
   const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date));
@@ -612,15 +644,8 @@ async function renderProgress() {
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
   view.innerHTML = `${await yearCard()}${ci}${await badgesHtml()}
-    <form class="form note" id="logf">
-      <strong>Log for ${esc(fmtDate(ymd()))}</strong>
-      <div class="row" style="flex-wrap:nowrap">
-        <label class="field" style="flex:1"><input name="weight" inputmode="decimal" placeholder="Weight" value="${today.weight ?? ''}" aria-label="Morning weight"><span>kg</span></label>
-        <label class="field" style="flex:1"><input name="waist" inputmode="decimal" placeholder="Waist" value="${today.waist ?? ''}" aria-label="Waist at navel"><span>cm</span></label>
-      </div>
-      <button class="btn primary">Save</button>
-      <span class="kv" style="margin:0">Weigh each morning after the toilet, before food. Waist at the belly button, relaxed, once a week.</span>
-    </form>
+    <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(today.weight) + ' kg' : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
+      <button class="btn ${today.weight != null ? '' : 'primary'}" id="weigh">${today.weight != null || today.waist != null ? 'Change' : 'Log it'}</button></div>
     <div class="stats">
       <div class="stat"><div class="l">7-day average</div><div class="v">${avg7 ? r1(avg7) + ' kg' : '–'}</div>
         <div class="d ${lost > 0 ? 'down' : lost < 0 ? 'up' : ''}">${lost != null ? (lost >= 0 ? '−' : '+') + r1(Math.abs(lost)) + ' kg since start' : 'Log a few mornings'}</div></div>
@@ -641,14 +666,8 @@ async function renderProgress() {
       : '<p class="empty">No entries yet.</p>'}`;
   $('#go-set')?.addEventListener('click', openSettings);
   $('#ci-run')?.addEventListener('click', openCheckin);
+  $('#weigh').addEventListener('click', () => weighSheet(() => { if (state.tab === 'progress') renderProgress(); }));
   $('#year-open').addEventListener('click', () => { renderYear(); scrollTo(0, 0); });
-  $('#logf').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target, w = num(f.weight.value), c = num(f.waist.value);
-    if (w == null && c == null) return;
-    const rec = { date: ymd(), weight: w, waist: c }; await db.put('body', rec); sync.body(rec);
-    renderProgress();
-  });
   view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await db.del('body', b.dataset.del); renderProgress(); }));
   drawChart($('#chart'), ws, g1, g2);
 }
@@ -751,33 +770,23 @@ async function renderDay(d, x) {
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
     ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>
-      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><button class="btn small" data-xdel="${i}" aria-label="Remove">Remove</button></div>`).join('')}
+      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>`).join('')}
     ${sess}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
     <h3 class="h3">Add a walk or sport</h3>
-    <form class="form xform" id="xf">
-      <div class="row" style="flex-wrap:nowrap"><select name="what" aria-label="Activity" style="flex:1">${ACTIVITIES.map((a) => `<option>${a}</option>`).join('')}</select>
-      <label class="field" style="width:120px"><input name="mins" inputmode="numeric" placeholder="30" aria-label="Minutes"><span>min</span></label></div>
-      <label class="field"><input name="note" placeholder="Details, e.g. 5 km easy, felt good" aria-label="Activity details"></label>
-      <button class="btn">Add it</button>
-    </form>
+    <p class="kv" style="margin:0 0 8px">Tap what you did.</p><div class="tchips">${ACTIVITIES.map((a) => `<button type="button" class="chip" data-addact="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <details class="notes" ${dayRec.note || wk.note ? 'open' : ''}><summary>Notes</summary>
-    <h3 class="h3">Day note</h3>
-    <textarea class="ta" id="dnote" rows="3" placeholder="How did today go? Sleep, energy, food, pain…">${esc(dayRec.note)}</textarea>
-    <h3 class="h3">Note for the week of ${esc(fmtDate(weekKey(d)))}</h3>
-    <textarea class="ta" id="wnote" rows="3" placeholder="Wins, what to change next week…">${esc(wk.note)}</textarea></details>
+    <h3 class="h3">This day</h3>${noteField({ val: dayRec.note, groups: NOTE.day, attrs: 'id="dnote"', mic: voice.micBtn(), label: 'Day note' })}
+    <h3 class="h3">The week of ${esc(fmtDate(weekKey(d)))}</h3>${noteField({ val: wk.note, groups: NOTE.week, attrs: 'id="wnote"', mic: voice.micBtn(), label: 'Week note' })}</details>
     <p class="kv" id="saved" aria-live="polite"></p>`;
   const saveDay = async () => { await db.put('kv', dayRec, dayKey(d)); sync.day(dayRec); };
   const flash = () => { const s = $('#saved'); if (s) { s.textContent = 'Saved'; setTimeout(() => { if (s.isConnected) s.textContent = ''; }, 1500); } };
   $('#dnote').addEventListener('change', async (e) => { dayRec.note = e.target.value; await saveDay(); flash(); });
   $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); sync.week(wk); flash(); });
-  $('#xf').addEventListener('submit', async (e) => {
-    e.preventDefault(); const f = e.target;
-    const dflt = (QUICK.find((q) => q[1] === f.what.value) || [0, 0, 30])[2];
-    dayRec.extra.push({ what: f.what.value, mins: num(f.mins.value) || dflt, note: f.note.value.trim(), ...(f.what.value === 'My workout' ? { pt: 1 } : {}) }); await saveDay(); renderHistory();
-  });
+  view.querySelectorAll('[data-addact]').forEach((b) => b.addEventListener('click', () => (b.dataset.addact === 'My workout' ? ptSheet(d) : activitySheet(d, null, b.dataset.addact))));
+  view.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => activitySheet(d, +b.dataset.aedit)));
   view.querySelectorAll('[data-xedit]').forEach((b) => b.addEventListener('click', () => ptSheet(d, +b.dataset.xedit)));
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
@@ -871,11 +880,36 @@ async function quickLog(i) {
   rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
   await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
   const idx = rec.extra.length - 1;
-  toast(`${e} ${what} logged · ${mins} min`, [['Change', async () => {
-    const v = prompt('Minutes', String(mins)); const n = Math.round(+v);
-    if (n > 0 && n < 600) { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra[idx].mins = n; await db.put('kv', r, dayKey(d)); sync.day(r); } }
-  }], ['Undo', async () => { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); renderToday(); } }]]);
+  toast(`${e} ${what} logged · ${mins} min`, [['Add details', () => activitySheet(d, idx)], ['Undo', async () => { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); renderToday(); } }]]);
   badgeCheckQuiet(); renderToday();
+}
+// what people usually want to write down, as taps
+const NOTE = {
+  exercise: [{ label: 'Next time', opts: ['Go heavier', 'Go lighter', 'Same again', 'Check my form'] }],
+  workout: [{ label: 'Anything to remember?', hint: 'tap any', opts: ['Felt strong', 'Tired', 'Slept badly', 'Too easy', 'Too hard', 'Short on time'] }],
+  own: [{ label: 'Anything to remember?', hint: 'optional', opts: ['Felt strong', 'Tired', 'New personal best', 'Something is sore', 'Short on time'] }],
+  day: [{ label: 'How was it?', opts: ['Slept well', 'Slept badly', 'Lots of energy', 'Low energy', 'Ate well', 'Sore'] }],
+  week: [{ label: 'How did it go?', opts: ['Good week', 'Busy week', 'Hard week', 'Moved more', 'Need more sleep', 'Do more next week'] }],
+};
+const MINS = [10, 20, 30, 45, 60, 90];
+const minsField = (v) => { const list = MINS.includes(+v) || !v ? MINS : [...MINS, +v].sort((a, b) => a - b); return `<div class="mins"><p class="lbl">How long?</p>${pickField({ name: 'mins', label: 'How long', val: v || '', opts: list.map((m) => [m, `${m} min`]), own: '' })}</div>`; };
+const FAR = { Walk: ['1 km', '2 km', '3 km', '5 km', '8 km', '10 km'], Run: ['3 km', '5 km', '8 km', '10 km', '15 km', '21 km'], Bike: ['5 km', '10 km', '20 km', '30 km', '50 km'], Swim: ['500 m', '1 km', '1.5 km', '2 km'] };
+// add or change a walk, sport or class: minutes, distance and how it felt, all by tapping
+async function activitySheet(date, at, what) {
+  const load = async () => (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
+  const old = at == null ? null : (await load()).extra?.[at]; if (at != null && !old) return;
+  what = old?.what || what; const q = QUICK.find((x) => x[1] === what);
+  const groups = [...(FAR[what] ? [{ label: 'How far?', hint: 'optional', opts: FAR[what], one: 1 }] : []), { label: 'How was it?', hint: 'tap any', opts: ['Felt good', 'Easy', 'Hard work', 'With family', 'With friends'] }];
+  sheet(`<div class="sheet-head"><h2>${q ? q[0] + ' ' : ''}${esc(what)}</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="acts">${minsField(old?.mins || q?.[2] || 30)}
+      ${noteField({ name: 'note', val: old?.note, groups, mic: voice.micBtn(), label: 'Activity note' })}
+      <button class="btn primary wide">Save</button></form>`);
+  $('#acts').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, rec = await load(), item = { ...old, what, mins: num(f.mins.value) || 30, note: f.note.value.trim() };
+    rec.extra = [...(rec.extra || [])]; if (old) rec.extra[at] = item; else rec.extra.push(item);
+    await db.put('kv', rec, dayKey(date)); sync.day(rec); closeSheet(true); fun.buzz();
+    if (!old) badgeCheckQuiet(); toast(old ? 'Saved' : `${what} logged`); go(state.tab);
+  });
 }
 let toastT = 0;
 function toast(text, actions = []) {
@@ -939,11 +973,12 @@ function avatarSheet() {
 
 /* ---------- Post-workout photo, for the groups you pick ---------- */
 async function photoSheet() {
-  const groups = await myGroups(), tags = await groupTags(); let img = '';
+  const groups = await myGroups(), tags = await groupTags(); let img = '', cap = '', shown = false;
   const draw = () => {
+    if (shown) cap = $('#phf')?.cap?.value ?? cap; shown = true;
     sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
       ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="user" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
-      <form class="form" id="phf"><label>Caption (optional)<span class="field"><input name="cap" maxlength="120" placeholder="e.g. Leg day done!"></span></label>
+      <form class="form" id="phf"><div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>
       <p class="lbl">Share with</p>${groups.length > 1 ? '<label class="check"><input type="checkbox" id="ph-all" checked> <span><b>All my groups</b></span></label>' : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days. <a href="#" data-privacy>Privacy</a></p>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
@@ -983,13 +1018,18 @@ function goalFields(t, w) {
   const k = t.kind || '';
   const ideas = GOAL_IDEAS[k] || [];
   return `<fieldset class="pick"><legend>What's your main goal?</legend><div class="row">${GOAL_KINDS.map(([v, l]) => `<button type="button" class="chip ${k === v ? 'on' : ''}" data-gk="${v}" aria-pressed="${k === v}">${esc(l)}</button>`).join('')}</div></fieldset>
-    ${k === 'weight' ? `<label>Target weight<span class="field"><input name="gw" inputmode="decimal" value="${esc(t.targetWeight ?? '')}" placeholder="${w ? r1(w * 0.9) : ''}"><span>kg</span></span></label>
+    ${k === 'weight' ? `${weightField({ name: 'gw', label: 'Target weight', val: num(t.targetWeight), min: 35, max: 300, lo: w ? Math.max(35, Math.round(w * 0.7)) : 45, hi: w ? Math.max(36, Math.floor(w)) : 120, start: w ? Math.round(w * 0.95) : undefined, base: w || undefined, baseWord: 'today' })}
       <p class="kv small">${w ? `A first goal of 5 to 10% down (${r1(w * 0.95)} to ${r1(w * 0.9)} kg) makes a real difference. ` : ''}A healthy pace is 0.5 to 1% of your weight a week.</p>`
-    : k ? `<label>Your target<span class="field"><input name="gtext" maxlength="80" value="${esc(t.targetText ?? '')}" placeholder="${esc(ideas[0] || '')}"></span></label>
-      <div class="hf-picks">${ideas.map((x) => `<button type="button" class="chip" data-gidea="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
-    ${k ? `<label>By when (optional)<span class="field"><input name="gdate" type="date" value="${esc(t.date ?? '')}" min="${ymd()}"></span></label>
-      <p class="kv small">Leave it blank and we'll pick a realistic date.</p>
-      <label>Why does this matter to you? (optional)<span class="field"><input name="gwhy" maxlength="80" value="${esc(t.why ?? '')}" placeholder="e.g. keep up with my kids"></span></label>` : ''}`;
+    : k ? `<div><p class="lbl">Your target</p>${pickField({ name: 'gtext', label: 'Your target', val: t.targetText, opts: ideas, own: 'Something else', ph: 'e.g. ' + (ideas[0] || '') })}</div>` : ''}
+    ${k ? `${whenField(t.date)}
+      <div><p class="lbl">Why does it matter to you? <small>optional</small></p>${pickField({ name: 'gwhy', label: 'Why it matters', val: t.why, opts: ['Keep up with my kids', 'More energy', 'Feel stronger', 'Better health', 'A special event'], own: 'Something else', optional: true })}</div>` : ''}`;
+}
+// by when: tap a length of time, let us pick, or open the date picker
+const inMonths = (n) => { const d = new Date(); d.setMonth(d.getMonth() + n); return ymd(d); };
+function whenField(date = '') {
+  const opts = [['', 'Pick for me'], [inMonths(2), '2 months'], [inMonths(3), '3 months'], [inMonths(6), '6 months']], own = date && !opts.some(([v]) => v === date);
+  return `<div class="when"><p class="lbl">By when?</p><div class="tchips">${opts.map(([v, l]) => `<button type="button" class="chip ${!own && v === (date || '') ? 'on' : ''}" aria-pressed="${!own && v === (date || '')}" data-when="${v}">${l}</button>`).join('')}<button type="button" class="chip ${own ? 'on' : ''}" aria-pressed="${!!own}" data-when="own">${own ? esc(fmtDate(date)) : 'Pick a date'}</button></div>
+    <span class="field" ${own ? '' : 'hidden'}><input name="gdate" type="date" value="${esc(date || '')}" min="${ymd()}" aria-label="Goal date"></span></div>`;
 }
 // reads the goal fields; returns { target } or { err }
 function readGoal(form, t, w) {
@@ -997,21 +1037,25 @@ function readGoal(form, t, w) {
   const date = form.gdate?.value || '', why = (form.gwhy?.value || '').trim().slice(0, 80);
   const out = { kind: k, why, startDate: t.startDate || ymd(), startWeight: t.startWeight || w || null };
   if (k === 'weight') {
-    const gw = num(form.gw?.value); if (!(gw >= 35 && gw <= 300)) return { err: 'Add your target weight in kg.' };
+    const gw = toKg(form.gw?.value); if (!(gw >= 35 && gw <= 300)) return { err: 'Slide to set your target weight.' };
     const from = out.startWeight || w; if (!from) return { err: 'Add your weight today first.' };
     if (gw >= from) return { err: 'Your target is above your weight today. Pick "Get stronger" if you want to build muscle.' };
     const pace = date ? (from - gw) / from / Math.max(1, (parseYmd(date) - parseYmd(ymd())) / 6048e5) : 0;
     if (pace > 0.01) return { err: `That's faster than 1% a week. Try ${fmtDate(weightDate(from, gw))} or later.` };
     Object.assign(out, { targetWeight: gw, date: date || weightDate(from, gw) });
   } else {
-    const text = (form.gtext?.value || '').trim().slice(0, 80); if (!text) return { err: 'Add your target, or tap one of the ideas.' };
+    const text = (form.gtext?.value || '').trim().slice(0, 80); if (!text) return { err: 'Tap a target, or add your own.' };
     Object.assign(out, { targetText: text, date: date || addDays(ymd(), 84) });
   }
   return { target: out };
 }
 function bindGoalFields(root, t, redraw) {
   root.querySelectorAll('[data-gk]').forEach((b) => b.addEventListener('click', () => { t.kind = b.dataset.gk; redraw(); }));
-  root.querySelectorAll('[data-gidea]').forEach((b) => b.addEventListener('click', () => { const i = root.querySelector('[name=gtext]'); if (i) i.value = b.dataset.gidea; }));
+  root.querySelectorAll('[data-when]').forEach((b) => b.addEventListener('click', () => {
+    const box = b.closest('.when'), i = box.querySelector('input'), own = b.dataset.when === 'own';
+    box.querySelectorAll('[data-when]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    if (!own) i.value = b.dataset.when; i.parentElement.hidden = !own; if (own) try { i.showPicker?.(); } catch { /* tap the field instead */ }
+  }));
 }
 async function saveGoal(target) {
   state.profile = { ...state.profile, target, goal: goalToPlan(target.kind), goalReached: null };
@@ -1021,7 +1065,7 @@ async function goalSheet(after) {
   const lw = await latestWeight(), w = lw?.weight || state.profile.weight;
   const t = { ...(state.profile.target || {}), kind: state.profile.target?.kind || (state.profile.goal === 'fat' ? 'weight' : state.profile.goal) };
   const draw = () => {
-    const keep = $('#goalf') ? { gw: $('#goalf').gw?.value, gtext: $('#goalf').gtext?.value, gdate: $('#goalf').gdate?.value, gwhy: $('#goalf').gwhy?.value } : {};
+    const keep = $('#goalf') ? { gw: $('#goalf').gw ? toKg($('#goalf').gw.value) ?? undefined : undefined, gtext: $('#goalf').gtext?.value, gdate: $('#goalf').gdate?.value, gwhy: $('#goalf').gwhy?.value } : {};
     sheet(`<div class="sheet-head"><h2>Your goal</h2><button class="btn small" data-close>Close</button></div>
       <p class="kv">A clear target keeps you going. It stays on your phone: groups never see it.</p>
       <form class="form" id="goalf">${goalFields({ ...t, targetWeight: keep.gw ?? t.targetWeight, targetText: keep.gtext ?? t.targetText, date: keep.gdate ?? t.date, why: keep.gwhy ?? t.why }, w)}
@@ -1099,9 +1143,9 @@ async function ptSheet(date = ymd(), at = null) {
     <form class="form" id="ptf">
       <p class="kv" style="margin:0">Tap the body or the names. Pick as many as you like.</p><div id="bmp"></div>
       <div class="pick-row bm-chips">${PT_KINDS.map((k) => `<button type="button" class="chip ${kinds.has(k) ? 'on' : ''}" aria-pressed="${kinds.has(k)}" data-ptk="${k}">${k}</button>`).join('')}</div>
-      <label>How long<span class="field"><input name="mins" inputmode="numeric" value="${esc(old?.mins || 60)}" aria-label="Minutes"><span>min</span></span></label>
+      ${minsField(old?.mins || 60)}
       <p class="lbl">How hard was it?</p><div class="pick-row">${PT_EFFORT.map(([l, e]) => `<button type="button" class="chip ${effort === l ? 'on' : ''}" data-pte="${l}">${e} ${l}</button>`).join('')}</div>
-      <label>Note for yourself (optional)<span class="field"><input name="note" maxlength="200" value="${esc(old?.note || '')}" placeholder="e.g. New deadlift PB, sore shoulder"></span></label>
+      ${noteField({ name: 'note', val: old?.note, groups: NOTE.own, max: 200, mic: voice.micBtn(), label: 'Note for yourself' })}
       <p class="kv small">Your group sees that you worked out and which areas. Effort and notes stay on your phone.</p>
       ${ownCoach() || old ? '' : '<label class="check"><input type="checkbox" name="own"> <span>I do my own workouts. Hide the app\'s plan.</span></label>'}
       <button class="btn primary wide">${old ? 'Save changes' : 'Save workout'}</button></form>`);
@@ -1122,10 +1166,11 @@ async function ptSheet(date = ymd(), at = null) {
   });
 }
 async function ptShareSheet(item) {
+  const said = [`Done my workout today${item.focus ? ': ' + item.focus.toLowerCase() : ''} 💪`, 'Workout done. Who\'s next? 😄', 'That was a tough one, but I did it!'];
   const groups = await myGroups(), tags = await groupTags();
   sheet(`<div class="sheet-head"><h2>💪 Session logged</h2><button class="btn small" data-close>Close</button></div>
     <p>It counts for your week and your groups can high-five you. Want to tell them how it went?</p>
-    <form class="form" id="ptsh"><label>Message<span class="field"><input name="m" maxlength="200" value="Done my workout today${item.focus ? ': ' + esc(item.focus.toLowerCase()) : ''} 💪"></span></label>
+    <form class="form" id="ptsh">${pickField({ name: 'm', label: 'Message', val: said[0], opts: said, own: 'Write my own', max: 200 })}
     <p class="lbl">Send to the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
     <p class="err" id="ptsh-err"></p><button class="btn primary wide">Send</button>
     <button type="button" class="btn wide" id="ptsh-photo" style="margin-top:8px">📸 Share a photo instead</button>
@@ -1141,8 +1186,9 @@ async function ptShareSheet(item) {
 async function goalShareSheet() {
   const groups = await myGroups(), tags = await groupTags();
   if (!groups.length) { toast('Join a group first to share it.'); return; }
+  const said = ['🎉 I reached my goal! Thanks for keeping me going.', 'Goal reached! On to the next one 💪', 'We did it! Couldn\'t have done it without you all 💚'];
   sheet(`<div class="sheet-head"><h2>🎉 Share your win</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="gshf"><label>Message<span class="field"><input name="m" maxlength="200" value="🎉 I reached my goal! Thanks for keeping me going."></span></label>
+    <form class="form" id="gshf">${pickField({ name: 'm', label: 'Message', val: said[0], opts: said, own: 'Write my own', max: 200 })}
     <p class="kv small">Only what you write here is shared. Your goal details and weight stay on your phone.</p>
     <p class="lbl">Share in the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
     <p class="err" id="gsh-err"></p><button class="btn primary wide">Share</button></form>`);
@@ -1211,9 +1257,10 @@ async function chatSheet(g, onDone) {
   sheet(`<div class="sheet-head"><h2>💬 ${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
     <div class="ch-list" id="ch-list"></div><p class="err" id="ch-err"></p>
     <div id="ch-rec"></div><div id="ch-prev"></div>
+    <div class="qreply">${CHAT_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <form class="cm-f ch-f" id="chf"><label class="btn small ch-cam" aria-label="Add a photo">📷<input type="file" id="ch-file" accept="image/*" hidden></label>
       <button type="button" class="btn small ch-cam" id="ch-vid" aria-label="Record a 10-second video">🎬</button>
-      <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message"><button class="btn primary small">Send</button></form>
+      <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
     <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); stopCam(); onDone?.(); });
   paint(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
   const prev = () => {
@@ -1256,6 +1303,7 @@ async function chatSheet(g, onDone) {
       cam.tick = setInterval(() => { const left = Math.max(0, CLIP_SEC - Math.floor((Date.now() - t0) / 1000)); const c = $('#ch-count'); if (c) { c.textContent = left + 's'; c.classList.add('on'); } if (Date.now() - t0 >= CLIP_SEC * 1000 && mr.state === 'recording') mr.stop(); }, 200);
     });
   }
+  $('#sheet-body').querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => { if (busy) return; const i = $('#chf').t, was = i.value; i.value = b.dataset.say; $('#chf').requestSubmit(); if (navigator.onLine) i.value = was; }));
   $('#chf').addEventListener('submit', async (e) => {
     e.preventDefault(); if (busy) return; const f = e.target, t = f.t.value.trim(); if (!t && !media) return;
     if (!navigator.onLine) { err = 'You\'re offline. Try again when you have signal.'; paint(); return; }
@@ -1268,6 +1316,7 @@ async function chatSheet(g, onDone) {
   clearInterval(chatTimer); chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden) refresh(); }, 8000);
   refresh();
 }
+const CHAT_PICKS = ['I\'m in 👍', 'Great work! 💪', 'Not this time', 'What time?'], CM_PICKS = ['Great work! 💪', 'Love this ❤️', 'Looking strong 🔥'];
 const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
 async function viewPhoto(key, mine, caption, name, group) {
   sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`, () => renderFriends());
@@ -1279,7 +1328,8 @@ async function viewPhoto(key, mine, caption, name, group) {
       <div class="prot ph-view ph-bg" style="background-image:url(&quot;${j.image}&quot;)"></div>${caption ? `<p class="ph-cap">${esc(caption)}</p>` : ''}
       <div class="reacts">${REACTS.map((e) => `<button class="rx ${(j.mine || []).includes(e) ? 'on' : ''}" data-rx="${e}" aria-pressed="${(j.mine || []).includes(e)}">${e}${j.reacts?.[e] ? `<small>${j.reacts[e]}</small>` : ''}</button>`).join('')}</div>
       <div class="cms">${cm || '<p class="kv">No comments yet. Say something nice!</p>'}</div>
-      <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment"><button class="btn primary small">Send</button></form>
+      <div class="qreply">${CM_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
       ${mine ? '<button class="btn danger wide" id="ph-del" style="margin-top:10px">Delete photo</button>' : ''}`;
     $('#sheet-body').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
     $('.ph-view').addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1290,9 +1340,10 @@ async function viewPhoto(key, mine, caption, name, group) {
       fun.buzz(); draw();
       later(() => sync.photoReact(key, group, e));
     }));
+    $('#sheet-body').querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => { $('#cmf').t.value = b.dataset.say; $('#cmf').requestSubmit(); }));
     $('#cmf').addEventListener('submit', async (ev) => {
       ev.preventDefault(); const t = ev.target.t.value.trim(); if (!t) return;
-      ev.target.querySelector('button').disabled = true;
+      ev.target.querySelector('.primary').disabled = true;
       j.comments = [...(j.comments || []), { name: 'You', text: t, mine: true }]; draw();
       later(async () => { await sync.photoComment(key, group, t); j = { ...j, ...(await sync.photoGet(key, group)) }; if ($('#cmf')) draw(); });
     });
@@ -1566,7 +1617,7 @@ function cheerNoteSheet(g, who, sent, done) {
   sheet(`<div class="sheet-head"><h2>👏 High-five sent to ${esc(first)}</h2><button class="btn small" data-close>Done</button></div>
     <p class="kv">Add a quick message? ${esc(g.name)} will see it in the group feed.</p>
     <div class="hf-picks">${HF_PICKS.map((t) => `<button class="chip" data-pick="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-    <form class="cm-f" id="hff"><input name="t" maxlength="120" placeholder="Or write your own…" autocomplete="off" aria-label="Message"><button class="btn primary small">Send</button></form>
+    <form class="cm-f" id="hff"><input name="t" maxlength="120" placeholder="Or your own words…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
     <p class="err" id="hf-err"></p>`);
   // Close at once and send in the background, so the screen never waits on the server.
   const send = (t) => {
@@ -1620,7 +1671,7 @@ function renderJoin(code) {
   view.innerHTML = `<p class="ppl"></p><p class="lead">You're invited to a group</p>
     <p class="sub">Join to see each other's active days and take part in the group's challenges.</p>
     ${IOS && !STANDALONE ? `<div class="note inbox"><b>Using FitBurrow from your Home Screen?</b> iPhone keeps the Home Screen app separate from Safari. Join here, then in the Home Screen app sign in, or tap <b>Join with code</b> in Together and enter <b class="code">${esc(code)}</b>.</div>` : ''}${SHARED_NOTE}
-    <form class="form" id="gj"><label>Your name in this group<span class="field"><input name="dn" value="${esc(p.community?.name || p.name || '')}" maxlength="24" autocomplete="nickname"></span></label>
+    <form class="form" id="gj">${revealField({ name: 'dn', val: p.community?.name || p.name || '', before: 'Friends will see you as', label: 'Your name in this group', max: 24 })}
     <p class="err" id="err"></p><button class="btn primary wide">Join the group</button><button type="button" class="btn wide" id="gj-no" style="margin-top:8px">Not now</button></form>`;
   $('#gj-no').addEventListener('click', () => { state.pendingJoin = null; try { localStorage.removeItem('pendingJoin'); } catch { /* none */ } renderFriends(); });
   $('#gj').addEventListener('submit', async (e) => {
@@ -1632,32 +1683,47 @@ function renderJoin(code) {
 }
 // a code, or a whole invite link or message that contains one
 function parseCode(v) { v = String(v || '').trim(); const m = v.match(/join=([a-z0-9]+)/i) || v.match(/code:?\s*([a-z0-9]{6,20})\b/i); const c = (m ? m[1] : v).toLowerCase(); return /^[a-z0-9]{6,20}$/.test(c) ? c : ''; }
+// "Paste the code": finds the code inside whatever message was copied. Typing is the fallback.
+const pasteField = () => `<div class="paste"><p class="kv" style="margin:0 0 10px">Copy the message your friend sent, then tap the button. We find the code in it.</p><button type="button" class="btn primary wide" data-paste>📋 Paste the code</button>
+    <p class="paste-f" hidden></p><label hidden>Group code<span class="field"><input name="c" maxlength="300" autocomplete="off" autocapitalize="none" placeholder="e.g. k7m2qp9xbc"></span></label><button type="button" class="linkish" data-typecode>Type it instead</button></div>`;
+function bindPaste(form) {
+  const box = form.querySelector('.paste'), c = form.elements.c, go = form.querySelector('.btn:not([type=button])'), found = box.querySelector('.paste-f'), lab = box.querySelector('label'), err = form.querySelector('.err');
+  const type = (msg) => { lab.hidden = false; go.hidden = false; box.querySelector('[data-typecode]').hidden = true; err.textContent = msg || ''; };
+  box.querySelector('[data-typecode]').addEventListener('click', () => { type(); c.focus(); });
+  box.querySelector('[data-paste]').addEventListener('click', async () => {
+    let text = null; err.textContent = '';
+    try { text = await navigator.clipboard.readText(); } catch { /* not allowed on this phone */ }
+    if (text == null) return type('This phone didn\'t let us paste. Press and hold in the box, then tap Paste.');
+    const code = parseCode(text); if (!code) { err.textContent = 'There\'s no group code in what you copied. Copy your friend\'s message and try again.'; return; }
+    c.value = code; found.innerHTML = `✓ Found the code <b class="code">${esc(code)}</b>`; found.hidden = false; go.hidden = false; box.querySelector('[data-paste]').hidden = true;
+  });
+}
 function joinCodeSheet() {
   sheet(`<div class="sheet-head"><h2>Join a group</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="jc"><label>Group code<span class="field"><input name="c" maxlength="300" autocomplete="off" autocapitalize="none" placeholder="e.g. k7m2qp9xbc"></span></label>
-    <p class="kv">Ask anyone in the group for the code. You can also paste the whole message or link they sent.</p><p class="err" id="jc-err"></p><button class="btn primary wide">Join</button></form>`);
+    <form class="form" id="jc">${pasteField()}
+    <p class="kv small">No message yet? Ask anyone in the group to tap Invite.</p><p class="err" id="jc-err"></p><button class="btn primary wide" hidden>Join</button></form>`);
+  bindPaste($('#jc'));
   $('#jc').addEventListener('submit', (e) => {
     e.preventDefault(); const code = parseCode(e.target.c.value);
     if (!code) { $('#jc-err').textContent = 'That doesn\'t look like an invite code.'; return; }
     state.pendingJoin = code; try { localStorage.setItem('joinNow', code); } catch { /* none */ } closeSheet(true); go('friends');
   });
 }
+const GROUP_NAMES = ['Our family', 'School friends', 'Work crew', 'Walking group', 'Tennis', 'Gym mates', 'Neighbours'];
 function createGroupSheet() {
   const p = state.profile;
   sheet(`<div class="sheet-head"><h2>New group</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="gc"><label>Group name (members see this)<span class="field"><input name="name" maxlength="30" placeholder="e.g. Saturday crew"></span></label>
-    <label>Private label (only on your phone, optional)<span class="field"><input name="tag" maxlength="30" placeholder="e.g. School friends"></span></label>
-    <label>Your name in this group<span class="field"><input name="dn" maxlength="24" value="${esc(p.community?.name || p.name || '')}"></span></label>
+    <form class="form" id="gc"><div><p class="lbl">Tap a name <small>you can change it later</small></p>${pickField({ name: 'name', label: 'Group name', opts: GROUP_NAMES, max: 30, ph: 'e.g. Saturday crew' })}</div>
+    ${revealField({ name: 'dn', val: p.community?.name || p.name || '', before: 'Friends will see you as', label: 'Your name in this group', max: 24 })}
     ${SHARED_NOTE}<p class="err" id="gc-err"></p><button class="btn primary wide">Create group</button></form>`);
   $('#gc').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, btn = f.querySelector('.primary');
-    const name = f.name.value.trim(), dn = f.dn.value.trim(), tag = f.tag.value.trim();
-    if (!name || !dn) { $('#gc-err').textContent = 'Add a group name and your name.'; return; }
+    const name = f.elements.name.value.trim(), dn = f.dn.value.trim();
+    if (!name || !dn) { $('#gc-err').textContent = name ? 'Add your name.' : 'Tap a name for the group.'; return; }
     btn.disabled = true; btn.textContent = 'Creating…';
     try {
       const j = await sync.groupCreate(name, dn, state.profile.avatar || '');
       await saveGroups([...(await myGroups()), j.group]);
-      if (tag) await db.put('kv', { ...(await groupTags()), [j.group.id]: tag }, 'groupTags');
       fr.group = j.group.id; await shareActiveDays(); closeSheet(true); go('friends'); inviteSheet(j.group);
     } catch (er) { $('#gc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Create group'; }
   });
@@ -1678,21 +1744,28 @@ function inviteSheet(g) {
 function challengeSheet(g, cur) {
   const t = new Date(), end = new Date(); end.setDate(end.getDate() + 27);
   const c = cur || { title: '', kind: 'days', target: 12, start: ymd(t), end: ymd(end) };
+  const auto = (k, n) => `${Number(n).toLocaleString()} ${{ days: 'active days', workouts: 'workouts', steps: 'steps' }[k]}`;
+  const target = (k, n) => numField({ name: 'target', label: 'Target for each person', val: n, unit: { days: 'days', workouts: 'workouts', steps: 'steps' }[k], min: k === 'steps' ? 5000 : 1, max: k === 'steps' ? 2000000 : 366, step: k === 'steps' ? 5000 : 1, lo: k === 'steps' ? 50000 : 1, hi: k === 'steps' ? 400000 : 31 });
   sheet(`<div class="sheet-head"><h2>Group challenge</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="ch"><label>Name<span class="field"><input name="title" maxlength="30" value="${esc(c.title)}" placeholder="e.g. 12 in December"></span></label>
-    <label>Count<span class="field"><select name="kind">
+    <form class="form" id="ch"><label>Count<span class="field"><select name="kind">
       <option value="days" ${c.kind === 'days' ? 'selected' : ''}>Active days (workout or activity)</option>
       <option value="workouts" ${c.kind === 'workouts' ? 'selected' : ''}>Workouts in the app</option>
       <option value="steps" ${c.kind === 'steps' ? 'selected' : ''}>Steps (needs the iPhone watch link)</option></select></span></label>
-    <label>Target<span class="field"><input name="target" type="number" inputmode="numeric" min="1" value="${esc(c.target)}"></span></label>
+    <div id="ch-t">${target(c.kind, c.target)}</div>
+    ${revealField({ name: 'title', val: c.title || auto(c.kind, c.target), before: 'Called', label: 'Challenge name' })}
     <div class="row"><label>Start<span class="field"><input name="start" type="date" value="${esc(c.start)}"></span></label><label>End<span class="field"><input name="end" type="date" value="${esc(c.end)}"></span></label></div>
     <p class="err" id="ch-err"></p><button class="btn primary wide">Save challenge</button>${cur ? '<button type="button" class="btn wide" id="ch-del" style="margin-top:8px">End challenge</button>' : ''}</form>`);
   const save = async (challenge) => {
     try { await sync.groupEdit(g.id, { challenge }); closeSheet(true); renderFriends(); } catch (er) { $('#ch-err').textContent = er.message; }
   };
+  // the name follows the target until someone writes their own
+  let own = !!cur?.title && cur.title !== auto(cur.kind, cur.target); const cf = $('#ch');
+  const rename = () => { if (own) return; const s = auto(cf.kind.value, cf.elements.target.value); cf.elements.title.value = s; cf.querySelector('.treveal b').textContent = s; };
+  cf.elements.title.addEventListener('input', () => { own = true; });
+  cf.addEventListener('input', () => setTimeout(rename)); cf.addEventListener('change', (e) => { if (e.target.name === 'kind') $('#ch-t').innerHTML = target(cf.kind.value, cf.kind.value === 'steps' ? 200000 : 12); rename(); });
   $('#ch').addEventListener('submit', (e) => {
     e.preventDefault(); const f = e.target;
-    save({ title: f.title.value.trim() || 'Challenge', kind: f.kind.value, target: Number(f.target.value), start: f.start.value, end: f.end.value });
+    save({ title: f.elements.title.value.trim() || 'Challenge', kind: f.kind.value, target: Number(f.elements.target.value), start: f.start.value, end: f.end.value });
   });
   $('#ch-del')?.addEventListener('click', () => save(null));
 }
@@ -1702,8 +1775,8 @@ async function groupSettings(g, b) {
   sheet(`<div class="sheet-head"><h2>${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
     <div class="gs-more" style="margin:0 0 16px">${g.owner ? `<button class="btn wide" id="gs-chal">🏆 ${b?.challenge ? 'Change the challenge' : 'Set a challenge'}</button>` : ''}<button class="btn wide" id="gs-watch">⌚ ${WATCH}</button></div>
     <form class="form" id="gs">
-    ${g.owner ? `<label>Group name (members see this)<span class="field"><input name="name" maxlength="30" value="${esc(g.name)}"></span></label>` : ''}
-    <label>Private label (only on your phone)<span class="field"><input name="tag" maxlength="30" value="${esc(tags[g.id] || '')}" placeholder="e.g. Tennis"></span></label>
+    ${g.owner ? revealField({ name: 'name', val: g.name, before: 'Group name:', label: 'Group name (members see this)' }) : ''}
+    <div><p class="lbl">My own label <small>optional, only on your phone</small></p>${pickField({ name: 'tag', label: 'My own label', val: tags[g.id] || '', opts: ['Family', 'Friends', 'Work', 'School', 'Sport'], max: 30, optional: true })}</div>
     <p class="err" id="gs-err"></p><button class="btn primary wide">Save</button></form>
     ${g.owner && members.length ? `<h2>Members</h2>${members.map((x) => `<div class="row between"><span>${esc(x.name)}</span><button class="btn small" data-rm="${esc(x.id)}">Remove</button></div>`).join('')}` : ''}
     <div class="row" style="margin-top:14px"><button class="btn small" id="gs-pic">${avatarHtml(state.profile.avatar, state.profile.community?.name || state.profile.name, 'sm')} My profile picture</button><button class="btn small" id="gs-leave">${g.owner ? 'Leave and hide this group' : 'Leave this group'}</button></div>`);
@@ -1713,9 +1786,10 @@ async function groupSettings(g, b) {
   $('#gs').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
     try {
-      if (g.owner && f.name.value.trim() && f.name.value.trim() !== g.name) {
-        await sync.groupEdit(g.id, { name: f.name.value.trim() });
-        const list = await myGroups(); list.forEach((x) => { if (x.id === g.id) x.name = f.name.value.trim(); }); await db.put('kv', list, 'groups');
+      const gname = g.owner ? f.elements.name.value.trim() : '';
+      if (gname && gname !== g.name) {
+        await sync.groupEdit(g.id, { name: gname });
+        const list = await myGroups(); list.forEach((x) => { if (x.id === g.id) x.name = gname; }); await db.put('kv', list, 'groups');
       }
       const t = await groupTags(); if (f.tag.value.trim()) t[g.id] = f.tag.value.trim(); else delete t[g.id];
       await db.put('kv', t, 'groupTags'); closeSheet(true); renderFriends();
@@ -1744,10 +1818,11 @@ async function renderLibrary() {
   const muscles = ['All', ...new Set(Object.values(META).flatMap((m) => m.muscles))];
   const equips = ['All', ...new Set(Object.values(META).map((m) => m.equip))];
   view.innerHTML = `${seg}
-    <label class="field search"><input id="lq" type="search" placeholder="Search exercises" value="${esc(lib.q)}" aria-label="Search exercises"></label>
-    <div class="day-pick">${muscles.map((m) => `<button class="chip ${lib.muscle === m ? 'on' : ''}" data-mu="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+    <div class="tchips lib-m">${muscles.map((m) => `<button class="chip ${lib.muscle === m ? 'on' : ''}" data-mu="${esc(m)}">${esc(m)}</button>`).join('')}</div>
     <select id="leq" aria-label="Equipment" style="width:100%;margin:0 0 12px">${equips.map((e) => `<option ${lib.equip === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+    <button type="button" class="linkish" id="lqb" ${lib.q ? 'hidden' : ''}>Search by name</button><label class="field search" ${lib.q ? '' : 'hidden'}><input id="lq" type="search" placeholder="Search exercises" value="${esc(lib.q)}" aria-label="Search exercises"></label>
     <div id="lres"></div>`;
+  $('#lqb').addEventListener('click', () => { $('#lqb').hidden = true; $('#lq').parentElement.hidden = false; $('#lq').focus(); });
   const draw = () => {
     const q = lib.q.toLowerCase();
     const list = Object.entries(EXERCISES).filter(([id, x]) => {
@@ -2105,10 +2180,10 @@ async function analyseFile(file, track, onProg) {
 const STEPS = [
   { title: 'About you', sub: 'Used to set your plan and daily targets. Stays on this phone.', fields: [
     { k: 'name', label: 'First name (optional)', type: 'text' },
-    { k: 'age', label: 'Age', type: 'num', unit: 'years', req: true, min: 16, max: 90 },
+    { k: 'age', label: 'Age', type: 'num', unit: 'years', req: true, min: 16, max: 90, lo: 16, hi: 90, start: 40 },
     { k: 'sex', label: 'Sex (for the calorie estimate)', type: 'pick', opts: [['male', 'Male'], ['female', 'Female']], req: true },
-    { k: 'height', label: 'Height', type: 'num', unit: 'cm', req: true, min: 120, max: 230 },
-    { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300 },
+    { k: 'height', label: 'Height', type: 'num', unit: 'cm', req: true, min: 120, max: 230, lo: 140, hi: 205, start: 170 },
+    { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300, step: 0.5, lo: 40, hi: 160, start: 75 },
   ] },
   { title: 'Your goal', sub: 'A clear target and a date keep you going. Your goal stays on your phone.', custom: 'goal', fields: [
     { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
@@ -2141,13 +2216,14 @@ function drawStep() {
   const signLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note">Already set up on another phone or browser? <button type="button" class="btn small" id="go-signin">Sign in</button></div>` : '';
   const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note">${state.pendingJoin
     ? `<span>✓ You'll join your friend's group (code <b class="code">${esc(state.pendingJoin)}</b>) when you finish.</span>`
-    : '<span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Enter code</button>'}</div>` : '';
+    : '<span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Add it</button>'}</div>` : '';
   view.innerHTML = `${brand}${dots}${signLink}${codeLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
       ${st.custom === 'goal' ? goalFields(draft.target || (draft.target = { kind: draft.goal === 'fat' ? 'weight' : draft.goal || '' }), draft.weight) : ''}
       ${st.custom === 'focus' ? '<div id="bmp"></div>' : ''}
       ${st.fields.map((f) => {
-        if (f.type === 'num' || f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" ${f.type === 'num' ? 'inputmode="decimal"' : 'autocomplete="given-name"'} value="${esc(draft[f.k] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</span></label>`;
+        if (f.type === 'num') return (f.unit === 'kg' ? weightField : numField)({ name: f.k, label: f.label, val: draft[f.k], unit: f.unit, min: f.min, max: f.max, step: f.step || 1, lo: f.lo, hi: f.hi, start: f.start, cls: 'row1' });
+        if (f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" autocomplete="given-name" maxlength="24" value="${esc(draft[f.k] ?? '')}"></span></label>`;
         const multi = f.type === 'multi';
         return `<fieldset class="pick"><legend>${esc(f.label)}</legend><div class="row">${f.opts.map(([v, l]) => {
           const on = multi ? (draft[f.k] || []).includes(v) : draft[f.k] === v;
@@ -2157,8 +2233,8 @@ function drawStep() {
       <div class="row">${stepI ? '<button type="button" class="btn" id="back">Back</button>' : ''}<button class="btn primary" style="flex:1">Next</button></div>
     </form>`;
   $('#go-code')?.addEventListener('click', () => {
-    $('#code-note').innerHTML = `<form id="code-f" class="row" style="flex-wrap:nowrap;gap:8px;align-items:center"><span class="field" style="flex:1"><input name="c" placeholder="Group code" autocomplete="off" autocapitalize="none" aria-label="Group code"></span><button class="btn small primary">OK</button></form><p class="err" id="code-err"></p>`;
-    const f = $('#code-f'); f.c.focus();
+    $('#code-note').innerHTML = `<form id="code-f" class="form" style="flex:1">${pasteField()}<p class="err" id="code-err"></p><button class="btn primary wide" hidden>Use this code</button></form>`;
+    const f = $('#code-f'); bindPaste(f);
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const code = parseCode(f.c.value);
       if (!code) { $('#code-err').textContent = 'That doesn\'t look like a group code.'; return; }
@@ -2181,7 +2257,7 @@ function drawStep() {
   $('#stepf').addEventListener('submit', (e) => {
     e.preventDefault(); readInputs();
     const miss = st.fields.find((f) => f.req && (draft[f.k] == null || draft[f.k] === '' || (f.type === 'num' && !(draft[f.k] >= f.min && draft[f.k] <= f.max))));
-    if (miss) { $('#err').textContent = `Please check: ${miss.label}.`; return; }
+    if (miss) { $('#err').textContent = miss.type === 'num' ? `Slide to set: ${miss.label.toLowerCase()}.` : `Please check: ${miss.label}.`; return; }
     if (st.custom === 'goal') {
       const r = readGoal(e.target, { startWeight: draft.weight, startDate: ymd(), ...draft.target }, draft.weight);
       if (r.err) { $('#err').textContent = r.err; return; }
@@ -2192,9 +2268,10 @@ function drawStep() {
 }
 const GOAL_INPUTS = { gw: 'targetWeight', gtext: 'targetText', gdate: 'date', gwhy: 'why' };
 function readInputs() {
-  view.querySelectorAll('#stepf input').forEach((i) => {
-    if (GOAL_INPUTS[i.name]) { draft.target = { ...(draft.target || {}), [GOAL_INPUTS[i.name]]: i.value.trim() }; return; }
-    draft[i.name] = i.inputMode === 'decimal' ? num(i.value) : i.value.trim();
+  view.querySelectorAll('#stepf input[name]').forEach((i) => {
+    if (!i.name) return;
+    if (GOAL_INPUTS[i.name]) { draft.target = { ...(draft.target || {}), [GOAL_INPUTS[i.name]]: i.name === 'gw' ? toKg(i.value) : i.value.trim() }; return; }
+    draft[i.name] = i.name === 'weight' ? toKg(i.value) : 'num' in i.dataset ? num(i.value) : i.value.trim();
   });
 }
 function reviewMapHtml(p, plan) {
@@ -2258,13 +2335,13 @@ async function backfill() {
 }
 
 /* ---------- Sign-in ---------- */
-const pinField = (name, label) => `<label>${label}<span class="field"><input name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
+const pinField = (name, label) => `<label>${label}<span class="field"><input class="pinf" name="${name}" type="password" inputmode="none" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
 function drawCreateAccount(afterSetup) {
   const html = `<p class="lead">Save your sign-in</p>
     <p class="sub">Pick a name and a 6-digit PIN. Then you can open your plan and history on a new phone, or if this phone's data is cleared.</p>
     <form class="form" id="acf">
       <label>Sign-in name<span class="field"><input name="user" value="${esc((state.profile?.name || '').toLowerCase())}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
-      ${pinField('pin1', '6-digit PIN')}${pinField('pin2', 'PIN again')}
+      <div class="pin2">${pinField('pin1', '6-digit PIN')}${pinField('pin2', 'PIN again')}</div>${pinPad()}
       <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to the app's private Google Sheet, so I can sign in elsewhere. Videos stay on this phone.</span></label>
       <p class="err" id="err" role="alert"></p>
       <div class="row">${afterSetup ? '<button type="button" class="btn" id="skip">Not now</button>' : ''}<button class="btn primary" style="flex:1">Save sign-in</button></div>
@@ -2288,7 +2365,7 @@ function openSignin() {
     <p class="kv">Your plan, workouts, weigh-ins and notes come back. Videos stay on the phone that recorded them.</p>
     <form class="form" id="sif">
       <label>Sign-in name<span class="field"><input name="user" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
-      ${pinField('pin', '6-digit PIN')}
+      ${pinField('pin', '6-digit PIN')}${pinPad()}
       <p class="err" id="err" role="alert"></p>
       <button class="btn primary wide">Sign in</button>
     </form>`);
@@ -2305,7 +2382,7 @@ function openSettings() {
   const s = state.settings;
   sheet(`<div class="sheet-head"><h2>Settings</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="setf">
-      <label>Start weight<span class="field"><input name="startWeight" inputmode="decimal" value="${esc(s.startWeight ?? '')}"><span>kg</span></span></label>
+      ${weightField({ name: 'startWeight', label: 'Start weight', val: num(s.startWeight), min: 30, max: 350, lo: num(s.startWeight) ? num(s.startWeight) - 15 : 40, hi: num(s.startWeight) ? num(s.startWeight) + 15 : 160, start: num(state.profile?.weight) ?? 75 })}
       <label>Start date<span class="field"><input name="startDate" type="date" value="${esc(s.startDate ?? '')}"></span></label>
       <button class="btn primary wide">Save</button>
     </form>
@@ -2368,7 +2445,7 @@ function openSettings() {
   navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
   $('#setf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
-    state.settings = { ...s, startWeight: num(f.startWeight.value), startDate: f.startDate.value };
+    state.settings = { ...s, startWeight: toKg(f.startWeight.value), startDate: f.startDate.value };
     await db.put('kv', state.settings, 'settings'); closeSheet(); go(state.tab);
   });
   $('#exp').addEventListener('click', async () => {
@@ -2397,9 +2474,11 @@ function sheet(html, onClose) {
   d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
   if (!d.open) d.showModal();
 }
+// Also covers the Android back button and Esc, which close the sheet without closeSheet().
+$('#sheet').addEventListener('close', () => voice.stop());
 function closeSheet(silent) {
   const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause());
-  if (d.open) d.close();
+  voice.stop(); if (d.open) d.close();
   if (!silent) onSheetClose?.(); onSheetClose = null;
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
@@ -2409,21 +2488,20 @@ function openPrivacy() {
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>
     <p>This removes you from every friends group, deletes your photos, sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them. This can't be undone.</p>
-    <form class="form" id="delf"><label>Type DELETE to confirm<span class="field"><input name="c" autocomplete="off" autocapitalize="characters"></span></label>
-    <p class="err" id="del-err"></p><button class="btn danger wide">Delete everything</button></form>`);
-  $('#delf').addEventListener('submit', async (e) => {
-    e.preventDefault(); if (e.target.c.value.trim().toUpperCase() !== 'DELETE') { $('#del-err').textContent = 'Type DELETE to confirm.'; return; }
-    const btn = e.target.querySelector('.danger'); btn.disabled = true; btn.textContent = 'Deleting…';
+    <p class="err" id="del-err"></p><button type="button" class="btn danger wide hold" id="del-go">Press and hold for 3 seconds to delete everything</button>`);
+  bindHold($('#del-go'), 3000, async () => {
+    const btn = $('#del-go'); btn.disabled = true; btn.textContent = 'Deleting…';
     const shared = sync.enabled() && (state.profile?.consentSync || state.profile?.community || (await account.get()) || (await myGroups()).length);
     if (shared) {
       try { await sync.deleteMe(); }
-      catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Delete everything'; return; }
+      catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Press and hold for 3 seconds to delete everything'; return; }
     }
     await db.wipe(); try { localStorage.clear(); } catch { /* none */ }
     location.replace(location.pathname);
@@ -2441,7 +2519,7 @@ $('#rec-hud').addEventListener('click', () => { rec.hud = !rec.hud; $('#rec').cl
 // iPhone keyboard fix: while typing, hide the tab bar (it would float above the keyboard), and when the
 // keyboard closes, nudge the page so iOS puts fixed and sticky bars back where they belong.
 {
-  const typing = (el) => !!el?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select');
+  const typing = (el) => !!el?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not(.pinf),textarea,select');
   let kbT = 0;
   const settle = () => {
     clearTimeout(kbT);
