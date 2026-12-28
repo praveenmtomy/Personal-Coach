@@ -356,10 +356,10 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 /* v39 group code */
 .bigcode { font: 700 2rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 14px; margin: 4px 0 12px; border-radius: 14px; background: var(--card, #fff); border: 2px dashed #14a37f; user-select: all; -webkit-user-select: all; }
 /* v41: Me tab switches between History, Progress and Exercises */
-.subnav{display:grid;grid-template-columns:repeat(3,1fr);gap:0;max-width:608px;margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:3px}
+.subnav{display:grid;grid-template-columns:repeat(4,auto);gap:0;max-width:608px;margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:3px}
 @media (max-width:640px){.subnav{margin:12px 16px 0}}
 .subnav[hidden]{display:none}
-.subnav button{border:0;background:none;border-radius:11px;min-height:44px;font-weight:600;font-size:1rem;color:var(--mute)}
+.subnav button{border:0;background:none;border-radius:11px;min-height:44px;font-weight:600;font-size:1rem;color:var(--mute);padding:0 4px}
 .subnav .on{background:var(--ink);color:var(--bg)}
 body.setup .subnav{display:none}
 .quick .quick-s{margin:-2px 0 8px}
@@ -570,3 +570,13 @@ span.cb.done{display:inline-flex;align-items:center}
 .wk-r{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:var(--card);border-radius:18px;padding:9px 11px;margin:0 0 6px}.wk-r.me{border-color:var(--teal)}
 .wk-r .av{flex:none;width:34px;height:34px;font-size:.85rem}.wk-n{flex:1;min-width:0}.wk-n b,.wk-n small{display:block}.wk-n b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wk-n small{color:var(--mute);font-size:.8125rem}.wk-r .lb-days{flex:none}
 span.cb.sent{color:var(--teal-ink);font-weight:800}
+
+/* ---------- Gear page ---------- */
+.gear-i{display:grid;grid-template-columns:72px 1fr;gap:14px;align-items:center;background:var(--card);border:1.5px solid var(--line);border-radius:22px;padding:12px;margin:0 0 10px;color:inherit;text-decoration:none}
+.gear-p{width:72px;height:72px;border-radius:16px;background:var(--bg);display:grid;place-items:center}.gear-p svg{width:54px;height:54px}
+.gear-i b{display:block;font-size:1.0625rem;line-height:1.25}.gear-i small{display:block;color:var(--mute);font-size:.9375rem;line-height:1.35;margin:2px 0 4px}
+.gear-i em{font-style:normal;font-weight:800;font-size:.875rem;color:var(--teal-ink)}
+.gear-p .g1,.gear-p .g2,.gear-p .g3{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.gear-p .g1{stroke:var(--teal)}.gear-p .g2{stroke:var(--amber)}.gear-p .g3{stroke:var(--soil)}
+.gear-p .g1f{fill:var(--teal)}.gear-p .g2f{fill:var(--amber)}.gear-p .g3f{fill:var(--soil)}
+.gear-p .gw{fill:#fff;opacity:.45}.gear-p .gs{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;opacity:.8}
