@@ -390,6 +390,8 @@ const KIND = Object.fromEntries(Object.entries({
 const BIG_FIRST = ['legs', 'back', 'chest', 'glutes', 'shoulders', 'core', 'arms', 'calves'];
 const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slide'];
 const orderOf = (id) => (worked(id)[0][0] === 'core' ? 3 : SMALL.includes(id) ? 2 : 1); // big moves first, core last
+// Rest after a set, in line with the plan's own note: 2 min for strength, otherwise 60 to 90 s
+export const restSecs = (id, p) => (p?.goal === 'strength' && p.exp === 'regular' ? 120 : orderOf(id) === 1 ? 90 : 60);
 const WARM = 5, COOL = 2;
 // Minutes one move takes: the sets, the rest between them and a minute to set up
 export function moveMinutes(it) {

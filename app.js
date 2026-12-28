@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
+import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
@@ -9,6 +9,8 @@ import * as account from './account.js';
 import * as push from './push.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
+import * as rest from './rest.js';
+import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
 import { gearHtml } from './gear.js';
@@ -32,7 +34,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '68';
+export const APP_VERSION = '69';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -77,6 +79,7 @@ async function boot() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.tab === 'friends') Object.assign(fr, { group: null, list: false }); go(b.dataset.tab); }));
   $('#subnav').addEventListener('click', (e) => { const b = e.target.closest('[data-me]'); if (b) go(b.dataset.me); });
   $('#btn-settings').addEventListener('click', openSettings);
+  rest.init(() => { if ($('#sheet').open || document.body.classList.contains('setup')) return; if (state.tab !== 'today') go('today'); todayDone?.then(() => view.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); });
   $('#file-cap').addEventListener('change', onFilePicked);
   if ('serviceWorker' in navigator && window.isSecureContext) {
     const had = !!navigator.serviceWorker.controller;
@@ -271,6 +274,7 @@ async function drawToday(run, at) {
     const s = setLog(b.dataset.ex)[b.dataset.setdone]; s.done = !s.done; state.setAt = null;
     // what is on screen is what gets saved, even if nothing was changed
     if (s.done) { view.querySelectorAll('.setnow [data-num]').forEach((i) => { s[i.dataset.k] = setVal(i); }); fun.buzz(); }
+    startRest(b.dataset.ex, s.done); bestCheck(b.dataset.ex, s);
     saveSession(); renderToday();
   }));
   view.querySelectorAll('[data-feel]').forEach((b) => b.addEventListener('click', () => { const f = (state.session.feel ??= {}), k = b.dataset.ex; f[k] = f[k] === b.dataset.feel ? undefined : b.dataset.feel; saveSession(); renderToday(); }));
@@ -312,6 +316,52 @@ function swapSheet(it) {
     state.profile = { ...state.profile, swaps }; await db.put('kv', state.profile, 'profile');
     PROGRAM = state.plan = makePlan(state.profile); state.open = b.dataset.pick; closeSheet(true); renderToday();
   }));
+}
+/* ---------- Rest timer and personal bests ---------- */
+const REST = [['off', 'Off'], ['auto', 'Suggested'], [60, '1 min'], [90, '1½ min'], [120, '2 min'], [180, '3 min']];
+function startRest(id, done) {
+  const how = state.settings.rest ?? 'auto', it = planItem(id), items = dayOf(state.day)?.items || [];
+  const left = (x) => { const l = state.session.log[x.id]; return l ? l.findIndex((t) => !t.done) : 0; };
+  const same = left(it), next = same >= 0 ? it : items.find((x) => left(x) >= 0);
+  // no rest after the last set of the workout, after a walk, or when changing a workout that is already saved
+  if (!done || how === 'off' || !next || it.unit === 'min' || state.session.pain != null) return rest.stop();
+  rest.start(how === 'auto' ? restSecs(id, state.profile) : +how, next === it ? `Next: set ${same + 1}` : `Next: ${EXERCISES[next.id].name}`);
+}
+const repsCount = (id) => !['brisk-walk', 'cat-cow'].includes(id) && ['Bodyweight', 'Resistance band'].includes(META[id]?.equip);
+const bestTxt = (b) => { if (b.kind === 'kg') return wt(b.v); const { unit: u, each } = quickDose(b.id); return `${b.v} ${u === 's' ? 'seconds' : u === 'm' ? 'metres' : 'reps'}${each ? ' each side' : ''}`; };
+const bestName = (b) => EXERCISES[b.id].name;
+const sessionBests = async (s) => newBests(s, await db.all('sessions').catch(() => []), repsCount).filter((b) => EXERCISES[b.id]);
+// A set that beats every earlier workout is celebrated once per move, not on each heavier set after it
+async function bestCheck(id, set) {
+  if (!set.done) return;
+  const s = state.session, was = structuredClone(s), now = structuredClone(s), i = s.log[id].indexOf(set); was.log[id][i].done = false;
+  const [a, b] = await Promise.all([sessionBests(was), sessionBests(now)]), best = b.find((x) => x.id === id);
+  if (!best || a.some((x) => x.id === id)) return;
+  fun.confetti(); fun.buzz([20, 40, 20]); toast(`🏆 New best! ${bestName(best)}, ${bestTxt(best)}`);
+}
+// On the finish screen: what was beaten, and one tap to tell the groups
+function bestsHtml(list, groups, tags) {
+  if (!list.length) return '';
+  return `<div class="bests"><h3>🏆 ${list.length > 1 ? `${list.length} new personal bests` : 'New personal best'}</h3>
+    <ul>${list.map((b) => `<li><span>${esc(bestName(b))}</span><b>${esc(bestTxt(b))}</b></li>`).join('')}</ul>
+    ${groups.length ? `<button class="btn wide" id="best-tell">Tell my ${groups.length > 1 ? 'groups' : 'group'}</button><p class="kv small" id="best-st" role="status">Goes to the chat of ${esc(groups.map((g) => tags[g.id] || g.name).join(', '))}.</p>` : ''}</div>`;
+}
+function bindBests(list, groups) {
+  const b = $('#best-tell'), st = $('#best-st'); let left = groups.map((g) => g.id);
+  b?.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Sending…';
+    const text = `🏆 New personal best${list.length > 1 ? 's' : ''}! ${list.map((x) => `${bestName(x)}: ${bestTxt(x)}`).join(', ')}`, missed = [];
+    // a group that got it is not told again when trying again
+    for (const g of left) { try { await sync.chatSend(g, text); } catch { missed.push(g); } }
+    left = missed;
+    if (missed.length) { b.disabled = false; b.textContent = 'Try again'; st.textContent = missed.length < groups.length ? 'Some of your groups couldn\'t be told.' : 'That didn\'t send. Check your internet and try again.'; if (!b.isConnected) toast('Your personal best didn\'t send to every group.'); }
+    else { b.textContent = groups.length > 1 ? '✓ Your groups know' : '✓ Your group knows'; st.textContent = ''; }
+  });
+}
+function allBestsHtml(sessions) {
+  const list = allBests(sessions, repsCount).filter((b) => EXERCISES[b.id]); if (!list.length) return '';
+  const row = (b) => `<li><span>${esc(bestName(b))}<small>${esc(fmtDate(b.date))}</small></span><b>${esc(bestTxt(b))}</b></li>`;
+  return `<h2>Personal bests</h2><div class="bests mine"><ul>${list.slice(0, 5).map(row).join('')}</ul>${list.length > 5 ? `<details><summary>Show all ${list.length}</summary><ul>${list.slice(5).map(row).join('')}</ul></details>` : ''}</div>`;
 }
 function planItem(id) {
   const d = dayOf(state.day);
@@ -456,10 +506,10 @@ function setsHtml(it, sets, sg, unitLabel) {
     return `${pills}${bwOnly(it.id) || !kg ? '' : `<div class="feel"><p class="lbl">How did the weight feel?</p><div class="tchips">${FEEL.map(([k, l]) => `<button type="button" class="chip ${feel === k ? 'on' : ''}" aria-pressed="${feel === k}" data-feel="${k}" data-ex="${it.id}">${l}</button>`).join('')}</div>
       <p class="kv small">${feel === 'easy' ? `Next time we'll suggest ${wt(up)}.` : feel === 'heavy' ? (down ? `Next time we'll suggest ${wt(down)}.` : 'Next time, go without weight.') : feel === 'right' ? 'Good. You move up once every set is clean.' : 'One tap. It sets your weight for next time.'}</p></div>`}`;
   }
-  const v = setStart(it, sets, at, sg), rs = { reps: 1, sec: 5, m: 5, min: 1 }[it.unit] || 1;
+  const v = setStart(it, sets, at, sg), rs = { reps: 1, s: 5, m: 5, min: 1 }[it.unit] || 1;
   return `${pills}<div class="setnow">
     ${bwOnly(it.id) ? '' : weightField({ label: 'Weight', val: v.kg, min: 0, max: 400, by: unit() === 'lb' ? liftStep() : 1, lo: Math.max(0, v.kg - 15), hi: v.kg ? v.kg + 15 : 60, attrs: `data-ex="${it.id}" data-i="${at}" data-k="kg"` })}
-    ${numField({ label: { reps: 'Reps', sec: 'Seconds', m: 'Metres', min: 'Minutes' }[it.unit] || 'Reps', val: v.reps, unit: unitLabel, min: 0, max: 600, step: rs, attrs: `data-ex="${it.id}" data-i="${at}" data-k="reps"` })}
+    ${numField({ label: { reps: 'Reps', s: 'Seconds', m: 'Metres', min: 'Minutes' }[it.unit] || 'Reps', val: v.reps, unit: unitLabel, min: 0, max: 600, step: rs, attrs: `data-ex="${it.id}" data-i="${at}" data-k="reps"` })}
     <button class="btn ${sets[at].done ? '' : 'primary'} wide setbtn2" data-setdone="${at}" data-ex="${it.id}">${sets[at].done ? `Set ${at + 1} isn't done` : `Set ${at + 1} done`}</button></div>`;
 }
 function exCard(it) {
@@ -488,6 +538,7 @@ function exCard(it) {
   </article>`;
 }
 function openFinish() {
+  rest.stop();
   const s = state.session;
   sheet(`<div class="sheet-head"><h2>How was it?</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="fin">
@@ -815,7 +866,7 @@ async function renderProgress() {
   const pct = lost != null ? (lost / start) * 100 : null;
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
-  view.innerHTML = `${await yearCard()}${ci}${await badgesHtml()}
+  view.innerHTML = `${await yearCard()}${ci}${allBestsHtml(sessions)}${await badgesHtml()}
     <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(wt(today.weight)) : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
       <button class="btn ${today.weight != null ? '' : 'primary'}" id="weigh">${today.weight != null || today.waist != null ? 'Change' : 'Log it'}</button></div>
     <div class="stats">
@@ -1227,14 +1278,17 @@ function toast(text, actions = []) {
 async function celebrate(s) {
   fun.confetti(); fun.buzz([20, 40, 20]);
   const st = await myStats(), { fresh } = await fun.checkBadges(st);
-  const groups = sync.enabled() ? await myGroups() : [];
+  const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags();
+  const bests = s.pain > 3 ? [] : await sessionBests(s); // no cheering on heavier weights when something hurts
   sheet(`<div class="celebrate"><div class="big-emoji">🎉</div><h2>Workout done!</h2>
     <p>${st.week} of ${st.target} active days this week${st.streak ? ` · 🔥 ${st.streak}-week streak` : ''}.</p>
     ${fresh.map((id) => { const b = fun.badge(id); return `<div class="badge new"><span>${b[1]}</span><b>${esc(b[2])}</b><small>${esc(b[3])}</small></div>`; }).join('')}
+    ${bestsHtml(bests, groups, tags)}
     <div id="wornq"></div>
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
     <button class="btn wide rc-btn" id="cel-rec">🧊 Find recovery near me</button>
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
+  bindBests(bests, groups);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
   $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
   wornAsk($('#wornq'), { what: 'session', mins: planMins(s) }, (w) => saveSessionWorn(s.id, w)); // not state.session: a finished day is locked and Home has moved on
@@ -2475,6 +2529,7 @@ const rec = { stream: null, facing: 'environment', an: null, mr: null, chunks: [
 let pendingEx = null;
 
 async function openRecorder(exId) {
+  rest.stop();
   rec.ex = exId;
   const ex = EXERCISES[exId];
   rec.an = new Analyzer(ex.track);
@@ -2943,6 +2998,8 @@ function openSettings() {
     <h2>Weights</h2>
     <div class="seg" role="radiogroup" aria-label="Show weights in">${[['kg', 'Kilograms (kg)'], ['lb', 'Pounds (lb)']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${unit() === k}" class="${unit() === k ? 'on' : ''}" data-unit="${k}">${l}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" id="set-worn" ${s.wornAsk === false ? '' : 'checked'}> <span>Ask if I wore weights<br><small class="kv">Wrist, arm, leg or vest weights, after a workout or activity.</small></span></label>
+    <h2>Rest between sets</h2><p class="kv">A countdown starts when you finish a set, and beeps when it's time to go again. Suggested gives big moves a little longer.</p>
+    ${pickField({ name: 'rest', label: 'Rest between sets', val: s.rest ?? 'auto', opts: REST, own: '', attrs: 'id="set-rest"' })}
     ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
     <h2>Your data</h2>
     <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
@@ -2961,6 +3018,7 @@ function openSettings() {
     if (b.dataset.unit === unit()) return;
     const at = $('#sheet-body').scrollTop; await setUnitTo(b.dataset.unit); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
   }));
+  $('#set-rest').addEventListener('change', async (e) => { state.settings = { ...state.settings, rest: e.target.value }; await db.put('kv', state.settings, 'settings'); if (e.target.value === 'off') rest.stop(); });
   $('#set-worn').addEventListener('change', async (e) => { state.settings = { ...state.settings, wornAsk: e.target.checked }; await db.put('kv', state.settings, 'settings'); if (state.tab === 'today') renderToday(); });
   $('#sheet-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
     setTheme(b.dataset.theme); $('#sheet-body').querySelectorAll('[data-theme]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
@@ -3050,7 +3108,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
