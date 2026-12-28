@@ -84,7 +84,7 @@ export function areaMonths(days, area, today) { // last 12 calendar months, olde
 export function fortnights(body, today) {
   const rows = body.filter((b) => b.weight != null && b.date <= today).sort((a, b) => a.date.localeCompare(b.date)), out = {};
   for (const r of rows) (out[Math.floor(between(rows[0].date, r.date) / 14)] ??= []).push(r);
-  return Object.values(out).map((l) => ({ date: l.at(-1).date, kg: Math.round(l.reduce((t, r) => t + r.weight, 0) / l.length * 10) / 10 }))
+  return Object.values(out).map((l) => ({ date: l.at(-1).date, kg: Math.round(l.reduce((t, r) => t + r.weight, 0) / l.length * 1000) / 1000 })) // fine enough for pounds to come back exactly
     .filter((p) => p.date > shift(today, -365));
 }
 export const weighInDue = (points, today) => !points.length || between(points.at(-1).date, today) >= 14;

@@ -529,3 +529,21 @@ details.exn{margin-top:4px}details.exn summary{font-size:1rem;min-height:44px;di
 .talk-b{display:flex;flex-wrap:wrap;gap:8px}.talk-b .btn{flex:1 1 90px;color:var(--ink)}.talk-b .btn.primary{background:var(--amber)!important;border-color:var(--amber)!important;color:#2b2119!important;box-shadow:none}
 .mic-tip{margin:8px 0;padding:10px 14px;border-radius:16px;background:light-dark(#4a3528,#170f0a);color:#fff7e8;font-weight:700}
 @media (max-width:350px){.tnum.row1 .tnum-l{font-size:.875rem}.tnum.row1 .tnum-b{width:44px;height:44px}.tnum.row1 .tnum-r{gap:4px}.tnum.row1 .tnum-v{min-width:84px}.tnum.row1 .tnum-v b{font-size:1.5rem}.tnum.row1.unset .tnum-v b{font-size:.875rem}}
+/* v50 worn weights, calories, kg / lb */
+.wn-ask{text-align:center;margin:12px 0}.wn-ask h3{margin:0;font:600 1.2rem var(--head)}.wn-ask p{margin:2px 0 0}.wn-ask .btn.wide{margin-top:12px}.wn-ask .linkish{margin-top:10px;min-height:44px}
+.wn-two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.wn-two .btn{min-height:52px;justify-content:center}
+.wn-busy>:not(#wornq):not(#worn-home){display:none!important}.wn-busy{text-align:left}
+.wn-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 6px}.wn-head h2{margin:0;font-size:1.5rem!important;text-align:left}
+.wn-fig .bm{max-width:210px;margin:6px auto 10px;cursor:pointer;touch-action:manipulation}.wn-fig .bm-band,.wn-mini .bm-band{display:none}
+.wn-s .hit{stroke:transparent;stroke-width:34;stroke-linecap:round}.wn-s .e,.wn-s .f{fill:none;stroke-linecap:round}
+.wn-s .e{stroke:light-dark(#a08a72,#c2ab95)}.wn-s .f{stroke:var(--card)}.wn-s .v{fill:var(--card);stroke:light-dark(#a08a72,#c2ab95);stroke-width:3;stroke-linejoin:round}
+.wn-s.on .e{stroke:light-dark(#4a3528,#fbefdc)}.wn-s.on .f{stroke:#f2a31b}.wn-s.on .v{fill:#f2a31b;stroke:light-dark(#4a3528,#fbefdc)}
+.wn-last{display:grid;grid-template-columns:62px auto;gap:16px;align-items:center;justify-content:center;text-align:left;margin:10px 0}.wn-last .kv{display:block;margin:2px 0 0}.wn-mini .bm{width:62px}
+.wn-card{display:flex;justify-content:space-between;align-items:center;gap:12px}.wn-card .wn-last{margin:0}
+.wn-unit{display:flex;justify-content:space-between;align-items:center;margin:14px 0 10px;font-weight:800}.wn-unit .seg{margin:0;width:140px}
+.wn-step{display:flex;justify-content:space-between;align-items:center;text-align:center}.wn-step p{margin:0}.wn-step b{display:block;font:600 2rem/1.1 var(--head)}
+.wn-step button{width:56px;height:56px;flex:none;border:0;border-radius:50%;background:light-dark(#4a3528,#f2dcc0);color:light-dark(#fff7e8,#2b2119);font:600 1.8rem/1 var(--head);touch-action:manipulation}
+#wornq .note h3{margin:0 0 6px}.wn-done{text-align:center}.wn-done p{margin:2px 0}.cal-est{margin:6px 0 0}
+#toast:not(.on){pointer-events:none;visibility:hidden}
+#wornq,#worn-home{scroll-margin-top:72px}
+.xact:has(.cal-est){flex-wrap:wrap}.xact:has(.cal-est)>span:first-child{flex:1 1 100%}.wn-add{display:block;margin:-6px 0 10px 4px}
