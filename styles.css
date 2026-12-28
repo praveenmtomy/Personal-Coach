@@ -443,6 +443,25 @@ h1,h2,h3,.lead,.stat .v,.lb-n,.lb-c{font-weight:600}
 .bm-chips{justify-content:center}.bm-chips .chip.on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
 .logmap{display:grid;grid-template-columns:112px 1fr;gap:16px;align-items:center}.logmap.nomap{grid-template-columns:1fr}.logmap p{margin:2px 0 6px}
 .fo{color:var(--teal-ink);font-weight:800}
+/* v48 My 12 months */
+:root{--lv0:light-dark(#e3d3b8,#54412f);--lv1:light-dark(#7fbfae,#7d5b2a);--lv2:light-dark(#38998a,#b87c22);--lv3:light-dark(#0a5c4e,#f7b23c)}
+.bm-a.lv0{fill:var(--lv0)}.bm-a.lv1{fill:var(--lv1)}.bm-a.lv2{fill:var(--lv2)}.bm-a.lv3{fill:var(--lv3)}
+.yr-key i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:6px;vertical-align:-1px}
+i.lv0{background:var(--lv0)}i.lv1{background:var(--lv1)}i.lv2{background:var(--lv2)}i.lv3{background:var(--lv3)}
+.yr-h{font-size:1.75rem;margin:14px 0 6px}.yr-sum{margin:0 0 14px;font-size:1.0625rem}.yr-sum b,.yr-line b{font-weight:800}
+.yr-map .bm{max-width:290px;margin:0 auto}.yr-map [data-area]{cursor:pointer}.yr-key{flex-wrap:wrap;white-space:nowrap;gap:4px 14px;margin:10px 0 6px;font-size:.875rem}
+.yr-hint{text-align:center;margin:0}.yr-p{margin:4px 0 0}.note:has(.yr-p) .btn{margin-top:10px}
+.yr-big{font:600 1.5rem/1.2 var(--head);margin:4px 0 8px}.yr-big span{font:700 1rem/1.3 var(--body);color:var(--mute)}
+.yr-line{display:grid;grid-template-columns:24px 1fr;gap:10px;margin:8px 0}.yr-line i{font:900 .85rem/24px var(--body);width:24px;height:24px;border-radius:50%;text-align:center;background:color-mix(in srgb,var(--teal) 18%,var(--card));color:var(--teal-ink)}.yr-line i.lo{background:color-mix(in srgb,var(--amber) 26%,var(--card));color:var(--amber-ink)}
+.yr-focus{display:grid;grid-template-columns:72px 1fr;gap:14px;align-items:center}.yr-focus .ex-thumb{width:72px;height:72px}.yr-focus .kv{margin:2px 0 8px}
+.yr-focus b,.yr-sore b{font-size:1.0625rem;font-weight:800}
+.yr-area{display:grid;grid-template-columns:128px 1fr;gap:18px;align-items:center}
+.yr-bars path{fill:light-dark(#0e9f87,#f2a31b)}.yr-bars line,.yr-line-c .g{stroke:var(--line)}.yr-bars text,.yr-line-c text{font:700 12px var(--body);fill:var(--mute)}.yr-bars text{text-anchor:middle}.yr-bars .v,.yr-line-c .v{fill:var(--ink);font-weight:800}
+.yr-moves p{grid-template-columns:1fr auto}.yr-bars,.yr-line-c{display:block;width:100%;height:auto}
+.yr-line-c polyline{fill:none;stroke:light-dark(#0e9f87,#f2a31b);stroke-width:2;stroke-linejoin:round}.yr-line-c circle{fill:light-dark(#0e9f87,#f2a31b);stroke:var(--card);stroke-width:1.5}.yr-line-c .hit{fill:transparent;stroke:none}
+.yr-line-c .t{stroke:var(--mute);stroke-dasharray:5 5}.yr-line-c .p{fill:light-dark(#0e9f87,#f2a31b);opacity:.22}
+.yr-tab{margin:8px 0 14px}
+.yr-focus.plain{grid-template-columns:1fr}.yr-when{display:block}
 
 /* ---------- v49 tap first: numbers, choices, notes and voice without the keyboard ---------- */
 .lbl small,.tnum-l small{font-weight:600;font-size:.8125rem;color:var(--mute);text-transform:none;letter-spacing:0}
