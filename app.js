@@ -43,7 +43,7 @@ function blockInfo() {
 }
 // Joined a friend's group with just a name: no body, goal or health answers yet, so the app plans no workouts for them
 const noPlan = () => !!state.profile?.lite;
-const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, backRoutine: [], targets: null };
+const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, targets: null };
 const ownCoach = () => !!state.settings?.ownCoach || noPlan();
 const homeToday = () => state.settings?.homeDay === ymd() && !['bodyweight', 'bands'].includes(state.profile?.place) && state.profile?.exp !== 'starting';
 const makePlan = (p) => p.lite ? NO_PLAN : buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
@@ -162,14 +162,12 @@ async function renderToday() {
   state.quick = qs?.quick || null; state.quickDone = !!qs && qs.pain != null;
   state.day ??= state.quick && !state.quickDone ? 'quick' : autoDay();
   if (state.day === 'quick' && !state.quick) state.day = autoDay();
-  // one button covers the daily routine; on a rest day it opens the rest day page, which has the routine on it
-  const offDay = PROGRAM.days[autoDay()] ? 'back' : 'rest';
-  if (!dayOf(state.day)) state.day = offDay;
+  if (!dayOf(state.day)) state.day = autoDay();
   const day = state.day;
   await loadSession(day);
   // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
   const heroOffers = !PROGRAM.days[autoDay()] && !(await myStats()).today;
-  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title]), [offDay, PROGRAM.dailyTitle]]
+  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
     .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
   const d = dayOf(day);
   let body;
@@ -184,12 +182,7 @@ async function renderToday() {
       ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
       <div class="note">${esc(PROGRAM.note)}</div>
       <button class="btn primary wide" id="finish">${state.session.pain != null ? 'Session saved · edit' : 'Finish session'}</button>`;
-  } else if (day === 'rest') {
-    body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>
-      <h2>${esc(PROGRAM.dailyTitle)}</h2>${PROGRAM.backRoutine.map(exCard).join('')}`;
-  } else {
-    body = `<p class="lead">${esc(PROGRAM.dailyTitle)}</p><p class="sub">5 minutes, every day.</p>${PROGRAM.backRoutine.map(exCard).join('')}`;
-  }
+  } else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
@@ -267,7 +260,7 @@ function swapSheet(it) {
 }
 function planItem(id) {
   const d = dayOf(state.day);
-  return (d ? d.items : PROGRAM.backRoutine).find((x) => x.id === id);
+  return (d?.items || []).find((x) => x.id === id);
 }
 function setLog(id) {
   const it = planItem(id);
