@@ -28,7 +28,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '54';
+export const APP_VERSION = '55';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -813,7 +813,7 @@ function drawChart(el, inKg, g1kg, g2) {
 }
 
 /* ---------- History: calendar, notes and extra activities ---------- */
-const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'My workout', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
+const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'My workout', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null;
 async function renderHistory() {
@@ -1021,7 +1021,7 @@ async function heroHtml(goalCard = '') {
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i) {
   const [e, what, mins] = QUICK[i], d = ymd();
   if (what === 'My workout') return ptSheet();

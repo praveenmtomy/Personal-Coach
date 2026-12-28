@@ -1,7 +1,8 @@
 // A rough calorie figure for a workout or activity: "active" calories, the ones above resting, the same kind Apple shows.
 // If a watch figure is ever shown for an activity, show it on its own: never add this estimate or the weights on top.
 // Effort values (MET): 2024 Compendium of Physical Activities, pacompendium.com. Class and sport are middle values of many entries.
-const MET = { session: 3.5, Walk: 3.8, Run: 7.5, Tennis: 6.8, Bike: 6.8, Swim: 5.8, Pilates: 2.8, Yoga: 2.3, Dance: 5.5, Sport: 5.5, 'Sport or game': 5.5, 'Bootcamp or class': 5 };
+// Not in the Compendium: pickleball is the average measured by Smith et al. 2018 (IJREP 13:21-32); padel is set level with doubles tennis and casual paddleball.
+const MET = { session: 3.5, Walk: 3.8, Run: 7.5, Tennis: 6.8, Pickleball: 4.1, Padel: 6, Bike: 6.8, Swim: 5.8, Pilates: 2.8, Yoga: 2.3, Dance: 5.5, Sport: 5.5, 'Sport or game': 5.5, 'Bootcamp or class': 5 };
 const EFFORT = { Easy: 2.8, Moderate: 3.5, Hard: 5, 'Very hard': 6 };
 // Extra effort per 100 g worn in total, in %, low to high. Wrists, lower legs and vest come from walking studies
 // (pubmed 3597221, WKU 2015 wrist + ankle vs vest, ACE weighted shirt). Upper arms and thighs are set in between.
