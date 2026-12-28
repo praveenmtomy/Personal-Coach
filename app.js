@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
+import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import * as db from './db.js';
 import * as sync from './sync.js';
@@ -17,7 +17,7 @@ const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: 'sho
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const r1 = (n) => Math.round(n * 10) / 10;
 const view = $('#view');
-export const APP_VERSION = '47';
+export const APP_VERSION = '51';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -104,24 +104,34 @@ const autoDay = () => PROGRAM.schedule[new Date().getDay()] || 'rest';
 const demoImg = (id) => `<img src="demos/${id}.svg" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Demo coming soon'}))">`;
 const dose = (it) => `${it.sets} × ${it.reps}${it.unit === 'reps' ? '' : ' ' + it.unit}${it.each ? ' each' : ''}`;
 
+// Today's plan days plus the quick workout, if one was built today
+const dayOf = (k) => (k === 'quick' ? state.quick : PROGRAM.days[k]);
+const quickId = () => ymd() + '-quick';
 async function loadSession(day) {
   const id = ymd() + '-' + day;
   state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
 }
-const saveSession = () => { const s = state.session; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), PROGRAM?.days[s.day]?.title); return db.put('sessions', s).catch(() => {}); };
+const sessionTitle = (s) => (s.quick ? `${s.quick.title}: ${areaNames(s.quick.areas).toLowerCase()}` : PROGRAM?.days[s.day]?.title);
+const saveSession = () => { const s = state.session; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
 
 async function renderToday() {
   if (!pastCache) await loadPast();
   if (state.profile && PROGRAM && (PROGRAM.block !== blockInfo().block || (PROGRAM.beginner && PROGRAM.week !== blockInfo().weeks))) PROGRAM = state.plan = makePlan(state.profile);
-  state.day ??= autoDay();
+  const qs = await db.get('sessions', quickId()).catch(() => null);
+  state.quick = qs?.quick || null; state.quickDone = !!qs && qs.pain != null;
+  state.day ??= state.quick && !state.quickDone ? 'quick' : autoDay();
+  if (state.day === 'quick' && !state.quick) state.day = autoDay();
   const day = state.day;
   await loadSession(day);
-  if (!PROGRAM.days[day] && !['rest', 'back'].includes(day)) state.day = 'rest';
-  const chips = [...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title]), ['rest', 'Walk'], ['back', PROGRAM.dailyTitle]]
+  if (!dayOf(day) && !['rest', 'back'].includes(day)) state.day = 'rest';
+  // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
+  const heroOffers = !PROGRAM.days[autoDay()] && !(await myStats()).today;
+  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title]), ['rest', 'Walk'], ['back', PROGRAM.dailyTitle]]
     .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
-  const d = PROGRAM.days[day];
+  const d = dayOf(day);
   let body;
-  if (d) {
+  if (day === 'quick' && d) body = quickHtml(d);
+  else if (d) {
     body = `<p class="lead">${esc(d.title)}</p>
       <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}${PROGRAM.beginner ? '' : ` · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4`}</p>
       ${dayMapHtml(d)}
@@ -140,7 +150,7 @@ async function renderToday() {
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
   const plan = ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
-      <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>`
+      <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
@@ -153,10 +163,11 @@ async function renderToday() {
   });
   view.querySelectorAll('[data-swap]').forEach((b) => b.addEventListener('click', () => swapSheet(planItem(b.dataset.swap))));
   $('#hero-go')?.addEventListener('click', () => {
-    const k = autoDay(); state.day = PROGRAM.days[k] ? k : state.day; const it = PROGRAM.days[state.day]?.items.find((x) => !(state.session.log[x.id] || []).some((t) => t.done)) || PROGRAM.days[state.day]?.items[0];
+    const k = $('#hero-go').dataset.go; const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
     state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   });
-  $('#hero-log')?.addEventListener('click', () => go('history'));
+  view.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => quickSheet()));
+  $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, seed: (state.quick.seed || 0) + 1 }));
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
@@ -172,19 +183,25 @@ async function renderToday() {
   view.querySelectorAll('.setbtn').forEach((b) => b.addEventListener('click', () => {
     const s = setLog(b.dataset.ex)[b.dataset.i]; s.done = !s.done; if (s.done) fun.buzz(); saveSession(); renderToday();
   }));
-  $('#daymap')?.addEventListener('click', () => daySheet(PROGRAM.days[state.day]));
+  $('#daymap')?.addEventListener('click', () => daySheet(dayOf(state.day)));
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
 }
 function swapSheet(it) {
-  const key = it.swapped || it.id, opts = swapOptions(key, state.profile).filter((x) => x !== it.id);
+  const key = it.swapped || it.id, inQuick = state.day === 'quick' ? state.quick.items.map((x) => x.id) : [];
+  const opts = swapOptions(key, state.profile).filter((x) => x !== it.id && !inQuick.includes(x) && (state.day !== 'quick' || quickFits(x, state.profile, state.quick.place)));
   const gear = { Bodyweight: 'No equipment', 'Resistance band': 'Resistance band', 'Dumbbell or kettlebell': 'Dumbbell or kettlebell', Machine: 'Gym machine' };
   sheet(`<div class="sheet-head"><h2>Swap ${esc(EXERCISES[it.id].name)}</h2><button class="btn small" data-close>Close</button></div>
-    <p class="kv">Same muscles, sorted by the least equipment. ${state.profile.injuries?.length ? 'Moves that are hard on your ' + esc(state.profile.injuries.join(', ')) + ' are left out. ' : ''}Your pick is used every time this move comes up.</p>
+    <p class="kv">Same muscles, sorted by the least equipment. ${state.profile.injuries?.length ? 'Moves that are hard on your ' + esc(state.profile.injuries.join(', ')) + ' are left out. ' : ''}${state.day === 'quick' ? 'Only for this workout.' : 'Your pick is used every time this move comes up.'}</p>
     ${it.swapped ? `<button class="sw-opt orig" data-pick="${esc(key)}"><span class="ex-thumb">${demoImg(key)}</span><span><b>Back to ${esc(EXERCISES[key].name)}</b><small>The original move</small></span></button>` : ''}
     ${opts.map((x) => `<button class="sw-opt" data-pick="${esc(x)}"><span class="ex-thumb">${demoImg(x)}</span><span><b>${esc(EXERCISES[x].name)}</b><small>${esc(gear[META[x].equip] || META[x].equip)} · ${esc(META[x].muscles.join(', '))}</small></span></button>`).join('')}`);
   $('#sheet-body').querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', async () => {
+    if (state.day === 'quick') {
+      const id = b.dataset.pick, q = state.session.quick;
+      q.items = q.items.map((x) => (x.id === it.id ? { ...x, ...quickDose(id), id, swapped: id === key ? undefined : key } : x));
+      await db.put('sessions', state.session); state.open = id; closeSheet(true); return renderToday();
+    }
     const swaps = { ...(state.profile.swaps || {}) };
     if (b.dataset.pick === key) delete swaps[key]; else swaps[key] = b.dataset.pick;
     state.profile = { ...state.profile, swaps }; await db.put('kv', state.profile, 'profile');
@@ -192,7 +209,7 @@ function swapSheet(it) {
   }));
 }
 function planItem(id) {
-  const d = PROGRAM.days[state.day];
+  const d = dayOf(state.day);
   return (d ? d.items : PROGRAM.backRoutine).find((x) => x.id === id);
 }
 function setLog(id) {
@@ -259,6 +276,65 @@ function focusSheet() {
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; closeSheet(true); toast('Plan updated'); go(state.tab);
   });
 }
+/* ---------- Quick workout: pick areas and a time, the app builds it ---------- */
+const QUICK_PLACE = [['gym', 'Gym'], ['dumbbells', 'Dumbbells'], ['bands', 'Bands'], ['bodyweight', 'Nothing']];
+// What was trained today or yesterday and what the plan has for tomorrow: those areas get fewer sets
+async function nearbyWork() {
+  const yday = daysAgo(1), near = [];
+  for (const s of await db.all('sessions').catch(() => [])) {
+    if ((s.date !== yday && s.date !== ymd()) || s.id === quickId() || !sessionDone(s)) continue;
+    const ticked = Object.keys(s.log || {}).filter((id) => s.log[id].some((t) => t.done || t.kg || t.reps));
+    near.push(...(ticked.length ? ticked : s.plan || []));
+  }
+  const recent = new Set(areasOf(near)[0]);
+  for (const d of [yday, ymd()]) ((await db.get('kv', dayKey(d)).catch(() => null))?.extra || []).forEach((e) => areasIn(e).forEach((a) => recent.add(a)));
+  const t = new Date(); t.setDate(t.getDate() + 1);
+  const next = ownCoach() ? null : PROGRAM.days[PROGRAM.schedule[t.getDay()]], nextIds = (next?.items || []).map((x) => x.id);
+  return { recent: [...recent], next, nextAreas: areasOf(nextIds)[0], moves: [...near, ...nextIds] };
+}
+// A new build keeps the moves that already have ticked sets
+async function makeQuick({ areas, mins, place, seed = 0 }) {
+  const s = (await db.get('sessions', quickId()).catch(() => null)) || { id: quickId(), date: ymd(), day: 'quick', log: {}, pain: null, notes: '' };
+  const near = await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = (s.quick?.items || []).filter(begun);
+  const q = buildQuick(state.profile, areas, mins, { place, seed, keep, light: [...new Set([...near.recent, ...near.nextAreas])], avoid: near.moves });
+  const was = q.light.filter((a) => near.recent.includes(a)), soon = q.light.filter((a) => near.nextAreas.includes(a) && !was.includes(a));
+  const why = [was.length && `you just worked your ${areaNames(was).toLowerCase()}`, soon.length && `${near.next.title} is tomorrow`].filter(Boolean).join(', and ');
+  q.why = why ? `Fewer sets today because ${why}.` : '';
+  s.quick = q; for (const id of Object.keys(s.log)) if (!q.items.some((x) => x.id === id)) delete s.log[id];
+  await db.put('sessions', s); state.day = 'quick'; state.open = null; await renderToday();
+}
+function quickHtml(q) {
+  const begun = q.items.some((x) => (state.session.log[x.id] || []).some((t) => t.done)), done = state.session.pain != null;
+  return `<p class="lead" id="q-top">${esc(q.title)}</p><p class="sub">${esc(areaNames(q.areas))} · about ${q.est} min</p>
+    ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Different moves'}</button></div>`}
+    ${dayMapHtml(q)}
+    ${q.why ? `<div class="note">${esc(q.why)}</div>` : ''}
+    ${q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
+    ${q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
+    ${q.est <= q.mins - 10 ? `<div class="note">This is shorter than ${q.mins} min on purpose. It's enough for these areas in one day. Add another area to train longer.</div>` : ''}
+    <div class="note"><b>Warm up:</b> ${esc(q.warmup)}</div>
+    ${q.items.map(exCard).join('')}
+    <div class="note"><b>Finish:</b> ${esc(q.finisher)}</div><div class="note">${esc(q.note)}</div>
+    <button class="btn primary wide" id="finish">${done ? 'Session saved · edit' : 'Finish session'}</button>`;
+}
+function quickSheet() {
+  const q = state.quickDone ? null : state.quick, p = state.profile, picked = new Set(q?.areas || []);
+  let mins = q?.mins || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? 'bodyweight' : p.place);
+  sheet(`<div class="sheet-head"><h2>Pick your areas</h2><button class="btn small" data-close>Close</button></div>
+    <div id="bmp" class="q-pick"></div>
+    <p class="lbl">How long?</p><div class="q-mins">${[30, 45, 60].map((m) => `<button type="button" data-qm="${m}"><b>${m === 60 ? '1' : m}</b>${m === 60 ? 'hour' : 'min'}</button>`).join('')}</div>
+    <p class="lbl">What do you have today?</p><div class="q-place bm-chips">${QUICK_PLACE.map(([k, l]) => `<button type="button" class="chip" data-qp="${k}">${l}</button>`).join('')}</div>
+    <div class="q-go"><button class="btn primary wide big" id="q-build"></button></div>`);
+  const mark = (sel, key, v) => document.querySelectorAll(sel).forEach((b) => { const on = b.dataset[key] === String(v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const paint = () => { mark('[data-qm]', 'qm', mins); mark('[data-qp]', 'qp', place); const b = $('#q-build'); b.disabled = !picked.size; b.textContent = picked.size ? 'Build my workout' : 'Pick an area first'; };
+  bindPicker($('#bmp'), picked, paint);
+  document.querySelectorAll('[data-qm]').forEach((b) => b.addEventListener('click', () => { mins = +b.dataset.qm; paint(); }));
+  document.querySelectorAll('[data-qp]').forEach((b) => b.addEventListener('click', () => { place = b.dataset.qp; paint(); }));
+  $('#q-build').addEventListener('click', async () => {
+    $('#q-build').disabled = true; await makeQuick({ areas: [...picked], mins, place, seed: q?.seed || new Date().getDate() }); closeSheet(true);
+    $('#q-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
 function exCard(it) {
   const ex = EXERCISES[it.id], log = state.session.log[it.id] || [], sg = suggest(it);
   const done = log.length && log.filter((s) => s.done).length >= it.sets;
@@ -283,7 +359,7 @@ function exCard(it) {
         <button class="setbtn ${s.done ? 'on' : ''}" data-ex="${it.id}" data-i="${i}" aria-label="Mark set ${i + 1} done">✓</button>
       </div>`).join('')}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
-      <button class="btn" data-addset="${it.id}">+ Set</button>${PROGRAM.beginner || !state.day || !PROGRAM.days[state.day] ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
+      <button class="btn" data-addset="${it.id}">+ Set</button>${state.day !== 'quick' && (PROGRAM.beginner || !PROGRAM.days[state.day]) ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
       ${it.swapped ? `<p class="kv">Swapped in for ${esc(EXERCISES[it.swapped]?.name || '')}.</p>` : ''}
       <textarea class="ta" data-exnote="${it.id}" rows="2" placeholder="Note for this exercise: seat height, weight to try next time, how it felt…" aria-label="Exercise note">${esc(state.session.exNotes?.[it.id] || '')}</textarea>
     </div>` : ''}
@@ -302,7 +378,7 @@ function openFinish() {
   const f = $('#fin');
   f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
   f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
-    s.plan = PROGRAM.days[s.day]?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
+    s.plan = dayOf(s.day)?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
     await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
 }
 
@@ -341,14 +417,14 @@ async function loadPast() {
 function lastTime(id) {
   for (const s of pastCache?.ss || []) {
     const sets = (s.log?.[id] || []).filter((t) => t.done || t.kg || t.reps);
-    if (sets.length) return { date: s.date, sets };
+    if (sets.length) return { date: s.date, sets, planned: s.quick?.items.find((x) => x.id === id)?.sets };
   }
   return null;
 }
 function suggest(it) {
   const last = lastTime(it.id); if (!last) return null;
   const kgs = last.sets.map((t) => num(t.kg) || 0), top = Math.max(...kgs);
-  const allClean = last.sets.length >= it.sets && last.sets.every((t) => t.done && (num(t.reps) ?? 0) >= it.reps);
+  const allClean = last.sets.length >= Math.min(it.sets, last.planned || it.sets) && last.sets.every((t) => t.done && (num(t.reps) ?? 0) >= it.reps);
   const recent = (pastCache.vids || []).filter((v) => v.ex === it.id && v.summary?.score != null && (Date.now() - v.at) / 864e5 < 21);
   const form = recent.length ? recent.reduce((t, v) => t + v.summary.score, 0) / recent.length : null;
   if (bwOnly(it.id)) {
@@ -376,7 +452,7 @@ async function checkinData() {
     planned = Math.max(1, Math.round(weeklyTarget() * ((parseYmd(ymd()) - parseYmd(from)) / 864e5 + 1) / 7));
   } else {
     for (let d = parseYmd(from); ymd(d) <= ymd(); d.setDate(d.getDate() + 1)) if (PROGRAM.schedule[d.getDay()]) planned++;
-    done = new Set(ss.filter((s) => s.date >= from && PROGRAM.days[s.day] && sessionDone(s)).map((s) => s.date)).size;
+    done = new Set(ss.filter((s) => s.date >= from && (PROGRAM.days[s.day] || s.quick) && sessionDone(s)).map((s) => s.date)).size;
   }
   const adherence = planned ? Math.min(1, done / planned) : null;
   // weight trend: this week vs last week
@@ -611,7 +687,7 @@ async function renderDay(d, x) {
       if (!done.length && !note) return '';
       return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(t.kg || 0)} kg × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
-    return `<div class="note"><b>${esc(plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
+    return `<div class="note"><b>${esc((s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
       <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}</div>`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
@@ -724,7 +800,8 @@ async function heroHtml(goalCard = '') {
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
   const btn = doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
     : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
-    : planned ? `<button class="btn primary wide big" id="hero-go">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" id="hero-log">Log a walk or activity</button>';
+    : state.quick && !state.quickDone ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
+    : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}
@@ -1278,7 +1355,7 @@ async function saveGroups(list) {
 }
 async function shareActiveDays() {
   // dates only: which days you trained or logged an activity
-  for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s) && PROGRAM.days[s.day]) await sync.activeDay(s.date, true, '');
+  for (const s of await db.all('sessions').catch(() => [])) if (sessionDone(s) && (PROGRAM.days[s.day] || s.quick)) await sync.activeDay(s.date, true, '');
   for (const x of await db.all('kv').catch(() => [])) if (x?.kind === 'day' && x.extra?.length) await sync.activeDay(x.date, false, x.extra.map((t) => t.what).join(', '));
   sync.flush();
 }

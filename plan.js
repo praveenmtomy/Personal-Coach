@@ -382,6 +382,95 @@ export function buildPlan(p, opt = {}) {
   };
 }
 
+/* ---------- Quick workout: built on the spot from areas and a time ---------- */
+// Easy moves for someone who is just starting
+const EASY_IDS = ['bw-box-squat', 'incline-push-up', 'close-push-up', 'glute-bridge', 'bird-dog', 'dead-bug', 'step-up', 'side-plank-knees', 'wall-slide', 'calf-raise'];
+const PLACE_GEAR = { gym: ['Machine', 'Dumbbell or kettlebell', 'Bodyweight'], dumbbells: ['Dumbbell or kettlebell', 'Bodyweight'], bands: ['Resistance band', 'Bodyweight'], bodyweight: ['Bodyweight'] };
+// Moves that feel alike: a second one is only used when there's nothing fresher
+const KIND = Object.fromEntries(Object.entries({
+  squat: ['goblet-box-squat', 'bw-box-squat', 'leg-press', 'band-squat'], lunge: ['step-up', 'reverse-lunge', 'band-split-squat'], hinge: ['hip-hinge', 'db-rdl', 'band-rdl'], bridge: ['glute-bridge', 'band-glute-bridge'],
+  press: ['chest-press', 'db-floor-press', 'band-chest-press'], incline: ['db-incline-press', 'incline-push-up', 'close-push-up'], overhead: ['half-kneeling-press', 'band-shoulder-press', 'pike-push-up'],
+  row: ['chest-supported-row', 'seated-cable-row', 'db-row', 'inverted-row', 'band-row', 'band-bent-row'], pulldown: ['lat-pulldown', 'band-pulldown'], carry: ['farmer-carry', 'suitcase-carry'], twist: ['pallof-press', 'band-pallof-press'],
+  curl: ['db-curl', 'band-curl'] }).flatMap(([k, ids]) => ids.map((id) => [id, k])));
+// When time is short, the big areas go first
+const BIG_FIRST = ['legs', 'back', 'chest', 'glutes', 'shoulders', 'core', 'arms', 'calves'];
+const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slide'];
+const orderOf = (id) => (worked(id)[0][0] === 'core' ? 3 : SMALL.includes(id) ? 2 : 1); // big moves first, core last
+const WARM = 5, COOL = 2;
+// Minutes one move takes: the sets, the rest between them and a minute to set up
+export function moveMinutes(it) {
+  const side = it.each ? 2 : 1, work = it.unit === 'min' ? it.reps * 60 : it.reps * side * (it.unit === 'reps' ? 4 : 1);
+  return (it.sets * (work + (orderOf(it.id) === 1 ? 75 : 45)) + 60) / 60;
+}
+const isCareful = (p) => p.exp !== 'regular' || p.age >= 45 || (p.injuries || []).length > 0;
+// Does a move suit this person with the equipment they have today?
+export const quickFits = (id, p, place) => !!(META[id] && DOSE[id]) && PLACE_GEAR[place].includes(META[id].equip) && !(p.injuries || []).some((a) => SWAPS[a]?.[id])
+  && (p.exp !== 'starting' || EASY_IDS.includes(id)) && !(id === 'pike-push-up' && (isCareful(p) || p.conditions));
+export const quickDose = (id) => { const [reps, unit = 'reps', each = false] = DOSE[id]; return { reps, unit, each }; };
+/* areas: what to train; minutes: 30, 45 or 60
+   opt.place: what they have today; opt.light: areas trained yesterday or planned tomorrow (fewer sets);
+   opt.avoid: moves from those days, used only if nothing else fits; opt.keep: moves already started, never removed; opt.seed: a different mix */
+export function buildQuick(p, areas, minutes, opt = {}) {
+  const picked = Object.keys(AREAS).filter((a) => areas.includes(a)), light = opt.light || [], avoid = opt.avoid || [], seed = opt.seed || 0;
+  const place = PLACE_GEAR[opt.place || p.place] ? opt.place || p.place : 'gym', starting = p.exp === 'starting';
+  const careful = isCareful(p), deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
+  const strength = p.goal === 'strength' && p.exp === 'regular';
+  const ok = (id) => quickFits(id, p, place);
+  const baseSets = starting || deload || (careful && !p.extraSet) || (minutes <= 30 && picked.length >= 4) ? 2 : 3;
+  // hard sets one area gets in a single workout: past this, more sets only add soreness
+  const cap = (a) => (light.includes(a) ? 4 : starting || deload ? 4 : careful ? 6 : 9);
+  const maxMoves = { 30: 4, 45: 6, 60: 7 }[minutes] || 5;
+  const items = [...(opt.keep || [])], sets = Object.fromEntries(Object.keys(AREAS).map((a) => [a, 0]));
+  const count = (it) => worked(it.id)[0].forEach((a) => { sets[a] += it.sets; });
+  items.forEach(count);
+  const used = () => items.reduce((t, x) => t + moveMinutes(x), 0), room = minutes - WARM - COOL;
+  const make = (id) => {
+    const own = p.swaps?.[id], swapped = own && ok(own) && !items.some((x) => x.id === own) ? id : null; if (swapped) id = own;
+    const [reps, unit = 'reps', each = false] = DOSE[id];
+    return { id, sets: worked(id)[0].some((a) => light.includes(a)) ? Math.min(2, baseSets) : baseSets, reps: unit !== 'reps' ? reps : starting ? Math.min(reps, 10) : strength ? Math.max(6, reps - 4) : reps, unit, each, ...(swapped ? { swapped } : {}) };
+  };
+  const shuffle = (id) => { let h = seed * 7919 + 17; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; return h / 9973; };
+  const score = (id) => {
+    const kinds = items.map((x) => KIND[x.id] || x.id), [main] = worked(id);
+    return PLACE_GEAR[place].indexOf(META[id].equip) * 0.8 + (kinds.includes(KIND[id] || id) ? 3 : 0) + (avoid.includes(id) ? 1.5 : 0) + main.filter((a) => !picked.includes(a)).length * 0.5 + shuffle(id) * 1.6;
+  };
+  const add = (pool) => {
+    const free = pool.filter((id) => ok(id) && !items.some((x) => x.id === id || x.swapped === id)).sort((a, b) => score(a) - score(b));
+    for (const id of free) {
+      const it = make(id), main = worked(it.id)[0];
+      if (used() + moveMinutes(it) > room + 1.5) continue;
+      if (main.some((a) => sets[a] + it.sets > cap(a))) continue;
+      items.push(it); count(it); return true;
+    }
+    return false;
+  };
+  const all = Object.keys(WORK), full = () => items.length >= Math.max(maxMoves, (opt.keep || []).length);
+  // the picked area with the fewest sets goes next, so every one gets its share
+  const open = new Set(picked);
+  while (!full() && open.size) {
+    const a = [...open].sort((x, y) => sets[x] - sets[y] || BIG_FIRST.indexOf(x) - BIG_FIRST.indexOf(y))[0];
+    if (!add(all.filter((id) => worked(id)[0].includes(a)))) open.delete(a);
+  }
+  // still time: moves where a picked area helps, then core, which is fine on most days
+  let extra = 0;
+  while (!full() && extra < 2 && add(all.filter((id) => !worked(id)[0].some((a) => light.includes(a)) && worked(id)[1].some((a) => picked.includes(a) && !light.includes(a))))) extra++;
+  if (!picked.includes('core')) for (let i = 0; i < 2 && !full(); i++) if (!add(all.filter((id) => worked(id)[0].join() === 'core'))) break;
+  const rank = (x) => orderOf(x.id) + (orderOf(x.id) < 3 && !worked(x.id)[0].some((a) => picked.includes(a)) ? 1.5 : 0);
+  items.sort((a, b) => rank(a) - rank(b));
+  const spare = Math.round(minutes - WARM - COOL - used()), cardio = spare >= 4 ? Math.min(20, spare) : 0;
+  const est = Math.round((WARM + COOL + used() + cardio) / 5) * 5;
+  const left = picked.filter((a) => !items.some((x) => worked(x.id).flat().includes(a))), fits = (a) => all.some((id) => ok(id) && worked(id)[0].includes(a));
+  const how = place === 'gym' ? 'bike, rower or walk' : 'brisk walk or march on the spot';
+  return {
+    title: 'Quick workout', areas: picked, mins: minutes, place, seed, est, items,
+    noMove: left.filter((a) => !fits(a)), noTime: left.filter(fits),
+    light: picked.filter((a) => light.includes(a)),
+    warmup: `${WARM} min ${place === 'gym' ? 'easy bike or walk' : 'brisk walk or march on the spot'}, then one light, slow set of your first move.`,
+    finisher: cardio ? `${cardio} min ${how}, at a pace where you can still talk. Then stretch for ${COOL} min.` : `Stretch gently for ${COOL} min.`,
+    note: `${starting || careful ? 'Stop each set while you could still do 3 or 4 more.' : 'Stop each set while you could still do 2 or 3 more.'} Your usual plan stays the same.`,
+  };
+}
+
 function ymdLocal(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 // Weight step for progressive overload: bigger jumps for big leg moves
 export const STEP = (id) => (['leg-press'].includes(id) ? 5 : 2.5);
