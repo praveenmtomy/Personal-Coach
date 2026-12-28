@@ -458,3 +458,5 @@ h1,h2,h3,.lead,.stat .v,.lb-n,.lb-c{font-weight:600}
 .wn-step{display:flex;justify-content:space-between;align-items:center;text-align:center}.wn-step p{margin:0}.wn-step b{display:block;font:600 2rem/1.1 var(--head)}
 .wn-step button{width:56px;height:56px;flex:none;border:0;border-radius:50%;background:light-dark(#4a3528,#f2dcc0);color:light-dark(#fff7e8,#2b2119);font:600 1.8rem/1 var(--head);touch-action:manipulation}
 #wornq .note h3{margin:0 0 6px}.wn-done{text-align:center}.wn-done p{margin:2px 0}.cal-est{margin:6px 0 0}
+#toast:not(.on){pointer-events:none;visibility:hidden}
+#wornq,#worn-home{scroll-margin-top:72px}

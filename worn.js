@@ -25,7 +25,7 @@ export const wornText = (w) => has(w) ? w.items.map((x) => `${PLACES[x.place]}, 
 const summary = (w) => `<div class="wn-last"><div class="wn-mini">${figure(w.items.map((x) => x.place), false)}</div><div><b>${w.items.map((x) => `${PLACES[x.place]}, ${wt(x.kg, 2)}${x.place === 'torso' ? '' : ' each'}`).join('<br>')}</b><span class="kv">${w.brand && w.brand !== 'Not sure' ? w.brand : ''}</span></div></div>`;
 export const wornCard = (w, attr) => has(w) ? `<div class="note wn-card">${summary(w)}<button class="btn small" ${attr}>Change</button></div>` : '';
 
-// Next weight up or down. Kilogear moves in its own pieces, other brands in round numbers of the unit shown.
+// Next weight up or down. Kilogear moves in its own pieces, other brands in round numbers of the unit shown. dir 0 = nearest step.
 export function nextKg(kg, dir, brand, place) {
   const max = MAX[place];
   if (brand === 'Kilogear') { const n = Math.min(Math.floor(max / LB4), Math.max(1, Math.round(kg / LB4) + dir)); return Math.round(n * LB4 * 1000) / 1000; }
@@ -40,7 +40,7 @@ export function askWorn(root, { title = 'Did you wear weights today?', last, old
   let brand = (old || last)?.brand || '', kgs = Object.fromEntries(((has(old) ? old : has(last) ? last : null)?.items || []).map((x) => [x.place, x.kg]));
   const order = () => Object.keys(PLACES).filter((p) => p in kgs), on = (s, fn) => root.querySelectorAll(s).forEach((b) => b.addEventListener('click', () => fn(b)));
   // while picking, the rest of the sheet steps aside
-  const show = (html, busy) => { root.innerHTML = html; root.parentElement.classList.toggle('wn-busy', !!busy); };
+  const show = (html, busy) => { root.innerHTML = html; root.parentElement.classList.toggle('wn-busy', !!busy); if (busy === 'top') root.scrollIntoView({ block: 'start' }); };
   let sending = false;
   const finish = async (rec) => { if (sending) return; sending = true; try { await save(rec); show(await done?.(rec) || ''); } catch { sending = false; root.insertAdjacentHTML('beforeend', '<p class="err">Couldn\'t save. Please try again.</p>'); } };
   const none = () => finish({ none: true });
@@ -54,24 +54,24 @@ export function askWorn(root, { title = 'Did you wear weights today?', last, old
     }
     on('[data-yes]', where); on('[data-no]', none);
   };
-  const where = () => {
+  const where = (first) => {
     const p = order();
     show(`<div class="wn-head"><h2>Where did you wear them?</h2>${old ? '' : '<button type="button" class="btn small" data-back>Back</button>'}</div><p class="kv">Tap the body or the names.</p>
       <div class="wn-fig">${figure(p, true)}</div><div class="pick-row bm-chips">${Object.entries(PLACES).map(([k, l]) => `<button type="button" class="chip ${k in kgs ? 'on' : ''}" aria-pressed="${k in kgs}" data-wp="${k}">${l}</button>`).join('')}</div>
-      <button type="button" class="btn primary wide" data-next ${p.length ? '' : 'disabled'}>Next</button>${old ? '<button type="button" class="btn wide" data-no style="margin-top:8px">I wore none</button>' : ''}`, true);
-    on('[data-wp]', (b) => { const k = b.dataset.wp; if (k in kgs) delete kgs[k]; else kgs[k] = START[k]; where(); });
+      <button type="button" class="btn primary wide" data-next ${p.length ? '' : 'disabled'}>Next</button>${old ? '<button type="button" class="btn wide" data-no style="margin-top:8px">I wore none</button>' : ''}`, first ? 'top' : true);
+    on('[data-wp]', (b) => { const k = b.dataset.wp; if (k in kgs) delete kgs[k]; else kgs[k] = START[k]; where(false); });
     on('[data-back]', start); on('[data-next]', heavy); on('[data-no]', none);
   };
-  const heavy = () => {
-    if (brand === 'Kilogear') for (const p of order()) kgs[p] = nextKg(kgs[p], 0, brand, p);
+  const heavy = (first) => {
+    for (const p of order()) kgs[p] = nextKg(kgs[p], 0, brand, p);
     show(`<div class="wn-head"><h2>How heavy?</h2><button type="button" class="btn small" data-back>Back</button></div>
       <h3 class="h3">Which brand?</h3><div class="pick-row wn-brand">${BRANDS.map((b) => `<button type="button" class="chip ${b === brand ? 'on' : ''}" aria-pressed="${b === brand}" data-b="${b}">${b}</button>`).join('')}</div>
       <div class="wn-unit"><span>Show in</span><div class="seg" role="radiogroup" aria-label="Unit">${['kg', 'lb'].map((u) => `<button type="button" role="radio" aria-checked="${unit() === u}" class="${unit() === u ? 'on' : ''}" data-u="${u}">${u}</button>`).join('')}</div></div>
       ${order().map((p) => `<div class="note"><h3>${PLACES[p]}${p === 'torso' ? '' : ', each side'}</h3><div class="wn-step"><button type="button" data-p="${p}" data-d="-1" aria-label="Lighter">−</button><p aria-live="polite"><b>${wt(kgs[p], 2)}</b>${p === 'torso' ? '' : `<span class="kv">${wt(kgs[p] * 2, 2)} in total</span>`}</p><button type="button" data-p="${p}" data-d="1" aria-label="Heavier">+</button></div></div>`).join('')}
-      <button type="button" class="btn primary wide" data-save>Save</button>`, true);
-    on('[data-b]', (b) => { brand = b.dataset.b; heavy(); });
-    on('[data-u]', async (b) => { await onUnit(b.dataset.u); heavy(); });
-    on('[data-d]', (b) => { const { p, d } = b.dataset; kgs[p] = nextKg(kgs[p], +d, brand, p); heavy(); root.querySelector(`[data-p="${p}"][data-d="${d}"]`)?.focus({ preventScroll: true }); });
+      <button type="button" class="btn primary wide" data-save>Save</button>`, first ? 'top' : true);
+    on('[data-b]', (b) => { brand = b.dataset.b; heavy(false); });
+    on('[data-u]', async (b) => { await onUnit(b.dataset.u); heavy(false); });
+    on('[data-d]', (b) => { const { p, d } = b.dataset; kgs[p] = nextKg(kgs[p], +d, brand, p); heavy(false); root.querySelector(`[data-p="${p}"][data-d="${d}"]`)?.focus({ preventScroll: true }); });
     on('[data-back]', where); on('[data-save]', () => finish({ brand, items: order().map((place) => ({ place, kg: kgs[place] })) }));
   };
   if (old) where(); else start();
