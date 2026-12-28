@@ -59,8 +59,8 @@ export function session(s, title) {
     back_pain: s.pain ?? '', notes: [s.notes, ...Object.entries(s.exNotes || {}).filter(([, n]) => n).map(([id, n]) => `${EXERCISES[id]?.name || id}: ${n}`)].filter(Boolean).join(' | ') });
 }
 export const body = (b) => enqueue('body', { id: device + ':' + b.date, ...who(), date: b.date, weight_kg: b.weight ?? '', waist_cm: b.waist ?? '' });
-// Personal trainer sessions: the group sees "PT session · legs" (never effort or notes) and they count as a workout
-export const ptName = (e) => `PT session${e.focus ? ' · ' + e.focus.toLowerCase() : ''}`;
+// People's own workouts: the group sees "Workout · legs" ("PT session" on older ones), never effort or notes, and they count as a workout
+export const ptName = (e) => `${e.what === 'PT session' ? 'PT session' : 'Workout'}${e.focus ? ' · ' + e.focus.toLowerCase() : ''}`;
 const actName = (e) => (e.pt ? ptName(e) : e.what);
 export const day = (d) => { activeDay(d.date, (d.extra || []).some((e) => e.pt), (d.extra || []).map(actName).join(', '), true); return dayRow(d); };
 const dayRow = (d) => enqueue('activities', { id: device + ':' + d.date, ...who(), date: d.date,
