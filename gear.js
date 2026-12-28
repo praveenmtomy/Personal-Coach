@@ -1,6 +1,6 @@
 // Gear page: links to other shops. Nothing is sold, paid for or tracked inside the app.
 // Prices are left out on purpose: they change on the shop's site. An item with no url is not shown.
-// note = a line people should see before they tap, such as who runs the shop or that FitBurrow earns from a sale.
+// note = a line people should see before they tap, such as shipping. The line about earning from sales covers every shop; keep it while any of them pays.
 const pic = (d) => `<svg viewBox="0 0 64 64" aria-hidden="true">${d}</svg>`;
 const PICS = {
   bands: pic('<path class="g1" d="M14 20c0-9 36-9 36 0v24c0 9-36 9-36 0Z"/><path class="g2" d="M23 24c0-5 18-5 18 0v16c0 5-18 5-18 0Z"/>'),
@@ -11,7 +11,7 @@ const PICS = {
 };
 const PP = 'https://www.powerandpace.com.au/store-1/p/';
 export const SHOPS = [
-  { name: 'Power + Pace', site: 'powerandpace.com.au', note: "FitBurrow's maker is part of Power + Pace.", items: [
+  { name: 'Power + Pace', site: 'powerandpace.com.au', note: '', items: [
     { name: 'Exercise bands', text: 'For band workouts at home or away.', pic: 'bands', url: PP + 'exercise-bands' },
     { name: 'Water kettlebell', text: 'A kettlebell you fill with water.', pic: 'kettlebell', url: PP + 'water-kettlebell' },
     { name: 'Weighted cricket balls', text: 'Set of 4: 110, 180, 220 and 260 g.', pic: 'balls', url: PP + 'weighted-cricket-ball' },
@@ -27,6 +27,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 export function gearHtml(shops = SHOPS, online = true) {
   const list = shops.map((s) => ({ ...s, items: s.items.filter((x) => /^https:\/\//.test(x.url || '')) })).filter((s) => s.items.length);
   return `<p class="sub">Tap an item to see it on the shop's own website. You buy from the shop, not from FitBurrow.</p>
+    <p class="kv">FitBurrow's maker works with these shops and may earn from sales.</p>
     ${online ? '' : '<div class="note">You\'re offline. The shops will open once you have internet.</div>'}
     ${list.map((s) => `<h2>${esc(s.name)}</h2>${s.note ? `<p class="kv">${esc(s.note)}</p>` : ''}
       ${s.items.map((x) => `<a class="gear-i" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><span class="gear-p">${PICS[x.pic] || ''}</span><span><b>${esc(x.name)}</b><small>${esc(x.text)}</small><em>Opens ${esc(s.site)} ↗</em></span></a>`).join('')}`).join('')}`;
