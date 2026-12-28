@@ -301,7 +301,9 @@ function openFinish() {
     </form>`);
   const f = $('#fin');
   f.pain.addEventListener('input', () => { $('#painv').textContent = f.pain.value; });
-  f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value; await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
+    s.plan = PROGRAM.days[s.day]?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
+    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
 }
 
 async function blockNote() {
