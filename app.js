@@ -32,7 +32,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '66';
+export const APP_VERSION = '67';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1089,10 +1089,27 @@ async function saveBreaks(list) {
 async function homeMood() { const st = await myStats(), brk = br.current(state.settings.breaks); return { st, brk, back: !brk && br.backAfter(state.settings.breaks, st.last) }; }
 // Would the streak still be alive if the days since the last activity were a break?
 const lostStreak = (st) => { const t = fun.stats(st.days, st.target, br.add(state.settings.breaks, br.shift(st.last, 1), daysAgo(1))).streak; return t > st.streak ? t : 0; };
-function awayHero({ st, brk }) {
-  const text = brk ? ['☕', 'Taking a break', st.streak ? `Rest up. Your ${st.streak}-week streak is safe.` : 'Rest up. See you soon.', brk.until ? `Back on ${fmtDate(br.shift(brk.until, 1))}` : 'Back whenever you\'re ready']
-    : ['👋', `Welcome back${state.profile.name ? ', ' + state.profile.name.trim().split(/\s+/)[0] : ''}`, noPlan() ? 'Good to see you! A 10-minute walk is plenty for today.' : 'Good to see you! 10 easy minutes is plenty for today.', st.streak ? `🔥 Your ${st.streak}-week streak is safe` : ''];
-  const lost = brk ? 0 : lostStreak(st);
+// The wombat from the app icon, asleep under a blanket in a lamplit burrow
+const NAP = `<svg class="nap" viewBox="0 0 350 190" aria-hidden="true"><defs><linearGradient id="npSoil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="bw-s1"/><stop offset="1" class="bw-s2"/></linearGradient>
+  <radialGradient id="npGlow" cx=".5" cy=".45"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".6" stop-color="#f6b440"/><stop offset="1" stop-color="#d98a1e"/></radialGradient><clipPath id="npRoom"><ellipse cx="175" cy="120" rx="112" ry="58"/></clipPath></defs>
+  <rect width="350" height="190" class="np-sky"/><path d="M306 12a13 13 0 1 0 12 19a11 11 0 0 1-12-19Z" fill="#fbefc8"/><g fill="#fbefc8"><circle cx="42" cy="17" r="1.6"/><circle cx="98" cy="27" r="1.3"/><circle cx="150" cy="13" r="1.6"/><circle cx="216" cy="24" r="1.3"/><circle cx="262" cy="14" r="1.6"/></g>
+  <path d="M0 50Q90 34 175 46T350 44V190H0Z" fill="url(#npSoil)"/><path d="M0 50Q90 34 175 46T350 44V56Q260 52 175 58T0 62Z" class="bw-grass"/>
+  <path d="M28 50Q36 104 92 122" fill="none" class="bw-tun" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="175" cy="120" rx="112" ry="58" fill="url(#npGlow)"/>
+  <g clip-path="url(#npRoom)"><ellipse cx="175" cy="158" rx="82" ry="15" fill="#fff6df"/>
+    <g transform="translate(124 75) scale(.2)"><path d="M92 210Q84 112 150 116Q176 140 178 176Z" fill="#6b5646"/><path d="M420 210Q428 112 362 116Q336 140 334 176Z" fill="#6b5646"/><path d="M112 190Q110 140 146 140Q158 156 158 176Z" fill="#c2ab95"/><path d="M400 190Q402 140 366 140Q354 156 354 176Z" fill="#c2ab95"/>
+      <path d="M150 150H362Q440 150 446 240V330Q446 440 340 448H172Q66 440 66 330V240Q72 150 150 150Z" fill="#957e6b"/><path d="M68 214Q256 186 444 214V250Q256 222 68 250Z" fill="#13a78c"/>
+      <path d="M140 288Q166 312 192 288M320 288Q346 312 372 288" stroke="#1d130c" stroke-width="11" fill="none" stroke-linecap="round"/><ellipse cx="120" cy="340" rx="26" ry="16" fill="#e98a7a" opacity=".5"/><ellipse cx="392" cy="340" rx="26" ry="16" fill="#e98a7a" opacity=".5"/>
+      <path d="M150 360Q150 318 200 316H312Q362 318 362 360V392Q362 446 300 446H212Q150 446 150 392Z" fill="#c2ab95"/><path d="M176 352Q176 324 210 322H302Q336 324 336 352V368Q336 404 300 406H212Q176 404 176 368Z" fill="#2a211b"/></g>
+    <path d="M88 182Q90 154 134 153Q175 162 216 153Q260 154 262 182Z" fill="#0b7a67"/><path d="M96 162Q112 153 134 153Q175 162 216 153Q238 153 254 162" fill="none" stroke="#3fe0c2" stroke-width="5" stroke-linecap="round"/></g>
+  <g class="np-z" fill="#5a3f2c" font-weight="900"><text x="222" y="104" font-size="15">z</text><text x="234" y="93" font-size="19">z</text><text x="248" y="106" font-size="12">z</text></g></svg>`;
+function breakHero({ st, brk }) {
+  return `<section class="hero away rest">${NAP}<div class="rest-t"><p class="hero-k">Taking a break</p><p class="rest-h">${st.streak ? `Rest up. Your ${st.streak}-week streak is safe.` : 'Rest up. See you soon.'}</p>
+    <p class="rest-d">${brk.until ? `Back on ${esc(fmtDate(br.shift(brk.until, 1)))}` : 'Back whenever you\'re ready'}</p>${st.today ? '' : '<button class="btn primary wide big" id="brk-end">I\'m back</button><p class="kv">Ready sooner? Tap it any time.</p>'}</div></section>`;
+}
+function awayHero({ st }) {
+  const text = ['👋', `Welcome back${state.profile.name ? ', ' + state.profile.name.trim().split(/\s+/)[0] : ''}`, noPlan() ? 'Good to see you! A 10-minute walk is plenty for today.' : 'Good to see you! 10 easy minutes is plenty for today.', st.streak ? `🔥 Your ${st.streak}-week streak is safe` : ''];
+  const lost = lostStreak(st);
   return `<section class="hero away"><span class="hero-e" aria-hidden="true">${text[0]}</span><div><p class="hero-k">${esc(text[1])}</p><p class="hero-m">${esc(text[2])}</p>${text[3] ? `<p class="hero-s">${esc(text[3])}</p>` : ''}
     ${lost ? `<button class="linkish" id="brk-keep">Away or not well? Keep my ${lost}-week streak</button>` : ''}</div></section>`;
 }
@@ -1126,17 +1143,17 @@ async function heroHtml(mood, goalCard = '') {
   const msg = st.week >= st.target ? 'Weekly goal done! Anything more is a bonus.' : doneToday ? `Done for today. ${left} more active day${left > 1 ? 's' : ''} this week.` : `${left} active day${left > 1 ? 's' : ''} to go this week.`;
   const inGroups = sync.enabled() && (await myGroups()).length > 0;
   const going = state.quick && !state.quickDone;
-  const btn = brk && !doneToday ? '<button class="btn wide" id="brk-end">I\'m back</button>' : back && noPlan() ? '<button class="btn primary wide big" id="hero-walk">🚶 I walked for 10 minutes</button>'
+  const btn = brk && !doneToday ? '' : back && noPlan() ? '<button class="btn primary wide big" id="hero-walk">🚶 I walked for 10 minutes</button>'
     : back && !going ? '<button class="btn primary wide big" id="hero-ten">Start 10 easy minutes ▸</button>'
     : doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
     : ownCoach() && !(back && going) ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
     : going ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
   const recover = doneToday ? '<button class="btn wide rc-btn" id="hero-rec">🧊 Find recovery near me</button>' : '';
-  return `${brk || back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
+  return `${brk ? breakHero(mood) : back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak.</p><button class="btn small" id="brk-new">☕ Take a break</button></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
-    <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
+    <div class="quick"><p class="hero-k">${brk ? 'Moved a little anyway?' : 'Walk, sport or class today?'}</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 async function quickLog(i, short) {
@@ -3001,7 +3018,7 @@ function sheetBack() {
 $('#sheet').addEventListener('close', () => voice.stop());
 function closeSheet(silent) {
   const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause());
-  voice.stop(); if (d.open) d.close();
+  voice.stop(); if (d.open) { d.close(); settleBars(); }
   if (!silent) onSheetClose?.(); onSheetClose = null;
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
@@ -3042,6 +3059,12 @@ $('#rec-close').addEventListener('click', closeRecorder);
 $('#rec-go').addEventListener('click', toggleRecord);
 $('#rec-flip').addEventListener('click', flipCam);
 $('#rec-hud').addEventListener('click', () => { rec.hud = !rec.hud; $('#rec').classList.toggle('hud-off', !rec.hud); $('#rec-hud').textContent = rec.hud ? 'Data on' : 'Data off'; });
+
+// iPhone: after a sheet closes over a page that got shorter, the menu can be left floating. A tiny scroll puts it back.
+function settleBars() {
+  if (!matchMedia('(pointer:coarse)').matches) return;
+  setTimeout(() => { if ($('#sheet').open || document.body.classList.contains('kb')) return; const y = scrollY; scrollTo(scrollX, y + 1); scrollTo(scrollX, y); }, 160);
+}
 
 // iPhone keyboard fix: while typing, hide the tab bar (it would float above the keyboard), and when the
 // keyboard closes, nudge the page so iOS puts fixed and sticky bars back where they belong.
