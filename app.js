@@ -28,7 +28,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '52';
+export const APP_VERSION = '53';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -185,9 +185,8 @@ async function renderToday() {
   $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, seed: (state.quick.seed || 0) + 1 }));
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
-  $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); renderToday(); });
+  bindInbox(renderToday);
   view.querySelectorAll('[data-readchat]').forEach((x) => x.addEventListener('click', async () => { const g = (await myGroups()).find((y) => y.id === x.dataset.readchat); if (g) chatSheet(g, () => { if (state.tab === 'today') renderToday(); }); }));
-  $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
   refreshInbox();
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
   view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
@@ -1519,7 +1518,7 @@ async function chatNote() {
   return `<div class="note chatnote"><p>💬 <b>${t} new message${t > 1 ? 's' : ''}</b> in ${ids.length > 1 ? `${ids.length} of your groups` : nm(ids[0])}</p>
     <div class="row">${ids.slice(0, 3).map((id) => `<button class="btn small primary" data-readchat="${esc(id)}">Read${ids.length > 1 ? ` ${nm(id)}` : ''} ${cnt(unread[id])}</button>`).join('')}</div></div>`;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshUnread(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); } });
 setInterval(() => refreshUnread(), 60000);
 
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
@@ -1527,11 +1526,11 @@ let inboxBusy = false;
 async function refreshInbox(force) {
   if (inboxBusy || !sync.enabled() || !navigator.onLine || !(await myGroups()).length) return;
   const ib = await db.get('kv', 'inbox').catch(() => null);
-  if (!force && ib?.at && Date.now() - ib.at < 10 * 60000) return;
+  if (!force && ib?.at && Date.now() - ib.at < 2 * 60000) return;
   inboxBusy = true;
   try {
     const before = JSON.stringify(ib?.items || []), items = await sync.groupInbox();
-    if (JSON.stringify(items) !== before && state.tab === 'today' && !$('#sheet').open) renderToday();
+    if (JSON.stringify(items) !== before && !$('#sheet').open) { if (state.tab === 'today') renderToday(); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
   } catch { /* try later */ }
   inboxBusy = false;
 }
@@ -1551,6 +1550,10 @@ function bindRenameNote() {
   $('#rn-mk')?.addEventListener('click', () => drawCreateAccount(false));
   $('#rn-bk')?.addEventListener('click', async () => { const st = $('#rn-st'); st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = 'Backed up just now. You can remove the old icon.'; } catch (x) { st.textContent = x.message + '.'; } });
 }
+function bindInbox(redraw) {
+  $('#inbox-go')?.addEventListener('click', () => { fr.group = $('#inbox-go').dataset.g; go('friends'); });
+  $('#inbox-ok')?.addEventListener('click', async () => { const ib = await db.get('kv', 'inbox').catch(() => null); await db.put('kv', (ib?.items || []).map((x) => x.id), 'inboxSeen'); redraw(); });
+}
 async function inboxNote() {
   const ib = await db.get('kv', 'inbox').catch(() => null), seen = new Set((await db.get('kv', 'inboxSeen').catch(() => null)) || []);
   const fresh = (ib?.items || []).filter((x) => !seen.has(x.id)); if (!fresh.length) return '';
@@ -1559,7 +1562,7 @@ async function inboxNote() {
   const notes = cheers.filter((x) => x.note).slice(0, 4);
   return `<div class="note inbox">${cheers.length ? `<p>👏 <b>${esc(names(cheers))}</b> high-fived you. Keep it going!</p>` : ''}
     ${notes.map((x) => `<p class="hfn">💬 <b>${esc(x.from)}</b>: “${esc(x.note)}”</p>`).join('')}
-    ${nudges.length ? `<p>👋 <b>${esc(names(nudges))}</b> ${nudges.length > 1 ? 'are' : 'is'} checking in on you. Even a 20-minute walk counts today.</p>` : ''}
+    ${nudges.length ? `<p>👋 <b>${esc(names(nudges))}</b> said hi to you! Even a 20-minute walk counts today.</p>` : ''}
     <div class="row"><button class="btn small primary" id="inbox-go" data-g="${esc(fresh[0].group)}">See the group</button><button class="btn small" id="inbox-ok">Thanks</button></div></div>`;
 }
 
@@ -1655,13 +1658,20 @@ async function renderFriends() {
     $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
       const nudge = !!x.dataset.nudge, id = x.dataset.cheer || x.dataset.nudge, who = (b.people || []).find((pp) => pp.id === id);
-      x.disabled = true; x.textContent = nudge ? '👋 Said hi' : '👏 High-fived'; fun.buzz();
+      x.disabled = true; x.textContent = nudge ? 'Sending…' : '👏 High-fived'; fun.buzz();
       // Show it straight away; the server call runs in the background (it can take a few seconds).
-      if (who) { if (nudge) who.nudged = true; else { who.cheered = true; who.cheersToday = (who.cheersToday || 0) + 1; } }
+      if (who) { if (nudge) who.nudged = 'sending'; else { who.cheered = true; who.cheersToday = (who.cheersToday || 0) + 1; } }
       const sent = sync.groupCheer(g.id, id, nudge ? 'nudge' : 'cheer');
       if (!nudge && who) cheerNoteSheet(g, who, sent, () => { if (live()) draw(); });
       if (!nudge) db.put('kv', ((await db.get('kv', 'cheersGiven').catch(() => null)) || 0) + 1, 'cheersGiven').then(badgeCheckQuiet).catch(() => {});
-      try { await sent; } catch (er) {
+      try {
+        await sent;
+        if (nudge) {
+          const now = (b.people || []).find((pp) => pp.id === id); if (now) now.nudged = true; // the board may have reloaded meanwhile
+          if (live()) draw();
+          toast(`👋 Hi sent to ${String(who?.name || 'your friend').split(' ')[0]}. They'll see it when they open FitBurrow.`);
+        }
+      } catch (er) {
         if (who) { if (nudge) who.nudged = false; else { who.cheered = false; who.cheersToday = Math.max(0, (who.cheersToday || 1) - 1); } }
         if (live()) { draw(); toast(`Didn't send: ${er.message}`); }
       }
@@ -1698,12 +1708,13 @@ function groupCard(g, tag, b) {
 async function renderGroupList(groups, tags, live) {
   const here = () => live() && !fr.group, boards = {};
   for (const g of groups) boards[g.id] = await db.get('kv', 'gboard:' + g.id).catch(() => null);
+  const hello = await inboxNote();
   if (!here()) return;
-  view.innerHTML = `<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
+  view.innerHTML = `${hello}<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
     ${groups.map((g) => `<button class="gl" data-g="${esc(g.id)}">${groupCard(g, tags[g.id], boards[g.id])}</button>`).join('')}
     <div class="gl-add"><button class="btn" id="ga-new">＋ Start a new group</button><button class="btn" id="ga-code">🔑 Join a friend's group</button></div>
     <p class="ppl"></p>`;
-  fillPeople();
+  fillPeople(); bindInbox(renderFriends); refreshInbox();
   view.querySelectorAll('.gl').forEach((x) => x.addEventListener('click', () => openGroup(x.dataset.g)));
   $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
   if (!navigator.onLine) return;
@@ -1802,7 +1813,7 @@ function recapHtml(b) {
 function cheerBtn(x) {
   if (x.me) return '';
   if (x.activeToday) return x.cheered ? (x.noted ? '<span class="cb done">👏 High-fived</span>' : `<button class="cb done" data-hfnote="${esc(x.id)}">💬 Message</button>`) : `<button class="cb" data-cheer="${esc(x.id)}">👏 High-five</button>`;
-  if (x.quiet == null || x.quiet >= 2) return x.nudged ? '<span class="cb done">👋 Said hi</span>' : `<button class="cb nudge" data-nudge="${esc(x.id)}">👋 Say hi</button>`;
+  if (x.quiet == null || x.quiet >= 2) return x.nudged ? `<span class="cb done sent">${x.nudged === 'sending' ? 'Sending…' : '✓ Hi sent'}</span>` : `<button class="cb nudge" data-nudge="${esc(x.id)}">👋 Say hi</button>`;
   return '';
 }
 // After a high-five: an optional one-line message. The high-five itself is already sent.
