@@ -1,0 +1,16 @@
+// kg or pounds. Everything is stored in kg; only what people see and enter is converted.
+const LB = 0.45359237;
+let current = 'kg';
+export const unit = () => current;
+export const setUnit = (u) => { current = u === 'lb' ? 'lb' : 'kg'; };
+const n = (v) => { const x = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(x) ? x : null; };
+const round = (x, dp) => { const f = 10 ** dp; return Math.round(x * f) / f; };
+// kg → the number to show (no unit), or '' when there is nothing
+export const shown = (kg, dp = 1) => { const k = n(kg); return k == null ? '' : round(current === 'lb' ? k / LB : k, dp); };
+// kg → "72.5 kg" or "159.8 lb"
+export const wt = (kg, dp = 1) => { const v = shown(kg, dp); return v === '' ? '' : `${v} ${current}`; };
+// what someone entered → kg to store (3 decimals, so pounds come back exactly as entered)
+export const toKg = (v) => { const x = n(v); return x == null ? null : current === 'lb' ? round(x * LB, 3) : x; };
+// button steps in the unit shown: gym weights and body weight
+export const liftStep = (big = false) => (current === 'lb' ? (big ? 10 : 5) : big ? 5 : 2.5);
+export const bodyStep = () => (current === 'lb' ? 0.2 : 0.1);
