@@ -225,10 +225,6 @@ label.check input{width:24px;height:24px;flex:none;margin-top:2px;accent-color:v
 .row.between{justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .g-title{margin:14px 0 2px}
 .chal{border-color:var(--amber)}.chal small{display:block;color:var(--mute);margin:2px 0 8px}
-.cbar{display:grid;grid-template-columns:minmax(0,7em) 1fr auto;gap:8px;align-items:center;font-size:0.8125rem;margin:4px 0}
-.cbar span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cbar i{height:10px;border-radius:5px;background:var(--line);overflow:hidden}.cbar em{display:block;height:100%;background:var(--amber)}
-.cbar.me span{font-weight:700}
 .btn.danger{background:var(--mag);border-color:var(--mag);color:#fff}
 #sheet-body h3{font-family:var(--head);font-size:1.25rem;margin:14px 0 2px}#sheet-body h3+p{margin-top:0}
 .note.inbox{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,var(--card))}.note.inbox p{margin:0 0 6px}

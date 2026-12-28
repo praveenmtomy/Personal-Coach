@@ -31,7 +31,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '61';
+export const APP_VERSION = '65';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -1896,9 +1896,11 @@ function chalCard(g, b) {
     <span class="cg-f"><span>${n ? `You added ${n.toLocaleString()}` : c.over ? 'Thanks for being part of it' : 'Any walk, sport or workout counts'}</span><span class="cg-go">See everyone ›</span></span></button>`;
 }
 // Confetti once on each phone when the group gets there
+const chalSeen = new Set();
 async function chalCheer(g, b) {
   const c = chalInfo(b); if (!c?.won) return;
-  const key = 'chalWon:' + g.id, id = c.start + c.end + c.target; if (await db.get('kv', key).catch(() => null) === id) return;
+  const key = 'chalWon:' + g.id, id = c.start + c.end + c.target; if (chalSeen.has(g.id + id)) return; chalSeen.add(g.id + id);
+  if (await db.get('kv', key).catch(() => null) === id) return;
   await db.put('kv', id, key); fun.confetti(); fun.buzz([20, 40, 20]);
 }
 // The dashboard: the group total, then how each person is going
