@@ -31,7 +31,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '62';
+export const APP_VERSION = '63';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -80,9 +80,14 @@ async function boot() {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
-    // a new version took over: reload once so the screen runs the new code
-    let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+    // a new version took over: reload once so the screen runs the new code, but never under someone's thumb.
+    // Straight away if nothing was touched yet, otherwise when the app is next put away with nothing open.
+    let fresh = false, touched = false;
+    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { touched = true; }, { once: true, capture: true });
+    const busy = () => $('#sheet').open || rec.stream || state.open || document.body.classList.contains('setup') || document.activeElement?.matches?.('input,textarea,select');
+    const update = () => { if (fresh && (!touched || (document.hidden && !busy()))) { fresh = false; location.reload(); } };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { fresh = had; update(); });
+    document.addEventListener('visibilitychange', update);
   }
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type === 'pushed') { if (e.data.kind === 'chat') refreshUnread(true); else refreshInbox(true); }
@@ -171,7 +176,24 @@ const saveSession = () => { const s = state.session; sync.session(Object.assign(
 function newDay() {
   if (state.drawn && state.drawn !== ymd() && state.tab === 'today' && !$('#sheet').open && !rec.stream && !document.body.classList.contains('setup')) { state.day = state.open = pastCache = null; renderToday(); }
 }
-async function renderToday() {
+// Redraws Home. at.ex = the exercise that was tapped and at.y = where it was on screen, so it stays under the thumb.
+// at.keep = a redraw nobody asked for (news from a group): what is being read stays where it is.
+let todayRun = 0, todayDone = null;
+function renderToday(at = {}) { todayDone = drawToday(++todayRun, at); return todayDone; }
+function paintToday(html, at) {
+  const rows = ['.day-pick', '.quick-row'].map((q) => [q, view.querySelector(q)?.scrollLeft]), pics = {};
+  // pictures that are already loaded are used again, so they don't blink
+  view.querySelectorAll('.ex-thumb img, .demo img').forEach((i) => { if (i.complete && i.naturalWidth) (pics[i.getAttribute('src')] ??= []).push(i); });
+  if (at.keep && scrollY > 0) { const h = $('.top').offsetHeight, b = [...view.querySelectorAll('.ex-head')].find((x) => x.getBoundingClientRect().bottom > h); if (b) at = { ex: b.dataset.id, y: b.getBoundingClientRect().top }; }
+  view.innerHTML = html;
+  view.querySelectorAll('.ex-thumb img, .demo img').forEach((i) => { const was = pics[i.getAttribute('src')]?.shift(); if (was) i.replaceWith(was); });
+  for (const [q, x] of rows) if (x && view.querySelector(q)) view.querySelector(q).scrollLeft = x;
+  const row = view.querySelector('.day-pick'), on = row?.querySelector('.chip.on');
+  if (on) { const a = row.getBoundingClientRect(), b = on.getBoundingClientRect(); if (b.left < a.left) row.scrollLeft += b.left - a.left - 16; else if (b.right > a.right) row.scrollLeft += b.right - a.right + 16; }
+  const ex = at.ex && [...view.querySelectorAll('.ex-head')].find((x) => x.dataset.id === at.ex);
+  if (ex) scrollBy(0, ex.getBoundingClientRect().top - at.y);
+}
+async function drawToday(run, at) {
   state.drawn = ymd();
   if (!pastCache) await loadPast();
   if (state.profile && PROGRAM && (PROGRAM.block !== blockInfo().block || (PROGRAM.beginner && PROGRAM.week !== blockInfo().weeks))) PROGRAM = state.plan = makePlan(state.profile);
@@ -207,7 +229,10 @@ async function renderToday() {
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
-  view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  const html = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  if (run !== todayRun) return todayDone; // a newer redraw is on its way
+  if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
+  paintToday(html, at);
   askWornToday();
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
@@ -235,7 +260,7 @@ async function renderToday() {
   view.querySelectorAll('[data-locked]').forEach((b) => b.addEventListener('click', () => toast(`${b.dataset.locked} is done. It opens again on ${RESET}.`)));
   view.querySelector('[data-saw]')?.addEventListener('click', (e) => { histSel = e.target.dataset.saw; histMonth = null; go('history'); });
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
-  view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
+  view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { const at = { ex: b.dataset.id, y: b.getBoundingClientRect().top }; state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(at); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
   view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); state.setAt = null; saveSession(); renderToday(); }));
   view.querySelectorAll('[data-exnote]').forEach((t) => t.addEventListener('change', () => { (state.session.exNotes ??= {})[t.dataset.exnote] = t.value.trim(); saveSession(); }));
@@ -1047,7 +1072,7 @@ setTheme(theme());
 const weeklyTarget = () => Math.max(2, Math.min(5, Object.keys(PROGRAM.days).length || state.profile?.days || 3));
 async function myStats() {
   const a = await fun.activeDays(sessionDone), st = fun.stats(a.days, weeklyTarget());
-  const vids = (await db.all('videos').catch(() => [])).length, cheers = (await db.get('kv', 'cheersGiven').catch(() => null)) || 0;
+  const vids = await db.count('videos').catch(() => 0), cheers = (await db.get('kv', 'cheersGiven').catch(() => null)) || 0;
   return { ...st, workouts: a.workouts, videos: vids, cheers };
 }
 async function heroHtml(goalCard = '') {
@@ -1133,7 +1158,6 @@ async function recoverySheet(back, sent = false) {
   const groups = sync.enabled() ? await myGroups() : [];
   sheet(`<div class="sheet-head"><h2>Recovery near me</h2><button class="btn small" ${back ? 'id="rc-back">‹ Back' : 'data-close>Close'}</button></div>
     ${recoveryHtml(sent ? 'sent' : groups.length ? 'ask' : '', navigator.onLine)}`);
-  $('#sheet').scrollTop = 0; // on small phones the last screen may have been scrolled
   $('#rc-back')?.addEventListener('click', back);
   $('#rc-invite')?.addEventListener('click', () => recoveryInvite(back));
 }
@@ -1143,7 +1167,6 @@ async function recoveryInvite(back) {
     <form class="form" id="rif">${pickField({ name: 'm', label: 'Message', val: RECOVERY_SAY[0], opts: RECOVERY_SAY, own: 'Write my own', max: 200 })}
     <p class="lbl">Send to the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${one ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
     <p class="err" id="ri-err"></p><button class="btn primary wide">Send</button></form>`);
-  $('#sheet').scrollTop = 0;
   $('#ri-back').addEventListener('click', () => recoverySheet(back));
   $('#rif').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, m = f.m.value.trim(), picked = [...f.querySelectorAll('[name=g]:checked')], btn = f.querySelector('.primary');
@@ -1596,7 +1619,7 @@ async function refreshUnread(force) {
   unreadBusy = true; unreadAt = Date.now();
   try {
     const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread(); push.showUnread(unread);
-    if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday();
+    if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday({ keep: true });
   } catch { /* older script or offline: the Chat button dot still works */ }
   unreadBusy = false;
 }
@@ -1657,7 +1680,7 @@ async function refreshInbox(force) {
   inboxBusy = true;
   try {
     const before = JSON.stringify(ib?.items || []), items = await sync.groupInbox();
-    if (JSON.stringify(items) !== before && !$('#sheet').open) { if (state.tab === 'today') renderToday(); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
+    if (JSON.stringify(items) !== before && !$('#sheet').open) { if (state.tab === 'today') renderToday({ keep: true }); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
   } catch { /* try later */ }
   inboxBusy = false;
 }
@@ -2745,6 +2768,8 @@ function openSignin() {
 }
 
 /* ---------- Settings ---------- */
+// The person's own plan, also on a day they switched to home moves
+const planLabel = () => (homeToday() ? `${buildPlan(state.profile, { block: blockInfo().block, week: blockInfo().weeks || 0 }).name} (home moves today)` : state.plan.name);
 function openSettings() {
   const s = state.settings;
   sheet(`<div class="sheet-head"><h2>Settings</h2><button class="btn small" data-close>Close</button></div>
@@ -2755,10 +2780,10 @@ function openSettings() {
     </form>
     <h2>Your plan</h2>
     ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
-    ${state.profile && !noPlan() ? `<p class="kv">${esc(state.plan.name)} · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
-    ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
+    ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label><p class="kv small set-ok" id="own-st" role="status"></p>
       <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p>` : ''}
+      <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p><p class="kv small set-ok" id="place-st" role="status"></p>` : ''}
     ${state.profile && !noPlan() ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(shown(state.profile.target.startWeight))} → ${esc(wt(state.profile.target.targetWeight))}` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
     ${state.profile && !noPlan() ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
     <button class="btn wide" id="redo" style="margin-top:10px">${noPlan() ? 'Make my plan' : 'Redo setup questions'}</button>
@@ -2796,11 +2821,15 @@ function openSettings() {
   $('#redo').addEventListener('click', () => { closeSheet(); renderSetup(true); });
   $('#set-goal')?.addEventListener('click', () => goalSheet());
   $('#set-focus')?.addEventListener('click', focusSheet);
-  $('#set-own')?.addEventListener('change', (e) => setOwnCoach(e.target.checked, true));
+  $('#set-own')?.addEventListener('change', async (e) => {
+    const on = e.target.checked; await setOwnCoach(on, true); if (state.tab === 'today') renderToday();
+    if ($('#own-st')) $('#own-st').textContent = on ? "✓ Saved. Home now shows only your own workouts." : "✓ Saved. The app's workouts are back on Home.";
+  });
   $('#set-place')?.addEventListener('change', async (e) => {
     state.profile = { ...state.profile, place: e.target.value, swaps: {} }; await db.put('kv', state.profile, 'profile');
     PROGRAM = state.plan = makePlan(state.profile); sync.setProfile?.(state.profile); sync.person(state.profile);
-    toast(`Plan updated: ${PROGRAM.name}`);
+    state.open = null; if (state.tab === 'today') renderToday();
+    if ($('#set-plan')) { $('#set-plan').textContent = planLabel(); $('#place-st').textContent = `✓ Saved. Your plan is now: ${planLabel()}.`; }
   });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
@@ -2822,7 +2851,7 @@ function openSettings() {
   navigator.storage?.estimate?.().then((e) => { const u = $('#usage'); if (u) u.textContent = `Using ${r1(e.usage / 1e6)} MB on this phone.`; });
   $('#setf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
-    state.settings = { ...s, startWeight: toKg(f.startWeight.value), startDate: f.startDate.value };
+    state.settings = { ...state.settings, startWeight: toKg(f.startWeight.value), startDate: f.startDate.value };
     await db.put('kv', state.settings, 'settings'); closeSheet(); go(state.tab);
   });
   $('#exp').addEventListener('click', async () => {
@@ -2847,14 +2876,16 @@ function openSettings() {
 /* ---------- sheet helper ---------- */
 let onSheetClose = null;
 function sheet(html, onClose) {
-  const d = $('#sheet'); $('#sheet-body').innerHTML = html; onSheetClose = onClose || null;
+  const d = $('#sheet'), box = $('#sheet-body'), name = () => box.querySelector('h2')?.textContent, was = d.open ? name() : null;
+  box.innerHTML = html; onSheetClose = onClose || null;
+  if (name() !== was) box.scrollTop = 0; // a new sheet starts at its top; the same one redrawn stays where it was
   d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
-  if (!d.open) d.showModal();
+  if (!d.open) { d.showModal(); box.focus({ preventScroll: true }); } // not the Close button: iPhone draws a ring around it
 }
 // Keeps what the sheet shows now, and returns a function that puts it back as it was
 function sheetBack() {
-  const kept = [...$('#sheet-body').childNodes];
-  return () => $('#sheet-body').replaceChildren(...kept);
+  const box = $('#sheet-body'), kept = [...box.childNodes], y = box.scrollTop;
+  return () => { box.replaceChildren(...kept); box.scrollTop = y; };
 }
 // Also covers the Android back button and Esc, which close the sheet without closeSheet().
 $('#sheet').addEventListener('close', () => voice.stop());
