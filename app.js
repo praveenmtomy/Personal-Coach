@@ -6,6 +6,7 @@ import * as db from './db.js';
 import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, areasIn, level, shift } from './yearmap.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
+import * as push from './push.js';
 import * as fun from './fun.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
@@ -29,7 +30,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '57';
+export const APP_VERSION = '58';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -60,14 +61,14 @@ async function boot() {
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   const syncReady = sync.init(state.profile);
-  db.get('kv', 'unread').then((u) => { if (u?.groups && !unreadAt) { unread = u.groups; paintUnread(); } }).catch(() => {}); syncReady.then(() => refreshUnread(true));
+  db.get('kv', 'unread').then((u) => { if (u?.groups && !unreadAt) { unread = u.groups; paintUnread(); push.showUnread(unread); } }).catch(() => {}); syncReady.then(() => refreshUnread(true)).then(() => push.keepFresh()).catch(() => {});
   // being in a group shares active days (fixes phones where the old sharing flag was lost); share past days once
   syncReady.then(async () => {
     if (!state.profile || !(await myGroups()).length) return;
     sync.setInGroups(true);
     if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
   }).catch(() => {});
-  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device']);
+  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked']);
   db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
@@ -82,6 +83,10 @@ async function boot() {
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
   }
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type === 'pushed') { if (e.data.kind === 'chat') refreshUnread(true); else refreshInbox(true); }
+    if (e.data?.type === 'open') openFromNotification(e.data.to);
+  });
   $('#ver').textContent = 'v' + APP_VERSION;
   const join = new URLSearchParams(location.search).get('join');
   if (join) {
@@ -93,7 +98,18 @@ async function boot() {
   try { if (state.pendingJoin) localStorage.setItem('pendingJoin', state.pendingJoin); else state.pendingJoin = localStorage.getItem('pendingJoin') || null; } catch { /* none */ }
   if (!state.profile) return renderSetup();
   if (state.pendingJoin) return go('friends');
+  if (/^#(chat|group)=/.test(location.hash)) return openFromNotification(location.hash.slice(1));
   go(location.hash.slice(1) || 'today');
+}
+// A tapped notification: "chat=<group>", "group=<group>" or "today"
+async function openFromNotification(to) {
+  if (!state.profile || document.body.classList.contains('setup')) return;
+  const [what, id] = String(to).split('='), g = id && (await myGroups()).find((x) => x.id === id);
+  if (rec.stream) return; // never interrupt a recording
+  if ($('#sheet').open) closeSheet(true);
+  if (!g) return go('today');
+  Object.assign(fr, { group: g.id, list: false, news: false, ppl: false }); go('friends');
+  if (what === 'chat') chatSheet(g, () => { if (state.tab === 'friends') renderFriends(); });
 }
 // any unexpected error while setting up is shown on screen instead of failing silently
 const showSetupError = (m) => { if (document.body.classList.contains('setup') && $('#err')) $('#err').textContent = `Something went wrong: ${m}. Please reload the page and try again.`; };
@@ -1519,15 +1535,51 @@ function paintUnread() {
 async function refreshUnread(force) {
   if (unreadBusy || document.hidden || !sync.enabled() || !navigator.onLine) return;
   if (!force && Date.now() - unreadAt < 10000) return;
-  const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); return; }
+  const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); push.showUnread(unread); return; }
   unreadBusy = true; unreadAt = Date.now();
   try {
-    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread();
+    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread(); push.showUnread(unread);
     if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday();
   } catch { /* older script or offline: the Chat button dot still works */ }
   unreadBusy = false;
 }
-function chatSeenNow(gid) { if (unread[gid]) { delete unread[gid]; paintUnread(); } }
+function chatSeenNow(gid) {
+  if (unread[gid]) { delete unread[gid]; paintUnread(); db.put('kv', { at: Date.now(), groups: unread }, 'unread').catch(() => {}); }
+  push.showUnread(unread);
+}
+/* ---------- Notifications: one offer on the Together tab, and a switch in Settings ---------- */
+async function pushNote() {
+  if (!(await push.ready()) || push.blocked() || (await push.isOn()) || (await db.get('kv', 'pushAsked').catch(() => null))) return '';
+  return `<div class="note push"><p><b>🔔 Know when someone writes</b></p><p class="kv">Get a notification for new messages, high-fives and hellos, even when FitBurrow is closed. Quiet from 10 pm to 7 am.</p>
+    <div class="row"><button class="btn small primary" id="push-yes">Turn on notifications</button><button class="btn small" id="push-no">Not now</button></div></div>`;
+}
+function bindPushNote() {
+  const done = async () => { await db.put('kv', 1, 'pushAsked'); $('.note.push')?.remove(); };
+  $('#push-no')?.addEventListener('click', async () => { await done(); toast('OK. You can turn them on any time in Settings.'); });
+  $('#push-yes')?.addEventListener('click', async (e) => {
+    const b = e.target; b.disabled = true; b.textContent = 'Turning on…';
+    try { await push.turnOn(); await done(); toast('🔔 Notifications are on'); }
+    catch (er) { if (push.blocked()) await done(); else { b.disabled = false; b.textContent = 'Turn on notifications'; } toast(er.message + '.'); }
+  });
+}
+async function drawPushSettings() {
+  const box = $('#set-push'); if (!box) return;
+  const on = await push.isOn(), quiet = await push.quiet(), ready = await push.ready();
+  if (!push.supported()) { box.innerHTML = IOS && !STANDALONE ? '<h2>Notifications</h2><p class="kv">Add FitBurrow to your Home Screen first (see Install below), then turn on notifications there.</p>' : ''; return; }
+  if (!ready && !on) { box.innerHTML = ''; return; }
+  box.innerHTML = `<h2>Notifications</h2>
+    ${push.blocked() ? `<p class="kv">Notifications are blocked for FitBurrow. ${IOS ? 'On your iPhone, open Settings → Notifications → FitBurrow and allow them' : ANDROID ? 'Press and hold the FitBurrow icon, tap App info → Notifications and allow them' : 'Allow them in your browser\'s settings for this site'}, then come back here.</p>`
+    : `<label class="check"><input type="checkbox" id="push-on" ${on ? 'checked' : ''}> <span>Tell me about new messages<br><small class="kv">Also high-fives and hellos from your groups. Shows on your phone even when FitBurrow is closed.</small></span></label>
+      ${on ? `<label class="check"><input type="checkbox" id="push-quiet" ${quiet ? 'checked' : ''}> <span>Quiet at night<br><small class="kv">Nothing from 10 pm to 7 am. You get one summary in the morning.</small></span></label>` : ''}`}
+    <p class="kv" id="push-st" role="status"></p>`;
+  const change = (id, busy, fn) => $(id)?.addEventListener('change', async (e) => {
+    const v = e.target.checked; e.target.disabled = true; $('#push-st').textContent = busy; let msg;
+    try { msg = await fn(v); } catch (er) { msg = er.message + '.'; }
+    await drawPushSettings(); if ($('#push-st')) $('#push-st').textContent = msg;
+  });
+  change('#push-on', 'One moment…', async (v) => { if (v) { await push.turnOn(); return 'Notifications are on.'; } await push.turnOff(); return 'Notifications are off.'; });
+  change('#push-quiet', 'Saving…', async (v) => { await push.setQuiet(v); return v ? 'Quiet from 10 pm to 7 am.' : 'Notifications can come at any time.'; });
+}
 async function chatNote() {
   const t = unreadTotal(); if (!t) return '';
   const groups = await myGroups(), tags = await groupTags(), ids = Object.keys(unread).filter((id) => groups.some((g) => g.id === id));
@@ -1658,9 +1710,12 @@ async function renderFriends() {
   if (!fr.group) return renderGroupList(groups, tags, live);
   const g = groups.find((x) => x.id === fr.group);
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
+  let offered = false; const offer = groups.length === 1 ? await pushNote() : ''; // with more groups the offer is on the list
   const draw = () => {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
+    const keep = $('.note.push'); // stays as it is while the board reloads
     view.innerHTML = groupHtml(g, tags[g.id], b, err);
+    if (offer && (keep || !offered)) { offered = true; $('.g-act').insertAdjacentHTML('afterend', offer); if (keep) $('.note.push').replaceWith(keep); else bindPushNote(); }
     paintUnread();
     $('#g-back').addEventListener('click', () => (history.state?.g ? history.back() : showGroups()));
     $('#g-week')?.addEventListener('click', () => weekSheet(g, b));
@@ -1726,13 +1781,13 @@ function groupCard(g, tag, b) {
 async function renderGroupList(groups, tags, live) {
   const here = () => live() && !fr.group, boards = {};
   for (const g of groups) boards[g.id] = await db.get('kv', 'gboard:' + g.id).catch(() => null);
-  const hello = await inboxNote();
+  const hello = (await inboxNote()) + (await pushNote());
   if (!here()) return;
   view.innerHTML = `${hello}<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
     ${groups.map((g) => `<button class="gl" data-g="${esc(g.id)}">${groupCard(g, tags[g.id], boards[g.id])}</button>`).join('')}
     <div class="gl-add"><button class="btn" id="ga-new">＋ Start a new group</button><button class="btn" id="ga-code">🔑 Join a friend's group</button></div>
     <p class="ppl"></p>`;
-  fillPeople(); bindInbox(renderFriends); refreshInbox();
+  fillPeople(); bindInbox(renderFriends); bindPushNote(); refreshInbox();
   view.querySelectorAll('.gl').forEach((x) => x.addEventListener('click', () => openGroup(x.dataset.g)));
   $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
   if (!navigator.onLine) return;
@@ -2664,12 +2719,13 @@ function openSettings() {
     <h2>Look</h2>
     <div class="seg theme" role="radiogroup" aria-label="Theme">${[['auto', 'Automatic'], ['light', '☀️ Day'], ['dark', '🌙 Night']].map(([k, l]) => `<button role="radio" aria-checked="${theme() === k}" class="${theme() === k ? 'on' : ''}" data-theme="${k}">${l}</button>`).join('')}</div>
     <p class="kv">Automatic follows your phone's light or dark setting.</p>
+    <div id="set-push"></div>
     ${installHtml()}
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
     <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
-  $('#delme').addEventListener('click', deleteEverything);
+  $('#delme').addEventListener('click', deleteEverything); drawPushSettings();
   $('#sheet-body').querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.unit === unit()) return;
     const at = $('#sheet-body').scrollTop; await setUnitTo(b.dataset.unit); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
@@ -2752,6 +2808,7 @@ function openPrivacy() {
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
@@ -2768,6 +2825,7 @@ async function deleteEverything() {
       try { await sync.deleteMe(); }
       catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Press and hold for 3 seconds to delete everything'; return; }
     }
+    await push.showUnread({}); try { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* none */ }
     await db.wipe(); try { localStorage.clear(); } catch { /* none */ }
     location.replace(location.pathname);
   });
