@@ -31,9 +31,9 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '61';
+export const APP_VERSION = '62';
 
-const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
+const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
 // 4-week blocks from the start date: exercises rotate at each new block
 function blockInfo() {
@@ -141,7 +141,19 @@ function go(tab) {
 }
 
 /* ---------- Today ---------- */
-const autoDay = () => PROGRAM.schedule[new Date().getDay()] || 'rest';
+// A finished plan day is locked until the week starts again on Monday, like the ring and the streak
+const RESET = parseYmd('2024-01-01').toLocaleDateString(undefined, { weekday: 'long' }); // "Monday" in the phone's language
+async function loadLocks() {
+  const from = weekKey(ymd()); state.locked = {};
+  for (const s of await db.all('sessions').catch(() => [])) if (!s.quick && s.pain != null && s.date >= from && s.date <= ymd() && PROGRAM.days[s.day]) state.locked[s.day] = s.date;
+}
+// The plan day for a date: the scheduled one, or the first open one if that is already done this week
+function planDay(d = new Date()) {
+  const k = PROGRAM.schedule[d.getDay()], locked = weekKey(ymd(d)) === weekKey(ymd()) ? state.locked : {};
+  return !k || !locked[k] ? k : Object.keys(PROGRAM.days).find((x) => !locked[x]);
+}
+const doneToday = () => Object.keys(state.locked).find((k) => state.locked[k] === ymd());
+const autoDay = () => (doneToday() ? null : planDay()) || 'rest'; // one plan workout a day is enough to suggest
 const demoImg = (id) => `<img src="demos/${id}.svg" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Demo coming soon'}))">`;
 const dose = (it) => `${it.sets} × ${it.reps}${it.unit === 'reps' ? '' : ' ' + it.unit}${it.each ? ' each' : ''}`;
 
@@ -155,20 +167,26 @@ async function loadSession(day) {
 const sessionTitle = (s) => (s.quick ? `${s.quick.title}: ${areaNames(s.quick.areas).toLowerCase()}` : PROGRAM?.days[s.day]?.title);
 const saveSession = () => { const s = state.session; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
 
+// The app was left open overnight: show the new day (and on Monday, the open days)
+function newDay() {
+  if (state.drawn && state.drawn !== ymd() && state.tab === 'today' && !$('#sheet').open && !rec.stream && !document.body.classList.contains('setup')) { state.day = state.open = pastCache = null; renderToday(); }
+}
 async function renderToday() {
+  state.drawn = ymd();
   if (!pastCache) await loadPast();
   if (state.profile && PROGRAM && (PROGRAM.block !== blockInfo().block || (PROGRAM.beginner && PROGRAM.week !== blockInfo().weeks))) PROGRAM = state.plan = makePlan(state.profile);
   const qs = await db.get('sessions', quickId()).catch(() => null);
+  await loadLocks();
   state.quick = qs?.quick || null; state.quickDone = !!qs && qs.pain != null;
   state.day ??= state.quick && !state.quickDone ? 'quick' : autoDay();
   if (state.day === 'quick' && !state.quick) state.day = autoDay();
-  if (!dayOf(state.day)) state.day = autoDay();
+  if (!dayOf(state.day) || state.locked[state.day]) state.day = autoDay();
   const day = state.day;
   await loadSession(day);
   // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
   const heroOffers = !PROGRAM.days[autoDay()] && !(await myStats()).today;
   const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
-    .map(([k, l]) => `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
+    .map(([k, l]) => state.locked[k] ? `<button class="chip locked" data-locked="${esc(l)}" aria-disabled="true" aria-label="${esc(l)}, done. Opens again on ${esc(RESET)}">✓ ${l} <span aria-hidden="true">🔒</span></button>` : `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
   const d = dayOf(day);
   let body;
   if (day === 'quick' && d) body = quickHtml(d);
@@ -181,8 +199,9 @@ async function renderToday() {
       ${d.items.map(exCard).join('')}
       ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
       <div class="note">${esc(PROGRAM.note)}</div>
-      <button class="btn primary wide" id="finish">${state.session.pain != null ? 'Session saved · edit' : 'Finish session'}</button>`;
-  } else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
+      <button class="btn primary wide" id="finish">Finish session</button>`;
+  } else if (doneToday() || Object.keys(PROGRAM.days).every((k) => state.locked[k])) body = lockedHtml();
+  else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
@@ -213,6 +232,8 @@ async function renderToday() {
   bindInbox(renderToday);
   view.querySelectorAll('[data-readchat]').forEach((x) => x.addEventListener('click', async () => { const g = (await myGroups()).find((y) => y.id === x.dataset.readchat); if (g) chatSheet(g, () => { if (state.tab === 'today') renderToday(); }); }));
   refreshInbox();
+  view.querySelectorAll('[data-locked]').forEach((b) => b.addEventListener('click', () => toast(`${b.dataset.locked} is done. It opens again on ${RESET}.`)));
+  view.querySelector('[data-saw]')?.addEventListener('click', (e) => { histSel = e.target.dataset.saw; histMonth = null; go('history'); });
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
   view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
@@ -231,6 +252,14 @@ async function renderToday() {
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
+}
+// Shown once today's plan workout is finished, or every plan day of the week is
+function lockedHtml() {
+  const k = doneToday(), open = Object.keys(PROGRAM.days).filter((x) => !state.locked[x]).map((x) => PROGRAM.days[x].title);
+  const last = k || Object.keys(state.locked).sort((a, b) => state.locked[b].localeCompare(state.locked[a]))[0];
+  const next = open.length ? `Still open this week: <b>${open.map(esc).join(', ')}</b>.` : `All your workout days open again on ${esc(RESET)}. Want more before then? Use a quick workout.`;
+  return `<p class="lead">${open.length ? `${esc(PROGRAM.days[k].title)} is done` : 'All done this week 🎉'}</p>
+    <div class="note"><p>${open.length ? `It's saved and locked until ${esc(RESET)}. ` : ''}${next}</p><button class="btn small" data-saw="${state.locked[last]}">See what I did</button></div>`;
 }
 // Home for someone who joined a group but has no plan yet
 async function starterHtml() {
@@ -339,7 +368,7 @@ async function nearbyWork() {
   const recent = new Set(areasOf(near)[0]);
   for (const d of [yday, ymd()]) ((await db.get('kv', dayKey(d)).catch(() => null))?.extra || []).forEach((e) => areasIn(e).forEach((a) => recent.add(a)));
   const t = new Date(); t.setDate(t.getDate() + 1);
-  const next = ownCoach() ? null : PROGRAM.days[PROGRAM.schedule[t.getDay()]], nextIds = (next?.items || []).map((x) => x.id);
+  const next = ownCoach() ? null : PROGRAM.days[planDay(t)], nextIds = (next?.items || []).map((x) => x.id);
   return { recent: [...recent], next, nextAreas: areasOf(nextIds)[0], moves: [...near, ...nextIds] };
 }
 // A new build keeps the moves that already have ticked sets
@@ -356,7 +385,7 @@ async function makeQuick({ areas, mins, place, seed = 0 }) {
 function quickHtml(q) {
   const begun = q.items.some((x) => (state.session.log[x.id] || []).some((t) => t.done)), done = state.session.pain != null;
   return `<p class="lead" id="q-top">${esc(q.title)}</p><p class="sub">${esc(areaNames(q.areas))} · about ${q.est} min</p>
-    ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Different moves'}</button></div>`}
+    ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Give me another workout'}</button></div>`}
     ${dayMapHtml(q)}
     ${q.why ? `<div class="note">${esc(q.why)}</div>` : ''}
     ${q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
@@ -444,7 +473,7 @@ function openFinish() {
   const f = $('#fin'); f.querySelector('.tpick').classList.add('pain');
   f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
     s.plan = dayOf(s.day)?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
-    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(); });
+    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(s); });
 }
 
 async function blockNote() {
@@ -1082,7 +1111,7 @@ function toast(text, actions = []) {
   t.querySelectorAll('[data-ta]').forEach((b) => b.addEventListener('click', () => { t.classList.remove('on'); actions[b.dataset.ta][1](); }));
   t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 6000);
 }
-async function celebrate() {
+async function celebrate(s) {
   fun.confetti(); fun.buzz([20, 40, 20]);
   const st = await myStats(), { fresh } = await fun.checkBadges(st);
   const groups = sync.enabled() ? await myGroups() : [];
@@ -1095,7 +1124,7 @@ async function celebrate() {
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
   $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
-  if (state.session) { const id = state.session.id; wornAsk($('#wornq'), { what: 'session', mins: planMins(state.session) }, (w) => saveSessionWorn(id, w)); }
+  wornAsk($('#wornq'), { what: 'session', mins: planMins(s) }, (w) => saveSessionWorn(s.id, w)); // not state.session: a finished day is locked and Home has moved on
 }
 
 /* ---------- Recovery near me: opens Google Maps, no location used here ---------- */
@@ -1616,7 +1645,7 @@ async function chatNote() {
   return `<div class="note chatnote"><p>💬 <b>${t} new message${t > 1 ? 's' : ''}</b> in ${ids.length > 1 ? `${ids.length} of your groups` : nm(ids[0])}</p>
     <div class="row">${ids.slice(0, 3).map((id) => `<button class="btn small primary" data-readchat="${esc(id)}">Read${ids.length > 1 ? ` ${nm(id)}` : ''} ${cnt(unread[id])}</button>`).join('')}</div></div>`;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); newDay(); } });
 setInterval(() => refreshUnread(), 60000);
 
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
