@@ -129,8 +129,12 @@ export async function chatUnread(groups) {
   const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
   const j = await gcall('chat_unread', { seen }), out = {};
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
+  if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
   await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;
 }
+// Phone notifications (push.js)
+export const pushOn = (sub, tz, quiet, hello) => gcall('webpush_on', { sub, tz, quiet, hello });
+export const pushOff = (endpoint) => gcall('webpush_off', { endpoint });
 export async function groupInbox() { const j = await gcall('group_inbox'); await db.put('kv', { at: Date.now(), items: j.items || [] }, 'inbox'); return j.items || []; }
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');

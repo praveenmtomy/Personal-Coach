@@ -32,11 +32,13 @@ const TABS = {
   photo_comments: ['id', 'photo_id', 'group_id', 'person_id', 'text', 'updated'],
   // Group chat: text, plus an optional photo or 10-second video (kept PHOTO_DAYS in "blobs"). Text is deleted after 30 days.
   chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
+  // Phones that turned notifications on: where to send, the phone's time zone, "quiet at night", and what is waiting for the morning
+  web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove'];
+const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -53,6 +55,7 @@ function doPost(e) {
     return out({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
+    pushFlush(); // after the lock is free, so notifications never hold up other people
   }
 }
 /* ---------- Owner's view: a "Users" tab listing everyone who uses the app ----------
@@ -303,6 +306,7 @@ function chatAction(b, g, me, act, members) {
     const id = Utilities.getUuid(), fileId = md ? Utilities.getUuid() : '';
     if (md) blobPut('chat:' + fileId, md); // kept in this Sheet, only read by this script
     groupSheet('chat').appendRow([id, gid, me, clean(text), fileId, new Date(), md ? (isVideo ? 'video' : 'photo') : '']);
+    pushChat(g, me, act, names[me], text, md ? (isVideo ? 'video' : 'photo') : '');
     return { ok: true, key: chatKey(id) };
   }
   if (b.action === 'chat_photo') {
@@ -404,6 +408,8 @@ function groupAction(b) {
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (b.action === 'webpush_on') return webpushOn(b, me);
+  if (b.action === 'webpush_off') return webpushOff(b, me);
   if (b.action === 'chat_unread') {
     // new chat messages from others in each of my groups, since I last opened that chat (never opened: last 3 days)
     const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}, mineIds = {};
@@ -414,7 +420,8 @@ function groupAction(b) {
       const t = msOf(c.updated); if (t <= Math.max(Number(seen[gid]) || 0, Number(seen[gid]) ? 0 : floor)) return;
       out[gid] = out[gid] || { n: 0, last: 0 }; out[gid].n++; out[gid].last = Math.max(out[gid].last, t);
     });
-    return { ok: true, groups: out };
+    pushSeen(me); // they have the app open, so nothing needs to wait for the morning
+    return { ok: true, groups: out, push_key: pushKey() };
   }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
@@ -519,6 +526,7 @@ function groupAction(b) {
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
     const note = kind === 'cheer' ? clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)) : '';
     upsertRaw('cheers', [g.id + ':' + me + ':' + m.person_id + ':' + today + ':' + kind, g.id, me, String(m.person_id), today, kind, new Date(), note]);
+    pushCheer(g, mine.display_name, String(m.person_id), kind, note);
     return { ok: true };
   }
   if (!owner) return { ok: false, error: 'Only the person who made the group can change it' };
@@ -546,7 +554,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -640,8 +648,232 @@ function account(b) {
   return { ok: false, error: 'Unknown action' };
 }
 
-// Optional: run once from the editor to check the script can use this Sheet.
+// Run this once from the editor (pick "authorise" at the top, then Run). It switches phone notifications on:
+// makes the key pair that proves notifications come from this script, and a timer for "quiet at night" ones.
 function authorise() {
   SpreadsheetApp.getActiveSpreadsheet().getName();
+  UrlFetchApp.getRequest('https://fcm.googleapis.com/'); // asks for permission to reach the notification services
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PUSH_PRIVATE')) {
+    const d = ecRandom();
+    props.setProperties({ PUSH_PRIVATE: b64u(big32(d)), PUSH_PUBLIC: b64u(ecBytes(ecMul(d, EC.G))) });
+  }
+  if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushMorning')) ScriptApp.newTrigger('pushMorning').timeBased().everyMinutes(30).create();
   return 'OK';
+}
+
+/* ---------- Phone notifications (standard Web Push: no Firebase, no Apple or Google account) ----------
+   Off until authorise() has been run. Each notification is encrypted so only the person's own phone can read it.
+   What it shows: the group name, the sender's display name and the start of the message. */
+const PUSH_FROM = 'https://praveenmtomy.github.io/Personal-Coach/';
+const QUIET_FROM = 22, QUIET_TO = 7; // hours on the person's own clock
+// Only the real notification services, so nobody can make this script call other sites
+const PUSH_HOSTS = /^https:\/\/(fcm\.googleapis\.com|jmt17\.google\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com)\/[^\s]+$/;
+let PUSH_QUEUE = []; // filled while a request is handled, sent by pushFlush once the lock is free
+
+function pushKey() { return PropertiesService.getScriptProperties().getProperty('PUSH_PUBLIC') || ''; }
+function webpushOn(b, me) {
+  if (!pushKey()) return { ok: false, error: 'Notifications aren\'t switched on yet' };
+  const s = b.sub || {}, ep = String(s.endpoint || ''), p = String((s.keys || {}).p256dh || ''), a = String((s.keys || {}).auth || '');
+  if (ep.length > 1000 || !PUSH_HOSTS.test(ep) || !/^[A-Za-z0-9_-]{87}$/.test(p) || !/^[A-Za-z0-9_-]{22}$/.test(a)) return { ok: false, error: 'This phone\'s notifications aren\'t supported' };
+  try { ecPoint(unb64u(p)); } catch (e) { return { ok: false, error: 'This phone\'s notifications aren\'t supported' }; }
+  const tz = /^[A-Za-z0-9_+\/-]{1,50}$/.test(String(b.tz || '')) ? String(b.tz) : 'GMT', id = pushId(ep);
+  const sh = groupSheet('web_push');
+  // keep the newest few phones per person
+  rowsOf('web_push').filter((r) => String(r.person_id) === me && String(r.id) !== id).slice(0, -4).reverse().forEach((r) => sh.deleteRow(r._row));
+  const row = [id, me, ep, 'k:' + p, 'k:' + a, tz, b.quiet === false ? 'no' : 'yes', '', '', new Date()];
+  upsertRaw('web_push', row);
+  if (b.hello) PUSH_QUEUE.push({ sub: pushSub(row), msg: { title: 'Notifications are on 🎉', body: 'You\'ll see new messages here, even when FitBurrow is closed.', tag: 'hello', kind: 'hello' } });
+  return { ok: true };
+}
+function webpushOff(b, me) {
+  const id = pushId(String(b.endpoint || ''));
+  rowsOf('web_push').filter((r) => String(r.id) === id && String(r.person_id) === me).reverse().forEach((r) => groupSheet('web_push').deleteRow(r._row));
+  return { ok: true };
+}
+const pushId = (ep) => b64u(sha256(utf8(ep))).slice(0, 20).replace(/^[^A-Za-z]/, 'x');
+const pushSub = (row) => ({ id: String(row[0]), endpoint: String(row[2]), p256dh: String(row[3]).slice(2), auth: String(row[4]).slice(2) });
+const plain = (v) => String(v || '').replace(/^'/, '');
+function isQuiet(tz) { let h = 12; try { h = Number(Utilities.formatDate(new Date(), String(tz), 'H')); } catch (e) { /* unknown zone: send */ } return h >= QUIET_FROM || h < QUIET_TO; }
+// make: what to show now. hold: how to add it to what waits until the morning
+function pushTo(ids, msg, hold) {
+  try {
+    if (!pushKey()) return;
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('web_push'); if (!sh) return;
+    const col = TABS.web_push.indexOf('held') + 1;
+    rowsOf('web_push').forEach((r) => {
+      if (!ids[String(r.person_id)]) return;
+      if (String(r.quiet) !== 'no' && isQuiet(r.tz)) {
+        const held = parseHeld(r.held); hold(held); sh.getRange(r._row, col).setValue(JSON.stringify(held));
+        PropertiesService.getScriptProperties().setProperty('PUSH_HELD', '1');
+      } else PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), msg });
+    });
+  } catch (e) { console.error('push: ' + e); /* a notification problem never stops the message itself */ }
+}
+function parseHeld(v) { try { const h = JSON.parse(v); return { chat: h.chat || {}, hi: h.hi || 0 }; } catch (e) { return { chat: {}, hi: 0 }; } }
+function pushChat(g, me, act, from, text, media) {
+  const ids = {}, gid = String(g.id), name = plain(g.name) || 'Your group'; act.forEach((m) => { if (String(m.person_id) !== me) ids[String(m.person_id)] = true; });
+  const chars = Array.from(text || ''), what = chars.length ? chars.slice(0, 120).join('') + (chars.length > 120 ? '…' : '') : media === 'video' ? '🎬 Video' : '📷 Photo';
+  pushTo(ids, { title: name, body: (plain(from) || 'Someone') + ': ' + what, tag: 'chat:' + gid, kind: 'chat', group: gid, add: { [gid]: 1 } },
+    (h) => { const c = h.chat[gid] || { name, n: 0 }; c.n++; h.chat[gid] = c; });
+}
+function pushCheer(g, from, to, kind, note) {
+  const who = plain(from) || 'Someone', gid = String(g.id);
+  pushTo({ [to]: true }, { title: plain(g.name) || 'FitBurrow', body: kind === 'nudge' ? '👋 ' + who + ' said hi to you' : '👏 ' + who + ' high-fived you' + (note ? ': ' + plain(note) : ''), tag: 'hi:' + gid, kind: 'hi', group: gid }, (h) => { h.hi++; });
+}
+// Opening the app clears what was waiting for the morning
+function pushSeen(me) {
+  if (!PropertiesService.getScriptProperties().getProperty('PUSH_HELD')) return;
+  const sh = groupSheet('web_push'), col = TABS.web_push.indexOf('held') + 1;
+  rowsOf('web_push').forEach((r) => { if (String(r.person_id) === me && r.held) sh.getRange(r._row, col).setValue(''); });
+}
+// Every 30 minutes: people whose night is over get one notification that sums up what they missed
+function pushMorning() {
+  const props = PropertiesService.getScriptProperties(); if (!props.getProperty('PUSH_HELD')) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const sh = groupSheet('web_push'), col = TABS.web_push.indexOf('held') + 1; let left = false;
+    rowsOf('web_push').forEach((r) => {
+      if (!r.held) return;
+      if (isQuiet(r.tz)) { left = true; return; }
+      const h = parseHeld(r.held), gids = Object.keys(h.chat), n = gids.reduce((t, k) => t + h.chat[k].n, 0), add = {}; gids.forEach((k) => { add[k] = h.chat[k].n; });
+      const one = gids.length === 1, chat = n ? n + ' new message' + (n > 1 ? 's' : '') + (one ? '' : ' in ' + gids.length + ' groups') : '';
+      const hi = h.hi ? h.hi + ' high-five' + (h.hi > 1 ? 's' : '') + ' or hello' + (h.hi > 1 ? 's' : '') + ' for you' : '';
+      sh.getRange(r._row, col).setValue('');
+      if (n || h.hi) PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), msg: { title: one ? h.chat[gids[0]].name : 'FitBurrow', body: [chat, hi].filter(Boolean).join(' and '), tag: one ? 'chat:' + gids[0] : 'morning', kind: n ? 'chat' : 'hi', group: one ? gids[0] : '', add } });
+    });
+    if (!left) props.deleteProperty('PUSH_HELD');
+  } finally { lock.releaseLock(); }
+  pushFlush();
+}
+function pushFlush() {
+  const q = PUSH_QUEUE; PUSH_QUEUE = []; if (!q.length) return;
+  try {
+    const send = (list, empty) => UrlFetchApp.fetchAll(list.map((x) => pushRequest(x.sub, empty ? null : JSON.stringify(x.msg)))).map((r) => r.getResponseCode());
+    const codes = send(q, false);
+    // if a service refuses the encrypted text, still tell the phone that something is waiting
+    const again = q.filter((x, i) => [400, 413, 415].indexOf(codes[i]) >= 0), status = {};
+    q.forEach((x, i) => { status[x.sub.id] = codes[i]; });
+    if (again.length) send(again, true).forEach((c, i) => { status[again[i].sub.id] += '/' + c; });
+    pushResults(status);
+  } catch (e) { console.error('push: ' + e); }
+}
+// Remove phones that turned notifications off, and note any problem in the Sheet's "status" column
+function pushResults(status) {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return;
+  try {
+    const sh = groupSheet('web_push'), col = TABS.web_push.indexOf('status') + 1;
+    rowsOf('web_push').reverse().forEach((r) => {
+      const s = status[String(r.id)]; if (s === undefined) return;
+      if (/^(404|410)$|\/(404|410)$/.test(String(s))) sh.deleteRow(r._row); else if (String(r.status) !== String(s)) sh.getRange(r._row, col).setValue(s);
+    });
+  } finally { lock.releaseLock(); }
+}
+function pushRequest(sub, text) {
+  const req = { url: sub.endpoint, method: 'post', muteHttpExceptions: true, headers: { TTL: '86400', Urgency: 'high', Authorization: 'vapid t=' + vapidToken(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]) + ', k=' + pushKey() } };
+  if (text !== null) { req.headers['Content-Encoding'] = 'aes128gcm'; req.contentType = 'application/octet-stream'; req.payload = signed(pushEncrypt(sub, utf8(text))); }
+  return req;
+}
+// The signed note that proves who is sending. Good for 12 hours, reused for 5.
+function vapidToken(origin) {
+  const cache = CacheService.getScriptCache(), key = 'vapid:' + origin + pushKey().slice(0, 12), hit = cache.get(key); if (hit) return hit;
+  const part = (o) => b64u(utf8(JSON.stringify(o)));
+  const body = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: PUSH_FROM });
+  const t = body + '.' + b64u(ecSign(sha256(utf8(body)), toBig(unb64u(PropertiesService.getScriptProperties().getProperty('PUSH_PRIVATE')))));
+  cache.put(key, t, 5 * 3600); return t;
+}
+// RFC 8291 (Web Push message encryption). salt and d are only passed in by the test.
+function pushEncrypt(sub, data, salt, d) {
+  salt = salt || randomBytes(16); d = d || ecRandom();
+  const theirs = unb64u(sub.p256dh), mine = ecBytes(ecMul(d, EC.G)), secret = big32(ecMul(d, ecPoint(theirs))[0]);
+  const ikm = hkdf(unb64u(sub.auth), secret, utf8('WebPush: info\0').concat(theirs, mine), 32);
+  const key = hkdf(salt, ikm, utf8('Content-Encoding: aes128gcm\0'), 16), nonce = hkdf(salt, ikm, utf8('Content-Encoding: nonce\0'), 12);
+  return salt.concat([0, 0, 16, 0, 65], mine, aesGcm(key, nonce, data.concat([2])));
+}
+
+/* ----- the maths: Apps Script has SHA-256 and HMAC built in, but not P-256 or AES ----- */
+const unsigned = (a) => Array.from(a, (x) => x & 255), signed = (a) => a.map((x) => (x > 127 ? x - 256 : x));
+const utf8 = (s) => unsigned(Utilities.newBlob(s).getBytes());
+const b64u = (a) => Utilities.base64EncodeWebSafe(signed(a)).replace(/=+$/, '');
+const unb64u = (s) => unsigned(Utilities.base64DecodeWebSafe(s + '==='.slice((s.length + 3) % 4)));
+const sha256 = (a) => unsigned(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signed(a)));
+const hmac = (key, a) => unsigned(Utilities.computeHmacSha256Signature(signed(a), signed(key)));
+const hkdf = (salt, ikm, info, n) => hmac(hmac(salt, ikm), info.concat([1])).slice(0, n);
+function randomBytes(n) { let o = []; while (o.length < n) o = o.concat(sha256(utf8(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid()))); return o.slice(0, n); }
+const toBig = (a) => BigInt('0x' + a.map((x) => ('0' + x.toString(16)).slice(-2)).join(''));
+function big32(v) { const h = v.toString(16).padStart(64, '0'), o = []; for (let i = 0; i < 64; i += 2) o.push(parseInt(h.slice(i, i + 2), 16)); return o; }
+const B0 = BigInt(0), B1 = BigInt(1), B2 = BigInt(2), B3 = BigInt(3), B8 = BigInt(8);
+const EC = {
+  p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+  b: BigInt('0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
+  G: [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')],
+};
+const mod = (a, m) => { const r = a % m; return r < B0 ? r + m : r; };
+function inverse(a, m) { let r0 = m, r1 = mod(a, m), t0 = B0, t1 = B1; while (r1 > B0) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; } return mod(t0, m); }
+const ecRandom = () => mod(toBig(randomBytes(48)), EC.n - B1) + B1;
+const ecBytes = (P) => [4].concat(big32(P[0]), big32(P[1]));
+function ecPoint(a) {
+  const x = toBig(a.slice(1, 33)), y = toBig(a.slice(33));
+  if (a.length !== 65 || a[0] !== 4 || x >= EC.p || y >= EC.p || mod(y * y - (x * x * x - B3 * x + EC.b), EC.p) !== B0) throw new Error('Not a point on the curve');
+  return [x, y];
+}
+// k times P, in Jacobian coordinates so there is only one slow division
+function ecMul(k, P) {
+  const p = EC.p; let X = B0, Y = B1, Z = B0;
+  const dbl = () => {
+    if (Z === B0) return;
+    const d = Z * Z % p, g = Y * Y % p, b = X * g % p, a = B3 * (X - d) * (X + d) % p, x = mod(a * a - B8 * b, p), z = mod(B2 * Y * Z, p);
+    Y = mod(a * (B2 * B2 * b - x) - B8 * g * g, p); X = x; Z = z;
+  };
+  const add = () => {
+    if (Z === B0) { X = P[0]; Y = P[1]; Z = B1; return; }
+    const zz = Z * Z % p, h = mod(P[0] * zz - X, p), r = mod(P[1] * zz * Z - Y, p);
+    if (h === B0) { if (r === B0) return dbl(); Z = B0; return; }
+    const hh = h * h % p, hhh = h * hh % p, v = X * hh % p, x = mod(r * r - hhh - B2 * v, p);
+    Y = mod(r * (v - x) - Y * hhh, p); X = x; Z = Z * h % p;
+  };
+  for (const c of k.toString(2)) { dbl(); if (c === '1') add(); }
+  if (Z === B0) throw new Error('No point');
+  const i = inverse(Z, p), ii = i * i % p; return [X * ii % p, Y * ii * i % p];
+}
+function ecSign(hash, d) {
+  for (;;) {
+    const k = ecRandom(), r = mod(ecMul(k, EC.G)[0], EC.n), s = mod(inverse(k, EC.n) * (toBig(hash) + r * d), EC.n);
+    if (r !== B0 && s !== B0) return big32(r).concat(big32(s));
+  }
+}
+let SBOX = null;
+const xtime = (x) => ((x << 1) ^ (x & 128 ? 27 : 0)) & 255;
+function aesBlock(w, block) {
+  let s = block.map((x, i) => x ^ w[i]);
+  for (let r = 1; r <= 10; r++) {
+    const t = s.map((x, i) => SBOX[s[(i + 4 * (i % 4)) % 16]]); // SubBytes and ShiftRows
+    if (r < 10) for (let c = 0; c < 16; c += 4) { const a = t.slice(c, c + 4), all = a[0] ^ a[1] ^ a[2] ^ a[3]; for (let i = 0; i < 4; i++) t[c + i] = a[i] ^ all ^ xtime(a[i] ^ a[(i + 1) % 4]); }
+    s = t.map((x, i) => x ^ w[r * 16 + i]);
+  }
+  return s;
+}
+function aesKey(key) {
+  if (!SBOX) { // built once from its definition
+    SBOX = [99]; let p = 1, q = 1;
+    do { p = p ^ xtime(p); q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9; const x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4); SBOX[p] = (x ^ 99) & 255; } while (p !== 1);
+  }
+  const w = key.slice(); let rc = 1;
+  for (let i = 16; i < 176; i += 4) {
+    let t = w.slice(i - 4, i);
+    if (i % 16 === 0) { t = [SBOX[t[1]] ^ rc, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]]; rc = xtime(rc); }
+    for (let j = 0; j < 4; j++) w.push(w[i - 16 + j] ^ t[j]);
+  }
+  return w;
+}
+// AES-128-GCM with a 12-byte nonce and no extra data. Returns the encrypted bytes followed by the 16-byte tag.
+function aesGcm(key, nonce, data) {
+  const w = aesKey(key), H = toBig(aesBlock(w, Array(16).fill(0))), R = BigInt('0xe1000000000000000000000000000000'), top = BigInt(127), out = [];
+  const pad16 = (v) => big32(v).slice(16), ctr = (n) => aesBlock(w, nonce.concat([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]));
+  const times = (x) => { let z = B0, v = H; for (let i = top; i >= B0; i--) { if ((x >> i) & B1) z ^= v; v = v & B1 ? (v >> B1) ^ R : v >> B1; } return z; };
+  for (let i = 0; i < data.length; i += 16) { const k = ctr(2 + i / 16); data.slice(i, i + 16).forEach((x, j) => out.push(x ^ k[j])); }
+  let y = B0;
+  for (let i = 0; i < out.length; i += 16) { const c = out.slice(i, i + 16); while (c.length < 16) c.push(0); y = times(y ^ toBig(c)); }
+  y = times(y ^ BigInt(out.length * 8));
+  const e = ctr(1); return out.concat(pad16(y).map((x, i) => x ^ e[i]));
 }
