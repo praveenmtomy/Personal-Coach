@@ -621,4 +621,15 @@ button,label,select,summary,a{touch-action:manipulation}
 #brk-new{margin-top:8px;min-height:44px}
 .brk-o{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}.brk-o button{min-height:60px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font:600 1.125rem/1.1 var(--head);color:inherit}
 .brk-o .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
-#brk-end{margin-bottom:14px}
+
+/* ---------- v67 the page during a break ---------- */
+.hero.rest{display:block;padding:0;overflow:hidden;margin-bottom:22px}.nap{display:block;width:100%;height:auto}.np-sky{fill:light-dark(#31486b,#1a2433)}
+.rest-t{padding:18px 18px 16px;text-align:center}.rest-h{margin:6px 0 0;font:600 1.5rem/1.2 var(--head);text-wrap:balance}
+.rest-d{display:inline-block;margin:12px 0 16px;padding:6px 16px;border-radius:999px;background:light-dark(#fdecc8,#4a3517);color:var(--amber-ink);font-weight:800}
+.rest-t .btn{margin:0}.rest-t .kv{margin:14px 0 0}
+@media (prefers-reduced-motion:no-preference){.np-z text{animation:npz 3.6s ease-in-out infinite}.np-z text:nth-child(2){animation-delay:.5s}.np-z text:nth-child(3){animation-delay:1s}@keyframes npz{50%{opacity:.25;transform:translateY(-3px)}}}
+/* a sheet never shows the keyboard-focus ring (iPhone left its top edge on the page as a green line) */
+dialog:focus,dialog:focus-visible{outline:none}
+/* iPhone Home Screen apps measure a short page without the strip under the clock, so the menu floated that far up:
+   every page is at least the full screen tall */
+@supports (-webkit-touch-callout:none){@media (display-mode:standalone){html{height:auto;min-height:calc(100% + var(--safe-t))}}}
