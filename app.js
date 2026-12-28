@@ -1,5 +1,7 @@
 import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
+import { calories, extraText } from './calories.js';
+import { askWorn, wornCard, wornText } from './worn.js';
 import * as db from './db.js';
 import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, areasIn, level, shift } from './yearmap.js';
 import * as sync from './sync.js';
@@ -7,7 +9,7 @@ import * as account from './account.js';
 import * as fun from './fun.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
-import { unit, shown, toKg, liftStep, bodyStep } from './units.js';
+import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -48,6 +50,9 @@ function blockChanges(from, to) {
 /* ---------- boot ---------- */
 async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
+  // kg or pounds: from where the phone is the first time, then whatever the person picks
+  if (!state.settings.unit) { state.settings.unit = guessUnit(); db.put('kv', state.settings, 'settings').catch(() => {}); }
+  setUnit(state.settings.unit);
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   const syncReady = sync.init(state.profile);
@@ -162,6 +167,7 @@ async function renderToday() {
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   view.innerHTML = `${await renameNote()}${await heroHtml(await goalCardHtml())}${ownCoach() ? (await inboxNote()) + (await chatNote()) + plan : plan + (await inboxNote()) + (await chatNote()) + body}`;
+  askWornToday();
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   bindGoalCard(view); bindRenameNote();
@@ -354,16 +360,16 @@ function setStart(it, sets, i, sg) {
   const prev = sets.slice(0, i).reverse().find((x) => x.done || x.kg !== '' || x.reps !== '');
   return { kg: num(sets[i].kg) ?? num(prev?.kg) ?? sg?.kg ?? 0, reps: num(sets[i].reps) ?? num(prev?.reps) ?? it.reps };
 }
-const setTxt = (it, s) => [bwOnly(it.id) || !num(s.kg) ? '' : `${esc(s.kg)} kg`, `${esc(s.reps || '?')}${it.unit === 'reps' ? '' : ' ' + it.unit}`].filter(Boolean).join(' × ');
+const setTxt = (it, s) => [bwOnly(it.id) || !num(s.kg) ? '' : esc(wt(s.kg)), `${esc(s.reps || '?')}${it.unit === 'reps' ? '' : ' ' + it.unit}`].filter(Boolean).join(' × ');
 const setVal = (i) => (i.dataset.k === 'kg' ? toKg(i.value) ?? '' : i.value);
 const FEEL = [['easy', 'Too easy'], ['right', 'Just right'], ['heavy', 'Too heavy']];
 function setsHtml(it, sets, sg, unitLabel) {
   const next = sets.findIndex((s) => !s.done), at = state.setAt?.id === it.id && sets[state.setAt.i] ? state.setAt.i : next;
   const pills = `<div class="spills">${sets.map((s, i) => `<button type="button" class="spill ${s.done ? 'done' : ''} ${i === at ? 'now' : ''}" data-setat="${i}" data-ex="${it.id}" aria-pressed="${i === at}"><b>Set ${i + 1}</b><span>${s.done ? '✓ ' + setTxt(it, s) : i === next ? 'now' : 'next'}</span></button>`).join('')}</div>`;
   if (at < 0) {
-    const feel = state.session.feel?.[it.id], kg = Math.max(...sets.map((s) => num(s.kg) || 0)), st = STEP(it.id);
+    const feel = state.session.feel?.[it.id], kg = Math.max(...sets.map((s) => num(s.kg) || 0)), up = stepKg(it.id, kg, 1), down = stepKg(it.id, kg, -1);
     return `${pills}${bwOnly(it.id) || !kg ? '' : `<div class="feel"><p class="lbl">How did the weight feel?</p><div class="tchips">${FEEL.map(([k, l]) => `<button type="button" class="chip ${feel === k ? 'on' : ''}" aria-pressed="${feel === k}" data-feel="${k}" data-ex="${it.id}">${l}</button>`).join('')}</div>
-      <p class="kv small">${feel === 'easy' ? `Next time we'll suggest ${kg + st} kg.` : feel === 'heavy' ? (kg > st ? `Next time we'll suggest ${kg - st} kg.` : 'Next time, go without weight.') : feel === 'right' ? 'Good. You move up once every set is clean.' : 'One tap. It sets your weight for next time.'}</p></div>`}`;
+      <p class="kv small">${feel === 'easy' ? `Next time we'll suggest ${wt(up)}.` : feel === 'heavy' ? (down ? `Next time we'll suggest ${wt(down)}.` : 'Next time, go without weight.') : feel === 'right' ? 'Good. You move up once every set is clean.' : 'One tap. It sets your weight for next time.'}</p></div>`}`;
   }
   const v = setStart(it, sets, at, sg), rs = { reps: 1, sec: 5, m: 5, min: 1 }[it.unit] || 1;
   return `${pills}<div class="setnow">
@@ -450,6 +456,7 @@ function lastTime(id) {
   }
   return null;
 }
+const stepKg = (id, kg, dir) => nextLift(kg, dir, STEP(id) > 2.5);
 function suggest(it) {
   const last = lastTime(it.id); if (!last) return null;
   const kgs = last.sets.map((t) => num(t.kg) || 0), top = Math.max(...kgs);
@@ -460,14 +467,14 @@ function suggest(it) {
     const u = it.unit === 'reps' ? '' : ' ' + it.unit, txt = last.sets.map((t) => `${t.reps || '?'}${u}`).join(', ');
     return { lastTxt: txt, kg: null, why: allClean ? 'Nice work. Same again, or a little more if it felt easy' : 'Do what you can. Every bit counts' };
   }
-  const lastTxt = last.sets.map((t) => `${t.kg || 0}×${t.reps || '?'}`).join(', ');
+  const lastTxt = last.sets.map((t) => `${shown(t.kg) || 0}×${t.reps || '?'}`).join(', '), next = stepKg(it.id, top, 1);
   if (form != null && form < 70) return { lastTxt, kg: top || null, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
-  if (last.feel === 'heavy' && top) { const kg = Math.max(0, top - STEP(it.id)); return { lastTxt, kg: kg || null, why: kg ? `It felt heavy: try ${kg} kg` : 'It felt heavy: go without weight' }; }
-  if (last.feel === 'easy' && top) return { lastTxt, kg: top + STEP(it.id), why: `It felt easy: try ${top + STEP(it.id)} kg` };
+  if (last.feel === 'heavy' && top) { const kg = stepKg(it.id, top, -1); return { lastTxt, kg: kg || null, why: kg ? `It felt heavy: try ${wt(kg)}` : 'It felt heavy: go without weight' }; }
+  if (last.feel === 'easy' && top) return { lastTxt, kg: next, why: `It felt easy: try ${wt(next)}` };
   if (!allClean) return { lastTxt, kg: top || null, why: `Same again: hit ${it.reps} clean reps on every set` };
-  if (it.unit !== 'reps') return { lastTxt, kg: top ? top + STEP(it.id) : null, why: top ? `Try ${top + STEP(it.id)} kg` : 'Go a little further or heavier' };
+  if (it.unit !== 'reps') return { lastTxt, kg: top ? next : null, why: top ? `Try ${wt(next)}` : 'Go a little further or heavier' };
   if (!top) return { lastTxt, kg: null, why: `All clean: aim for ${it.reps + 2} reps` };
-  return { lastTxt, kg: top + STEP(it.id), why: `All reps clean: try ${top + STEP(it.id)} kg` };
+  return { lastTxt, kg: next, why: `All reps clean: try ${wt(next)}` };
 }
 
 /* ---------- Check-in every 2 weeks ---------- */
@@ -551,7 +558,7 @@ async function openCheckin() {
       <div class="stat"><div class="l">${ownCoach() ? 'Active days' : 'Sessions'}</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
       <div class="stat"><div class="l">Weight this week</div><div class="v">${c.wkChange != null ? (c.wkChange > 0 ? '+' : '') + r1(c.wkChange) + '%' : '–'}</div><div class="d">target −0.5 to −1%</div></div>
       <div class="stat"><div class="l">Waist (4 wks)</div><div class="v">${c.waistChange != null ? (c.waistChange > 0 ? '+' : '') + r1(c.waistChange) + ' cm' : '–'}</div><div class="d">measure weekly</div></div>
-      <div class="stat"><div class="l">Form score</div><div class="v">${c.form ?? '–'}</div><div class="d">${c.lifts ? esc(c.lifts) : 'log kg to track lifts'}</div></div>
+      <div class="stat"><div class="l">Form score</div><div class="v">${c.form ?? '–'}</div><div class="d">${c.lifts ? esc(c.lifts) : 'log weights to track lifts'}</div></div>
     </div>
     <h3 class="h3">Suggestions</h3>
     ${adv.map((a) => `<div class="sugg ${a.safety ? 'safety' : ''}"><p>${esc(a.t)}</p>${a.apply ? `<button class="btn small primary" data-acc="${a.id}">${esc(a.label)}</button>` : ''}</div>`).join('') || '<p class="kv">Log a few sessions and weigh-ins, and suggestions will appear here.</p>'}
@@ -617,7 +624,7 @@ async function renderYear() {
     });
   }
   $('#yr-weigh')?.addEventListener('click', () => weighSheet(renderYear));
-  view.querySelectorAll('[data-pt-i]').forEach((c) => c.addEventListener('click', () => { const q = pts[c.dataset.ptI]; $('#wt-say').textContent = `${fmtDate(q.date)}: ${q.kg} kg`; }));
+  view.querySelectorAll('[data-pt-i]').forEach((c) => c.addEventListener('click', () => { const q = pts[c.dataset.ptI]; $('#wt-say').textContent = `${fmtDate(q.date)}: ${wt(q.kg)}`; }));
   view.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', async () => {
     state.profile = { ...state.profile, focus: [...new Set([...(state.profile.focus || []), b.dataset.focus])] };
     await db.put('kv', state.profile, 'profile'); sync.setProfile(state.profile);
@@ -657,25 +664,28 @@ function areaSheet(y, a) {
 function weightHtml(pts, target) {
   const head = '<h2>Your weight, every 2 weeks</h2>';
   if (!pts.length) return target ? `${head}<div class="note"><b>Weigh in once every 2 weeks</b><p class="yr-p">It takes 10 seconds, and your groups never see it.</p><button class="btn primary" id="yr-weigh">Add my weight</button></div>` : '';
-  const a = pts[0], z = pts.at(-1), d = r1(z.kg - a.kg), due = weighInDue(pts, ymd()), pr = weightProjection(pts, target, ymd());
-  const change = (x) => x === 0 ? 'Same' : `${x < 0 ? 'Down' : 'Up'} ${r1(Math.abs(x))} kg`;
+  const a = pts[0], z = pts.at(-1), d = r1(shown(z.kg) - shown(a.kg)), due = weighInDue(pts, ymd()), pr = weightProjection(pts, target, ymd());
+  const change = (x) => x === 0 ? 'Same' : `${x < 0 ? 'Down' : 'Up'} ${r1(Math.abs(x))} ${unit()}`;
   const look = pr?.low != null;
-  const say = pr?.reached ? 'You reached your goal weight.' : pr?.flat ? 'Your weight has been steady for the last 2 months.' : pr?.up ? 'Your weight has gone up a little over the last 2 months.' : pr ? (pr.high <= target ? `At this pace you could reach ${target} kg within 12 weeks. A guess, not a promise.` : `At this pace, around ${pr.low === pr.high ? pr.low : `${pr.low} to ${pr.high}`} kg by ${dateName(shift(ymd(), 84), { day: 'numeric', month: 'long' })}. A guess, not a promise.`) : '';
-  return `${head}<div class="note yr-wt"><p class="yr-big">${z.kg} kg ${pts.length > 1 ? `<span>${change(d).toLowerCase()} since ${dateName(a.date, a.date.slice(0, 4) === ymd().slice(0, 4) ? { month: 'long' } : { month: 'long', year: 'numeric' })}</span>` : '<span>your first weigh-in</span>'}</p>
+  const guess = (kg) => (unit() === 'lb' ? Math.round(shown(kg)) : kg); // a guess doesn't need decimals of a pound
+  const say = pr?.reached ? 'You reached your goal weight.' : pr?.flat ? 'Your weight has been steady for the last 2 months.' : pr?.up ? 'Your weight has gone up a little over the last 2 months.' : pr ? (pr.high <= target ? `At this pace you could reach ${wt(target)} within 12 weeks. A guess, not a promise.` : `At this pace, around ${guess(pr.low) === guess(pr.high) ? guess(pr.low) : `${guess(pr.low)} to ${guess(pr.high)}`} ${unit()} by ${dateName(shift(ymd(), 84), { day: 'numeric', month: 'long' })}. A guess, not a promise.`) : '';
+  return `${head}<div class="note yr-wt"><p class="yr-big">${wt(z.kg)} ${pts.length > 1 ? `<span>${change(d).toLowerCase()} since ${dateName(a.date, a.date.slice(0, 4) === ymd().slice(0, 4) ? { month: 'long' } : { month: 'long', year: 'numeric' })}</span>` : '<span>your first weigh-in</span>'}</p>
     ${pts.length > 2 ? weightChart(pts, target, look ? pr : null) : ''}
     <p class="kv" id="wt-say" aria-live="polite">${esc(say || (pts.length < 3 ? 'Your line starts after 3 weigh-ins.' : 'Tap a dot to see that weigh-in.'))}</p>
-    <table class="yr-tab"><thead><tr><th>Weigh-in</th><th class="num">Weight</th><th class="num">Change</th></tr></thead><tbody>${pts.slice(-4).reverse().map((q) => { const b = pts[pts.indexOf(q) - 1]; return `<tr><td>${esc(fmtDate(q.date))}</td><td class="num">${q.kg.toFixed(1)} kg</td><td class="num">${b ? change(r1(q.kg - b.kg)) : 'Start'}</td></tr>`; }).join('')}</tbody></table>
+    <table class="yr-tab"><thead><tr><th>Weigh-in</th><th class="num">Weight</th><th class="num">Change</th></tr></thead><tbody>${pts.slice(-4).reverse().map((q) => { const b = pts[pts.indexOf(q) - 1]; return `<tr><td>${esc(fmtDate(q.date))}</td><td class="num">${shown(q.kg).toFixed(1)} ${unit()}</td><td class="num">${b ? change(r1(shown(q.kg) - shown(b.kg))) : 'Start'}</td></tr>`; }).join('')}</tbody></table>
     <button class="btn ${due ? 'primary' : ''} wide" id="yr-weigh">${due ? 'Time to weigh in' : 'Add a weigh-in'}</button></div>`;
 }
-function weightChart(pts, target, pr) {
+function weightChart(inKg, targetKg, prKg) {
+  // everything below is in the unit shown
+  const pts = inKg.map((q) => ({ ...q, kg: shown(q.kg) })), target = targetKg && shown(targetKg), pr = prKg && { ...prKg, high: shown(prKg.high), low: shown(prKg.low) };
   const W = 326, H = 170, L = 30, R = pr ? 50 : 14, T = 14, B = 24, t0 = parseYmd(pts[0].date), t1 = parseYmd(pts.at(-1).date);
   const vals = [...pts.map((q) => q.kg), ...(target ? [target] : [])], lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1), step = Math.max(1, Math.ceil((hi - lo) / 4));
   const X = (d) => L + ((parseYmd(d) - t0) / Math.max(1, t1 - t0)) * (W - L - R), Y = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B), z = pts.at(-1);
   const ticks = []; for (let v = lo; v <= hi; v += step) if (!target || Math.abs(Y(v) - Y(target)) > 9) ticks.push(v);
   const months = pts.filter((q, i) => i && q.date.slice(0, 7) !== pts[i - 1].date.slice(0, 7)).filter((_, i, l) => i % Math.ceil(l.length / 5) === 0);
-  return `<svg class="yr-line-c" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight every 2 weeks, from ${pts[0].kg} to ${z.kg} kg">
+  return `<svg class="yr-line-c" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight every 2 weeks, from ${pts[0].kg} to ${z.kg} ${unit()}">
     ${ticks.map((v) => `<line class="g" x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
-    ${target ? `<line class="t" x1="${L}" x2="${W}" y1="${Y(target)}" y2="${Y(target)}"/><text x="${L + 4}" y="${Y(target) - 6}" class="v">Goal ${target} kg</text>` : ''}
+    ${target ? `<line class="t" x1="${L}" x2="${W}" y1="${Y(target)}" y2="${Y(target)}"/><text x="${L + 4}" y="${Y(target) - 6}" class="v">Goal ${target} ${unit()}</text>` : ''}
     ${pr ? `<path class="p" d="M${X(z.date)},${Y(z.kg)} L${W - 4},${Y(pr.high)} L${W - 4},${Y(pr.low)} Z"/>` : ''}
     <polyline points="${pts.map((q) => `${X(q.date).toFixed(1)},${Y(q.kg).toFixed(1)}`).join(' ')}"/>
     ${pts.map((q, i) => `<g data-pt-i="${i}"><circle class="hit" cx="${X(q.date)}" cy="${Y(q.kg)}" r="12"/><circle cx="${X(q.date)}" cy="${Y(q.kg)}" r="4"/></g>`).join('')}
@@ -720,24 +730,24 @@ async function renderProgress() {
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
   view.innerHTML = `${await yearCard()}${ci}${await badgesHtml()}
-    <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(today.weight) + ' kg' : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
+    <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(wt(today.weight)) : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
       <button class="btn ${today.weight != null ? '' : 'primary'}" id="weigh">${today.weight != null || today.waist != null ? 'Change' : 'Log it'}</button></div>
     <div class="stats">
-      <div class="stat"><div class="l">7-day average</div><div class="v">${avg7 ? r1(avg7) + ' kg' : '–'}</div>
-        <div class="d ${lost > 0 ? 'down' : lost < 0 ? 'up' : ''}">${lost != null ? (lost >= 0 ? '−' : '+') + r1(Math.abs(lost)) + ' kg since start' : 'Log a few mornings'}</div></div>
+      <div class="stat"><div class="l">7-day average</div><div class="v">${avg7 ? wt(avg7) : '–'}</div>
+        <div class="d ${lost > 0 ? 'down' : lost < 0 ? 'up' : ''}">${lost != null ? (lost >= 0 ? '−' : '+') + wt(Math.abs(lost)) + ' since start' : 'Log a few mornings'}</div></div>
       <div class="stat"><div class="l">Waist</div><div class="v">${waistNow ? r1(waistNow) + ' cm' : '–'}</div>
         <div class="d ${waistFirst - waistNow > 0 ? 'down' : ''}">${waistNow && waistFirst !== waistNow ? (waistFirst - waistNow >= 0 ? '−' : '+') + r1(Math.abs(waistFirst - waistNow)) + ' cm since first' : 'Weekly'}</div></div>
     </div>
-    ${start ? `<div class="note"><b>${pct != null ? r1(Math.max(0, pct)) : 0}% lost</b> of ${r1(start)} kg start
+    ${start ? `<div class="note"><b>${pct != null ? r1(Math.max(0, pct)) : 0}% lost</b> of ${wt(start)} start
       <div class="bar"><i style="width:${Math.min(100, Math.max(0, (pct || 0) / 15 * 100))}%"></i></div>
-      <span class="kv">10% goal ${r1(g1)} kg · 15% goal ${r1(g2)} kg</span></div>` : `<div class="note">Add your start weight in <button class="btn small" id="go-set">Settings</button> to see % lost toward your goals.</div>`}
+      <span class="kv">10% goal ${wt(g1)} · 15% goal ${wt(g2)}</span></div>` : `<div class="note">Add your start weight in <button class="btn small" id="go-set">Settings</button> to see % lost toward your goals.</div>`}
     ${tg ? `<div class="note"><b>Daily targets:</b> about ${tg.kcal.toLocaleString()} kcal and ${tg.protein} g protein.
       <span class="kv" style="display:block;margin:4px 0 0">Estimated from your setup (maintenance about ${tg.maintain.toLocaleString()} kcal). After 2 weeks, adjust from your real weight trend: aim to lose 0.5 to 1% of body weight a week.</span></div>` : ''}
     <div class="chart" id="chart" aria-label="Weight chart"></div>
     <h2>Weekly averages</h2>${weekTable(ws, wa, sessions)}
     <h2>Entries</h2>
-    ${rows.length ? `<table><thead><tr><th>Date</th><th class="num">kg</th><th class="num">cm</th><th></th></tr></thead><tbody>
-      ${rows.slice().reverse().slice(0, 60).map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${r.weight ?? ''}</td><td class="num">${r.waist ?? ''}</td>
+    ${rows.length ? `<table><thead><tr><th>Date</th><th class="num">${unit()}</th><th class="num">cm</th><th></th></tr></thead><tbody>
+      ${rows.slice().reverse().slice(0, 60).map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${shown(r.weight)}</td><td class="num">${r.waist ?? ''}</td>
       <td class="num"><button class="btn small" data-del="${esc(r.date)}" aria-label="Delete ${esc(r.date)}">Delete</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No entries yet.</p>'}`;
   $('#go-set')?.addEventListener('click', openSettings);
@@ -756,12 +766,13 @@ function weekTable(ws, wa, sessions) {
   sessions.filter(sessionDone).forEach((s) => at(weekKey(s.date)).n++);
   const keys = Object.keys(w).sort().reverse();
   if (!keys.length) return '<p class="empty">Your weekly trend shows here.</p>';
-  return `<table><thead><tr><th>Week of</th><th class="num">Avg kg</th><th class="num">Waist</th><th class="num">Sessions</th></tr></thead><tbody>
-    ${keys.map((k) => { const x = w[k]; const a = x.wt.length ? r1(x.wt.reduce((t, v) => t + v, 0) / x.wt.length) : '';
+  return `<table><thead><tr><th>Week of</th><th class="num">Avg ${unit()}</th><th class="num">Waist</th><th class="num">Sessions</th></tr></thead><tbody>
+    ${keys.map((k) => { const x = w[k]; const a = x.wt.length ? shown(x.wt.reduce((t, v) => t + v, 0) / x.wt.length) : '';
       return `<tr><td>${esc(fmtDate(k))}</td><td class="num">${a}</td><td class="num">${x.waist ?? ''}</td><td class="num">${x.n}</td></tr>`; }).join('')}</tbody></table>`;
 }
 let chartRO;
-function drawChart(el, ws, g1, g2) {
+function drawChart(el, inKg, g1kg, g2) {
+  const ws = inKg.map((r) => ({ date: r.date, weight: shown(r.weight, 3) })), g1 = g1kg && shown(g1kg, 3); // in the unit shown
   const draw = () => {
     const W = el.clientWidth, H = el.clientHeight;
     if (ws.length < 2) { el.innerHTML = `<p class="empty" style="padding-top:80px">Two or more weigh-ins draw your trend.</p>`; return; }
@@ -831,25 +842,26 @@ const sessionDone = (s) => s.pain != null || s.notes || Object.values(s.log || {
 async function renderDay(d, x) {
   const dayRec = x.day || { kind: 'day', date: d, note: '', extra: [] };
   const wk = (await db.get('kv', weekNoteKey(d)).catch(() => null)) || { kind: 'week', week: weekKey(d), note: '' };
+  const kgThen = await weightOn(d);
   const sess = x.s.map((s) => {
     const plan = PROGRAM?.days[s.day];
     const rows = Object.entries(s.log || {}).map(([id, sets]) => {
       const done = sets.filter((t) => t.done || t.kg || t.reps);
       const note = s.exNotes?.[id];
       if (!done.length && !note) return '';
-      return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(t.kg || 0)} kg × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
+      return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(wt(t.kg || 0))} × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
     return `<div class="note"><b>${esc((s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Walk day', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
-      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}</div>`;
+      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
-    ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>
-      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>`).join('')}
+    ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>${calHtml({ ...e, bodyKg: kgThen })}
+      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}`).join('')}
     ${sess}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
-    ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(x.b.weight) + ' kg' : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
+    ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(wt(x.b.weight)) : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
     <h3 class="h3">Add a walk or sport</h3>
     <p class="kv" style="margin:0 0 8px">Tap what you did.</p><div class="tchips">${ACTIVITIES.map((a) => `<button type="button" class="chip" data-addact="${esc(a)}">${esc(a)}</button>`).join('')}</div>
@@ -866,6 +878,50 @@ async function renderDay(d, x) {
   view.querySelectorAll('[data-xedit]').forEach((b) => b.addEventListener('click', () => ptSheet(d, +b.dataset.xedit)));
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
+  view.querySelectorAll('[data-wx]').forEach((b) => b.addEventListener('click', () => wornSheet(dayRec.extra[+b.dataset.wx].worn, async (w) => { dayRec.extra[+b.dataset.wx].worn = w; await saveDay(); })));
+  view.querySelectorAll('[data-wsess]').forEach((b) => b.addEventListener('click', () => wornSheet(x.s.find((s) => s.id === b.dataset.wsess).worn, (w) => saveSessionWorn(b.dataset.wsess, w))));
+}
+
+/* ---------- Worn weights (wrist, arm, leg, vest) and the calorie estimate ---------- */
+const planMins = (s) => +s?.quick?.est || +state.profile?.minutes || 45; // a quick workout carries its own length
+async function weightOn(date) {
+  const rows = (await db.all('body').catch(() => [])).filter((r) => r.weight).sort((a, b) => a.date.localeCompare(b.date));
+  return (rows.filter((r) => r.date <= date).at(-1) || rows[0])?.weight || num(state.profile?.weight);
+}
+function calHtml(a) {
+  const c = calories(a); if (!c) return '';
+  return `<p class="cal-est"><b>About ${c.kcal} calories</b>${c.extra ? `<br><span class="kv">${extraText(c.extra)}</span>` : ''}</p>`;
+}
+// what they wore, or a quiet way to add it later
+const wornSlot = (w, attr) => wornCard(w, attr) || (state.settings.wornAsk === false ? '' : `<button class="linkish wn-add" ${attr}>＋ Add weights I wore</button>`);
+async function setUnitTo(u) { setUnit(u); state.settings = { ...state.settings, unit: u }; await db.put('kv', state.settings, 'settings'); }
+async function rememberWorn(w) { if (w.items) { state.settings = { ...state.settings, wornLast: w }; await db.put('kv', state.settings, 'settings'); } }
+async function saveSessionWorn(id, w) {
+  const s = state.session?.id === id ? state.session : await db.get('sessions', id); if (!s) throw new Error('No session');
+  s.worn = w; await db.put('sessions', s);
+}
+// change a saved answer from the calendar
+function wornSheet(old, save) {
+  sheet('<div class="sheet-head"><span></span><button class="btn small" data-close>Close</button></div><div id="wornq"></div>');
+  askWorn($('#wornq'), { old: old?.items ? old : { none: true }, last: state.settings.wornLast, save: async (w) => { await save(w); await rememberWorn(w); }, onUnit: setUnitTo, done: () => { closeSheet(true); toast('Weights updated'); go(state.tab); return ''; } });
+}
+// the daily question; activity = what the calories are worked out from
+function wornAsk(root, activity, save, title) {
+  if (!root || state.settings.wornAsk === false) return;
+  askWorn(root, { title, last: state.settings.wornLast, save: async (w) => { await save(w); await rememberWorn(w); }, onUnit: setUnitTo,
+    never: async () => { state.settings = { ...state.settings, wornAsk: false }; await db.put('kv', state.settings, 'settings'); },
+    done: async (w) => w.items ? `<div class="note wn-done"><p>✓ ${esc(wornText(w))}</p>${calHtml({ ...activity, bodyKg: await weightOn(ymd()), worn: w })}</div>` : '' });
+}
+// Home asks about the last thing logged today, until it is answered
+const WORN_FOR = ['Walk', 'Run', 'Pilates', 'Yoga', 'Dance', 'My workout', 'Bootcamp or class'];
+async function askWornToday() {
+  const rec = await db.get('kv', dayKey(ymd())).catch(() => null), e = rec?.extra?.at(-1);
+  if (!e || e.worn || !WORN_FOR.includes(e.what)) return;
+  const i = rec.extra.length - 1, name = e.what === 'My workout' ? 'workout' : e.what === 'Bootcamp or class' ? 'class' : e.what.toLowerCase();
+  wornAsk($('#worn-home'), e, async (w) => {
+    const now = await db.get('kv', dayKey(ymd())); if (now?.extra?.[i]?.what !== e.what) throw new Error('Changed'); // removed meanwhile
+    now.extra[i].worn = w; await db.put('kv', now, dayKey(ymd()));
+  }, { run: 'Did you wear weights on your run?', walk: 'Did you wear weights on your walk?' }[name] || `Did you wear weights for your ${name}?`);
 }
 
 /* ---------- Apple Watch via an iPhone Shortcut ---------- */
@@ -946,7 +1002,7 @@ async function heroHtml(goalCard = '') {
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
-    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}
+    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
@@ -1002,9 +1058,11 @@ async function celebrate() {
   sheet(`<div class="celebrate"><div class="big-emoji">🎉</div><h2>Workout done!</h2>
     <p>${st.week} of ${st.target} active days this week${st.streak ? ` · 🔥 ${st.streak}-week streak` : ''}.</p>
     ${fresh.map((id) => { const b = fun.badge(id); return `<div class="badge new"><span>${b[1]}</span><b>${esc(b[2])}</b><small>${esc(b[3])}</small></div>`; }).join('')}
+    <div id="wornq"></div>
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
+  if (state.session) { const id = state.session.id; wornAsk($('#wornq'), { what: 'session', mins: planMins(state.session) }, (w) => saveSessionWorn(id, w)); }
 }
 async function badgeCheckQuiet() { const { fresh } = await fun.checkBadges(await myStats()); if (fresh.length) fun.confetti(); }
 
@@ -1096,7 +1154,7 @@ function goalFields(t, w) {
   const ideas = GOAL_IDEAS[k] || [];
   return `<fieldset class="pick"><legend>What's your main goal?</legend><div class="row">${GOAL_KINDS.map(([v, l]) => `<button type="button" class="chip ${k === v ? 'on' : ''}" data-gk="${v}" aria-pressed="${k === v}">${esc(l)}</button>`).join('')}</div></fieldset>
     ${k === 'weight' ? `${weightField({ name: 'gw', label: 'Target weight', val: num(t.targetWeight), min: 35, max: 300, lo: w ? Math.max(35, Math.round(w * 0.7)) : 45, hi: w ? Math.max(36, Math.floor(w)) : 120, start: w ? Math.round(w * 0.95) : undefined, base: w || undefined, baseWord: 'today' })}
-      <p class="kv small">${w ? `A first goal of 5 to 10% down (${r1(w * 0.95)} to ${r1(w * 0.9)} kg) makes a real difference. ` : ''}A healthy pace is 0.5 to 1% of your weight a week.</p>`
+      <p class="kv small">${w ? `A first goal of 5 to 10% down (${shown(w * 0.95)} to ${wt(w * 0.9)}) makes a real difference. ` : ''}A healthy pace is 0.5 to 1% of your weight a week.</p>`
     : k ? `<div><p class="lbl">Your target</p>${pickField({ name: 'gtext', label: 'Your target', val: t.targetText, opts: ideas, own: 'Something else', ph: 'e.g. ' + (ideas[0] || '') })}</div>` : ''}
     ${k ? `${whenField(t.date)}
       <div><p class="lbl">Why does it matter to you? <small>optional</small></p>${pickField({ name: 'gwhy', label: 'Why it matters', val: t.why, opts: ['Keep up with my kids', 'More energy', 'Feel stronger', 'Better health', 'A special event'], own: 'Something else', optional: true })}</div>` : ''}`;
@@ -1184,11 +1242,11 @@ async function goalCardHtml(inCheckin) {
   const g = await goalStatus();
   if (!g) return `<div class="goal-card empty"><div><b>🎯 Set your goal</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goal</button></div>`;
   const { t } = g, [ic, label] = GOAL_STATUS[g.status];
-  const what = t.kind === 'weight' ? `${r1(g.from)} → ${r1(g.to)} kg` : esc(t.targetText);
+  const what = t.kind === 'weight' ? `${shown(g.from)} → ${wt(g.to)}` : esc(t.targetText);
   const steps = state.plan?.targets?.steps;
   return `<div class="goal-card ${g.status}"><div class="gc-h"><b>🎯 ${what}</b><button class="linkish" id="goal-edit">Edit</button></div>
     <div class="gc-bar" role="img" aria-label="${Math.round(g.pct * 100)}% of the way"><i style="width:${Math.round(g.pct * 100)}%"></i></div>
-    <div class="gc-m">${t.kind === 'weight' ? `<span>Now ${r1(g.now)} kg</span>` : `<span>${g.hit} of ${g.weeks} week${g.weeks > 1 ? 's' : ''} on target</span>`}<span>${g.reached ? '' : g.daysLeft ? `${Math.ceil(g.daysLeft / 7)} week${Math.ceil(g.daysLeft / 7) > 1 ? 's' : ''} left · ${esc(fmtDate(t.date))}` : 'Target date today'}</span></div>
+    <div class="gc-m">${t.kind === 'weight' ? `<span>Now ${wt(g.now)}</span>` : `<span>${g.hit} of ${g.weeks} week${g.weeks > 1 ? 's' : ''} on target</span>`}<span>${g.reached ? '' : g.daysLeft ? `${Math.ceil(g.daysLeft / 7)} week${Math.ceil(g.daysLeft / 7) > 1 ? 's' : ''} left · ${esc(fmtDate(t.date))}` : 'Target date today'}</span></div>
     <p class="gc-s">${ic} ${esc(label)}</p>${steps && !g.reached ? `<p class="gc-why" style="font-style:normal">👟 Aim for ${steps.toLocaleString()} steps a day</p>` : ''}
     ${t.why ? `<p class="gc-why">“${esc(t.why)}”</p>` : ''}
     ${g.reached ? `<div class="row"><button class="btn small primary" id="goal-share">🎉 Share with my group</button><button class="btn small" id="goal-new">Set a new goal</button></div>`
@@ -2367,7 +2425,7 @@ function drawReview(dots) {
     ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => i.focus ? `<b class="fo">${esc(EXERCISES[i.id].name)}</b>` : esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
     ${t ? `<div class="stats"><div class="stat"><div class="l">Daily calories</div><div class="v">${t.kcal.toLocaleString()}</div><div class="d">about</div></div>
       <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
-      ${p.target ? `<p class="kv">🎯 Your goal: <b>${p.target.kind === 'weight' ? `${esc(r1(p.weight))} → ${esc(p.target.targetWeight)} kg` : esc(p.target.targetText)}</b> by ${esc(fmtDate(p.target.date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
+      ${p.target ? `<p class="kv">🎯 Your goal: <b>${p.target.kind === 'weight' ? `${esc(shown(p.weight))} → ${esc(wt(p.target.targetWeight))}` : esc(p.target.targetText)}</b> by ${esc(fmtDate(p.target.date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
     <form class="form" id="agree">
       <label class="check must" id="ok-row"><input type="checkbox" name="ok"> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
       ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
@@ -2468,13 +2526,16 @@ function openSettings() {
     ${state.profile ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label>
       <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p>` : ''}
-    ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(state.profile.target.startWeight)} → ${esc(state.profile.target.targetWeight)} kg` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
+    ${state.profile ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(shown(state.profile.target.startWeight))} → ${esc(wt(state.profile.target.targetWeight))}` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
     ${state.profile ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
     <button class="btn wide" id="redo" style="margin-top:10px">Redo setup questions</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
       <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
       <p class="kv" id="syncst"></p>
       <button class="btn wide" id="watchset">${WATCH}</button>` : ''}
+    <h2>Weights</h2>
+    <div class="seg" role="radiogroup" aria-label="Show weights in">${[['kg', 'Kilograms (kg)'], ['lb', 'Pounds (lb)']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${unit() === k}" class="${unit() === k ? 'on' : ''}" data-unit="${k}">${l}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" id="set-worn" ${s.wornAsk === false ? '' : 'checked'}> <span>Ask if I wore weights<br><small class="kv">Wrist, arm, leg or vest weights, after a workout or activity.</small></span></label>
     ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
     <h2>Your data</h2>
     <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
@@ -2488,6 +2549,11 @@ function openSettings() {
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
     <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
   $('#delme').addEventListener('click', deleteEverything);
+  $('#sheet-body').querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.unit === unit()) return;
+    const at = $('#sheet-body').scrollTop; await setUnitTo(b.dataset.unit); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
+  }));
+  $('#set-worn').addEventListener('change', async (e) => { state.settings = { ...state.settings, wornAsk: e.target.checked }; await db.put('kv', state.settings, 'settings'); if (state.tab === 'today') renderToday(); });
   $('#sheet-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
     setTheme(b.dataset.theme); $('#sheet-body').querySelectorAll('[data-theme]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
   }));
@@ -2562,12 +2628,12 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') clos
 document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-privacy]'); if (a) { e.preventDefault(); openPrivacy(); } });
 function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
-    <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, notes and videos are saved on this phone. Videos never leave it.</p>
-    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
+    <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
+    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never weights, measurements, lifts, notes or health answers. Each group is separate: members can't see your other groups or who is in them. Nudges are seen only by the person you nudge. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
-    <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
+    <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Calorie figures are rough estimates. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>
