@@ -11,6 +11,7 @@ import * as fun from './fun.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
 import { gearHtml } from './gear.js';
+import { recoveryHtml, RECOVERY_SAY } from './recovery.js';
 import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
@@ -30,7 +31,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '59';
+export const APP_VERSION = '60';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null };
 let PROGRAM = null;
@@ -212,6 +213,7 @@ async function renderToday() {
   view.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => quickSheet()));
   $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, seed: (state.quick.seed || 0) + 1 }));
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
+  $('#hero-rec')?.addEventListener('click', () => recoverySheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   bindInbox(renderToday);
   view.querySelectorAll('[data-readchat]').forEach((x) => x.addEventListener('click', async () => { const g = (await myGroups()).find((y) => y.id === x.dataset.readchat); if (g) chatSheet(g, () => { if (state.tab === 'today') renderToday(); }); }));
@@ -1033,9 +1035,10 @@ async function heroHtml(goalCard = '') {
     : ownCoach() ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
     : state.quick && !state.quickDone ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
+  const recover = doneToday ? '<button class="btn wide rc-btn" id="hero-rec">🧊 Find recovery near me</button>' : '';
   return `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
-    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}<div id="worn-home"></div>
+    <p class="hero-r">Rest days never break your streak. It counts weeks, not days.</p></div></section>${goalCard}${btn}${recover}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">Walk, sport or class today?</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
@@ -1093,9 +1096,39 @@ async function celebrate() {
     ${fresh.map((id) => { const b = fun.badge(id); return `<div class="badge new"><span>${b[1]}</span><b>${esc(b[2])}</b><small>${esc(b[3])}</small></div>`; }).join('')}
     <div id="wornq"></div>
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
+    <button class="btn wide rc-btn" id="cel-rec">🧊 Find recovery near me</button>
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
+  $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
   if (state.session) { const id = state.session.id; wornAsk($('#wornq'), { what: 'session', mins: planMins(state.session) }, (w) => saveSessionWorn(id, w)); }
+}
+
+/* ---------- Recovery near me: opens Google Maps, no location used here ---------- */
+// back: returns to the screen it was opened from (the finish screen), with its answers still there
+async function recoverySheet(back, sent = false) {
+  const groups = sync.enabled() ? await myGroups() : [];
+  sheet(`<div class="sheet-head"><h2>Recovery near me</h2><button class="btn small" ${back ? 'id="rc-back">‹ Back' : 'data-close>Close'}</button></div>
+    ${recoveryHtml(sent ? 'sent' : groups.length ? 'ask' : '', navigator.onLine)}`);
+  $('#sheet').scrollTop = 0; // on small phones the last screen may have been scrolled
+  $('#rc-back')?.addEventListener('click', back);
+  $('#rc-invite')?.addEventListener('click', () => recoveryInvite(back));
+}
+async function recoveryInvite(back) {
+  const groups = await myGroups(), tags = await groupTags(), one = groups.length === 1;
+  sheet(`<div class="sheet-head"><h2>Invite my group</h2><button class="btn small" id="ri-back">‹ Back</button></div>
+    <form class="form" id="rif">${pickField({ name: 'm', label: 'Message', val: RECOVERY_SAY[0], opts: RECOVERY_SAY, own: 'Write my own', max: 200 })}
+    <p class="lbl">Send to the chat of</p>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${one ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+    <p class="err" id="ri-err"></p><button class="btn primary wide">Send</button></form>`);
+  $('#sheet').scrollTop = 0;
+  $('#ri-back').addEventListener('click', () => recoverySheet(back));
+  $('#rif').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, m = f.m.value.trim(), picked = [...f.querySelectorAll('[name=g]:checked')], btn = f.querySelector('.primary');
+    if (!m || !picked.length) { $('#ri-err').textContent = m ? 'Pick at least one group.' : 'Write a message first.'; return; }
+    btn.disabled = true; btn.textContent = 'Sending…'; $('#ri-err').textContent = '';
+    // a group that got it is unticked, so trying again after an error never sends it twice
+    try { for (const x of picked) { await sync.chatSend(x.value, m); x.checked = false; } if (f.isConnected && $('#sheet').open) recoverySheet(back, true); else toast('Sent to your group 💚'); }
+    catch (er) { $('#ri-err') && ($('#ri-err').textContent = er.message); btn.disabled = false; btn.textContent = 'Send'; }
+  });
 }
 async function badgeCheckQuiet() { const { fresh } = await fun.checkBadges(await myStats()); if (fresh.length) fun.confetti(); }
 
@@ -2794,6 +2827,11 @@ function sheet(html, onClose) {
   d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
   if (!d.open) d.showModal();
 }
+// Keeps what the sheet shows now, and returns a function that puts it back as it was
+function sheetBack() {
+  const kept = [...$('#sheet-body').childNodes];
+  return () => $('#sheet-body').replaceChildren(...kept);
+}
 // Also covers the Android back button and Esc, which close the sheet without closeSheet().
 $('#sheet').addEventListener('close', () => voice.stop());
 function closeSheet(silent) {
@@ -2811,6 +2849,7 @@ function openPrivacy() {
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
+    <h3>Recovery near me</h3><p>FitBurrow doesn't ask for your location or record what you tap. Each button opens a search in Google Maps, which may use your location to find places close to you. Google's own privacy rules apply there.</p>
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
     <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Calorie figures are rough estimates. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }

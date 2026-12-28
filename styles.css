@@ -580,3 +580,10 @@ span.cb.sent{color:var(--teal-ink);font-weight:800}
 .gear-p .g1{stroke:var(--teal)}.gear-p .g2{stroke:var(--amber)}.gear-p .g3{stroke:var(--soil)}
 .gear-p .g1f{fill:var(--teal)}.gear-p .g2f{fill:var(--amber)}.gear-p .g3f{fill:var(--soil)}
 .gear-p .gw{fill:#fff;opacity:.45}.gear-p .gs{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;opacity:.8}
+
+/* ---------- Recovery near me ---------- */
+.rc-btn{margin-top:8px}#hero-rec{margin-bottom:16px}
+.rc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.rc-i{display:grid;justify-items:center;gap:2px;background:var(--card);border:1.5px solid var(--line);border-radius:22px;padding:14px 8px;color:inherit;text-decoration:none;text-align:center}
+.rc-i span{font-size:2.25rem;line-height:1.2}.rc-i b{font-size:1.0625rem}.rc-i small{color:var(--teal-ink);font-weight:800;font-size:.875rem}
+.rc-safe{margin:14px 0 0}.rc-safe b{font-weight:800}.rc-sent{text-align:center;color:var(--teal-ink);font-weight:800;margin:0;min-height:48px;display:grid;place-items:center}
