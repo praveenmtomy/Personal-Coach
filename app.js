@@ -12,6 +12,7 @@ import * as br from './breaks.js';
 import * as rest from './rest.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
+import * as rcp from './recipes.js';
 import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
@@ -36,7 +37,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '72';
+export const APP_VERSION = '73';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -75,7 +76,7 @@ async function boot() {
     if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
   }).catch(() => {});
   const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked', 'breaksSent', 'inbox']);
-  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
+  db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|recipes?|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.tab === 'friends') Object.assign(fr, { group: null, list: false }); go(b.dataset.tab); }));
@@ -1368,27 +1369,117 @@ function avatarSheet() {
 
 /* ---------- Post-workout photo, for the groups you pick ---------- */
 // only: opened from inside one group, so just that group is ticked to start with
-async function photoSheet(only) {
-  const groups = await myGroups(), tags = await groupTags(); let img = '', cap = '', shown = false, picked = groups.map((g) => g.id).filter((id) => !only || id === only);
+const readPhoto = async (file) => { const x = await shrinkImage(file, { side: 1080 }, 0.72); return x.length > 650000 ? shrinkImage(file, { side: 800 }, 0.6) : x; };
+const dataBlob = async (url) => (await fetch(url)).blob();
+const thumbOf = async (img) => shrinkImage(await dataBlob(img), { square: 132 }, 0.6);
+const cooking = () => { try { return localStorage.getItem('cooking') === '1'; } catch { return false; } }; // the Sheet script knows meals and recipes
+// The "how is it made" part of a form: a photo of the recipe, kept in s
+function bindHow(s, draw, errEl) {
+  $('#sheet-body .how-in')?.addEventListener('change', async (e) => { try { s.howImg = await readPhoto(e.target.files[0]); draw(); } catch { errEl().textContent = 'Couldn\'t read that photo.'; } });
+  $('#sheet-body [data-howoff]')?.addEventListener('click', () => { s.howImg = ''; draw(); });
+}
+const howParts = () => ({ esc, mic: voice.micBtn() });
+async function photoSheet(only, start = {}) {
+  const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = '', cap = '', shown = false, picked = groups.map((g) => g.id).filter((id) => !only || id === only);
+  const keep = () => { const f = $('#phf'); if (!f) return; cap = f.cap?.value ?? cap; if (f.dish) s.dish = f.dish.value; if (f.how) s.how = f.how.value; picked = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value); };
   const draw = () => {
-    if (shown && $('#phf')) { cap = $('#phf').cap?.value ?? cap; picked = [...$('#phf').querySelectorAll('[name=g]:checked')].map((x) => x.value); } shown = true;
-    sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>
-      ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="user" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
-      <form class="form" id="phf"><div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>
+    if (shown) keep(); shown = true;
+    const kinds = cooking() ? `<div class="pick-row ph-k" role="group" aria-label="What is it?">${[['', '💪 Workout or day out'], ['1', '🍲 Meal']].map(([k, l]) => `<button type="button" class="chip ${!!k === s.meal ? 'on' : ''}" data-meal="${k}" aria-pressed="${!!k === s.meal}">${l}</button>`).join('')}</div>` : '';
+    sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>${kinds}
+      ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="${s.meal ? 'environment' : 'user'}" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
+      <form class="form" id="phf">${s.meal ? `<div>${rcp.dishHtml(s.dish, { esc })}</div>
+      <label class="check"><input type="checkbox" id="ph-save" ${s.save ? 'checked' : ''}> <span><b>📖 Save it in Our recipes too</b></span></label>${s.save ? rcp.howHtml(s, howParts()) : ''}`
+    : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
       <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
-      <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days. <a href="#" data-privacy>Privacy</a></p>
+      <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
       <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
-    $('#sheet-body').querySelectorAll('.ph-in').forEach((inp) => inp.addEventListener('change', async (e) => { try { img = await shrinkImage(e.target.files[0], { side: 1080 }, 0.72); if (img.length > 650000) img = await shrinkImage(e.target.files[0], { side: 800 }, 0.6); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } }));
+    $('#sheet-body').querySelectorAll('[data-meal]').forEach((x) => x.addEventListener('click', () => { keep(); s.meal = !!x.dataset.meal; draw(); }));
+    $('#ph-save')?.addEventListener('change', (e) => { s.save = e.target.checked; draw(); });
+    bindHow(s, draw, () => $('#ph-err'));
+    $('#sheet-body').querySelectorAll('.ph-in').forEach((inp) => inp.addEventListener('change', async (e) => { try { img = await readPhoto(e.target.files[0]); draw(); } catch { $('#ph-err').textContent = 'Couldn\'t read that photo.'; } }));
+    $('#dish')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // Done closes the keyboard, it doesn't post
     const all = $('#ph-all'), boxes = [...$('#phf').querySelectorAll('[name=g]')];
     all?.addEventListener('change', () => boxes.forEach((x) => { x.checked = all.checked; }));
     boxes.forEach((x) => x.addEventListener('change', () => { if (all) all.checked = boxes.every((y) => y.checked); }));
     $('#phf').addEventListener('submit', async (e) => {
-      e.preventDefault(); const f = e.target, gs = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value), btn = f.querySelector('.primary');
-      if (!gs.length) { $('#ph-err').textContent = 'Pick at least one group.'; return; }
+      e.preventDefault(); keep(); const btn = e.target.querySelector('.primary'), bad = (t) => { $('#ph-err').textContent = t; }, dish = s.dish.trim();
+      if (!picked.length) return bad('Pick at least one group.');
+      if (s.meal && s.save && !dish) return bad('Give the recipe a name first.');
       btn.disabled = true; btn.textContent = 'Posting…';
-      try { await sync.photoPost(gs, img, f.cap.value.trim()); closeSheet(true); fun.confetti(); if (state.tab === 'friends') renderFriends(); }
-      catch (er) { $('#ph-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Post'; }
+      try {
+        const extra = s.meal ? { meal: true, ...(s.save ? { recipe: { title: dish, how: s.how.trim(), how_image: s.howImg, thumb: await thumbOf(img) } } : {}) } : {};
+        const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti();
+        if (extra.recipe) toast(res.full ? 'Posted. Our recipes is full, so it wasn\'t saved there.' : '📖 Posted, and saved in Our recipes.');
+        if (state.tab === 'friends') renderFriends();
+      } catch (er) { bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
+    });
+  };
+  draw();
+}
+
+/* ---------- Our recipes: each group's own book (recipes.js) ---------- */
+async function recipesSheet(g) {
+  const key = 'recipes:' + g.id; let l = await db.get('kv', key).catch(() => null), note = l ? '' : 'Loading…';
+  const draw = () => {
+    sheet(`<div class="sheet-head"><h2>Our recipes</h2><button class="btn small" data-close>Close</button></div>${note ? `<p class="kv" role="status">${esc(note)}</p>` : ''}${l ? rcp.listHtml(l, { esc }) : ''}
+      <button class="btn wide" id="rc-add">＋ Add a recipe</button>`);
+    $('#rc-add').addEventListener('click', () => recipeForm(g));
+    $('#sheet-body').querySelectorAll('[data-rc]').forEach((x) => x.addEventListener('click', () => recipeView(g, x.dataset.rc)));
+  };
+  draw();
+  try { l = (await sync.recipeList(g.id)).recipes; note = ''; await db.put('kv', l, key); }
+  catch (er) { note = l ? 'You\'re seeing the recipes from last time.' : er.message; }
+  if ($('#sheet').open && $('#sheet-body h2')?.textContent === 'Our recipes') draw();
+}
+async function recipeView(g, id) {
+  const key = 'recipe:' + id; let r = await db.get('kv', key).catch(() => null), note = r ? '' : 'Loading…', gone = false;
+  const token = recipeView.now = {}, here = () => recipeView.now === token && $('#sheet').open && !!$('#rc-back');
+  const draw = () => {
+    sheet(`<div class="sheet-head"><h2>${esc(r?.title || 'Recipe')}</h2><button class="btn small" id="rc-back">‹ Recipes</button></div>${note ? `<p class="kv" role="status">${esc(note)}</p>` : ''}${r && !gone ? rcp.viewHtml(r, { esc }) : ''}`);
+    $('#rc-back').addEventListener('click', () => recipesSheet(g)); if (!r || gone) return;
+    $('.ph-view')?.addEventListener('contextmenu', (e) => e.preventDefault());
+    $('#rc-made').addEventListener('click', () => photoSheet(g.id, { meal: true, dish: r.title }));
+    $('#rc-edit')?.addEventListener('click', () => recipeForm(g, r));
+    $('#rc-love').addEventListener('click', async () => {
+      const flip = () => { r.loved = !r.loved; r.hearts = Math.max(0, (r.hearts || 0) + (r.loved ? 1 : -1)); };
+      fun.buzz(); flip(); draw(); try { await sync.recipeLove(g.id, id, r.loved); await db.put('kv', r, key); } catch (er) { flip(); if (here()) draw(); toast(`Didn't send: ${er.message}`); }
+    });
+    $('#rc-off')?.addEventListener('click', async (e) => {
+      const x = e.target; if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to take it out for everyone'; return; }
+      x.disabled = true; x.textContent = 'One moment…';
+      try { await sync.recipeOff(g.id, id); await db.del('kv', key).catch(() => {}); await db.put('kv', ((await db.get('kv', 'recipes:' + g.id)) || []).filter((y) => y.id !== id), 'recipes:' + g.id); toast('Taken out of Our recipes.'); recipesSheet(g); }
+      catch (er) { x.disabled = false; delete x.dataset.sure; x.textContent = 'Take it out of Our recipes'; toast(`Didn't work: ${er.message}`); }
+    });
+  };
+  draw();
+  try { const love = r && [r.loved, r.hearts]; const now = (await sync.recipeGet(g.id, id)).recipe; if (love && r.loved !== love[0]) { now.loved = r.loved; now.hearts = r.hearts; } r = now; note = ''; await db.put('kv', r, key); }
+  catch (er) { gone = /taken out/.test(er.message); note = r && !gone ? 'You\'re seeing this recipe from last time.' : er.message; }
+  if (here()) draw();
+}
+// Add a recipe without posting a photo, or change one
+function recipeForm(g, old) {
+  const s = { title: old?.title || '', how: old?.how || '', howImg: old?.howImg || '', img: old?.image || '' };
+  const keep = () => { const f = $('#rcf'); if (f) { s.title = f.dish.value; s.how = f.how.value; } };
+  const draw = () => {
+    keep();
+    sheet(`<div class="sheet-head"><h2>${old ? 'Change recipe' : 'Add a recipe'}</h2><button class="btn small" id="rc-back">‹ Back</button></div><form class="form" id="rcf"><div>${rcp.dishHtml(s.title, { esc })}</div>
+      ${rcp.howHtml(s, howParts())}
+      <div><p class="lbl">Photo of the meal <small>optional</small></p>${s.img ? `<img class="ph-prev" src="${s.img}" alt="The meal"><button type="button" class="btn small" id="rc-noimg">Remove this photo</button>` : '<label class="btn wide rc-pic">📷 Add a photo of the meal<input type="file" id="rc-img" accept="image/*" hidden></label>'}</div>
+      <p class="kv small">Everyone in ${esc(g.name)} can see it. It stays until it's taken out.</p><p class="err" id="rc-err" role="alert"></p><button class="btn primary wide">Save</button></form>`);
+    $('#rc-back').addEventListener('click', () => (old ? recipeView(g, old.id) : recipesSheet(g)));
+    bindHow(s, draw, () => $('#rc-err')); $('#rc-noimg')?.addEventListener('click', () => { s.img = ''; draw(); });
+    $('#rc-img')?.addEventListener('change', async (e) => { try { s.img = await readPhoto(e.target.files[0]); draw(); } catch { $('#rc-err').textContent = 'Couldn\'t read that photo.'; } });
+    $('#dish').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+    $('#rcf').addEventListener('submit', async (e) => {
+      e.preventDefault(); keep(); const btn = e.target.querySelector('.primary'), title = s.title.trim(); if (!title) { $('#rc-err').textContent = 'Give the recipe a name first.'; return; }
+      btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        // only what changed: the photos are the slow part
+        const rec = { title, how: s.how.trim(), ...(s.howImg !== (old?.howImg || '') ? { how_image: s.howImg } : {}), ...(s.img !== (old?.image || '') ? { image: s.img, thumb: s.img ? await thumbOf(s.img) : '' } : {}) };
+        const res = await sync.recipeSave(g.id, rec, old?.id); if (old) await db.del('kv', 'recipe:' + old.id).catch(() => {});
+        toast(old ? 'Saved.' : '📖 Saved in Our recipes.'); if (old) recipeView(g, old.id); else { fun.confetti(); recipeView(g, res.id); } if (state.tab === 'friends') renderFriends();
+      } catch (er) { $('#rc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Save'; }
     });
   };
   draw();
@@ -1726,6 +1817,7 @@ async function viewPhoto(key, mine, caption, name, group) {
       <div class="cms">${cm || '<p class="kv">No comments yet. Say something nice!</p>'}</div>
       <div class="qreply">${CM_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
+      ${j.meal ? `<button class="btn wide" id="ph-rc">${j.recipe ? '📖 See it in Our recipes' : '📖 Save to Our recipes'}</button>` : ''}
       ${mine ? '<button class="btn danger wide" id="ph-del" style="margin-top:10px">Delete photo</button>' : ''}`;
     $('#sheet-body').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
     $('.ph-view').addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1743,8 +1835,23 @@ async function viewPhoto(key, mine, caption, name, group) {
       j.comments = [...(j.comments || []), { name: 'You', text: t, mine: true }]; draw();
       later(async () => { await sync.photoComment(key, group, t); j = { ...j, ...(await sync.photoGet(key, group)) }; if ($('#cmf')) draw(); });
     });
+    $('#ph-rc')?.addEventListener('click', async (e) => {
+      const g = (await myGroups()).find((x) => x.id === group); if (!g) return; if (j.recipe) return recipeView(g, j.recipe);
+      if (!caption) return nameMeal(g);
+      saveMeal(g, caption, e.target);
+    });
     $('#ph-del')?.addEventListener('click', async () => { try { await sync.photoDelete(key); closeSheet(); } catch (er) { toast(er.message); } });
   };
+  async function saveMeal(g, title, btn) {
+    const was = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
+    try { const res = await sync.recipeSave(g.id, { title, photo: key, thumb: await thumbOf(j.image) }); j.recipe = res.id; toast(`📖 Saved in Our recipes.${mine ? '' : ` ${name.split(' ')[0]} has been told.`}`); recipeView(g, res.id); if (state.tab === 'friends') renderFriends(); }
+    catch (er) { btn.disabled = false; btn.textContent = was; toast(`Didn't save: ${er.message}`); }
+  }
+  // the photo was posted without a name
+  function nameMeal(g) {
+    sheet(`<div class="sheet-head"><h2>Name this meal</h2><button class="btn small" data-close>Close</button></div><form class="form" id="nmf"><div>${rcp.dishHtml('', { esc })}</div><p class="err" id="nm-err" role="alert"></p><button class="btn primary wide">Save to Our recipes</button></form>`, () => renderFriends());
+    $('#nmf').addEventListener('submit', (e) => { e.preventDefault(); const t = e.target.dish.value.trim(); if (!t) { $('#nm-err').textContent = 'Give it a name first.'; return; } saveMeal(g, t, e.target.querySelector('.primary')); });
+  }
   try { j = await sync.photoGet(key, group); draw(); } catch (er) { $('#sheet-body .kv').textContent = er.message; }
 }
 
@@ -1971,6 +2078,8 @@ async function renderFriends() {
     $('#g-set').addEventListener('click', () => groupSettings(g, b));
     view.querySelectorAll('[data-photo]').forEach((x) => x.addEventListener('click', () => viewPhoto(x.dataset.photo, !!x.dataset.mine, x.dataset.cap, x.dataset.name, g.id)));
     $('#g-photo')?.addEventListener('click', () => photoSheet(g.id));
+    $('#g-recipes')?.addEventListener('click', () => recipesSheet(g));
+    view.querySelectorAll('[data-recipe]').forEach((x) => x.addEventListener('click', () => recipeView(g, x.dataset.recipe)));
     $('#g-chat')?.addEventListener('click', () => chatSheet(g, () => { if (live() && b) { b.chatUnread = false; draw(); } }));
     $('#g-me')?.addEventListener('click', () => avatarSheet());
     view.querySelectorAll('[data-cheer],[data-nudge]').forEach((x) => x.addEventListener('click', async () => {
@@ -2062,6 +2171,7 @@ function groupHtml(g, tag, b, msg, buddy = '') {
     ${ppl.length > 1 ? chalCard(g, b) + buddy : ''}
     ${ppl.length > 1 && now ? cheerHtml(ppl) : ''}
     ${feedHtml(b)}
+    ${b?.recipes != null ? more('g-recipes', '🍲', 'Our recipes', b.recipes ? `${b.recipes} saved` : 'Save the meals you love') : ''}
     ${ppl.length > 1 ? more('g-week', '📅', 'Everyone\'s week', r && r.members > 1 ? `${r.thisWeek ? 'This week' : 'Last week'}: ${esc(r.total)} active days together` : 'See which days people were active') : ''}
     ${more('g-set', '⚙️', 'Group settings', g.owner ? 'Name, members, leave' : 'Label, steps, leave')}`;
 }
@@ -2414,8 +2524,9 @@ function feedHtml(b) {
   for (const x of some) {
     const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
     const av = (b.people || []).find((pp) => pp.id === x.who)?.avatar;
-    out += x.kind === 'photo'
-      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> posted a photo${x.caption ? `: “${esc(x.caption)}”` : ''}${Object.keys(x.reacts || {}).length || x.comments ? `<small class="fx">${Object.entries(x.reacts || {}).map(([e, n]) => `${e} ${n}`).join(' ')}${x.comments ? ` · 💬 ${x.comments}` : ''}</small>` : ''}</span><em>See photo</em></button>`
+    out += x.kind === 'recipe' ? `<button class="feed-i photo" data-recipe="${esc(x.recipe)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> added a recipe: “${esc(x.text)}”</span><em>See it</em></button>`
+      : x.kind === 'photo'
+      ? `<button class="feed-i photo" data-photo="${esc(x.photo)}" data-mine="${x.mine ? 1 : ''}" data-cap="${esc(x.caption || '')}" data-name="${esc(x.name)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${x.meal ? 'shared a meal 🍲' : 'posted a photo'}${x.caption ? `: “${esc(x.caption)}”` : ''}${Object.keys(x.reacts || {}).length || x.comments ? `<small class="fx">${Object.entries(x.reacts || {}).map(([e, n]) => `${e} ${n}`).join(' ')}${x.comments ? ` · 💬 ${x.comments}` : ''}</small>` : ''}</span><em>See photo</em></button>`
       : `<div class="feed-i ${x.kind}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> ${esc(x.toMe ? x.text.replace(/^(high-fived|nudged) .*/, '$1 you') : x.text).replace(/^nudged /, 'said hi to ')}${x.note ? `<small class="hfn">“${esc(x.note)}”</small>` : ''}</span></div>`;
   }
   return `<h2>What's new</h2><div class="feed">${out}${some.length < f.length ? `<button class="g-more" id="g-news">Show ${f.length - some.length} more</button>` : ''}</div>`;
@@ -3318,7 +3429,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>

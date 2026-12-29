@@ -690,3 +690,10 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .tg-t input{flex:1;min-height:52px;text-align:center;font-size:1.4rem;font-weight:800;border:1.5px solid var(--line);border-radius:14px;background:var(--card);-webkit-appearance:none;appearance:none}
 .tg-t input::-webkit-date-and-time-value{text-align:center}
 #plf .tpick+.field{margin-top:10px;min-height:48px}
+
+/* ---------- what's cooking: meal photos and our recipes ---------- */
+.ph-k{margin:0 0 12px}.rc-dish{min-height:48px;margin-top:4px}.rc-pic{margin-top:10px}
+.rc img{width:64px;height:64px;flex:none;border-radius:14px;object-fit:cover}.rc>span:not(.g-ri){flex:1;min-width:0;overflow-wrap:anywhere}.rc small{display:block}
+.rc-none{text-align:center;padding:18px 10px}.rc-none span{font-size:3rem}.rc-none p{margin:4px 0}
+.rc-t{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.0625rem}.rc-off{display:block;width:100%;min-height:48px;text-align:center}
+#rc-edit,#rc-made{margin-top:12px}#rc-back{white-space:nowrap;flex:none}.sheet-head h2{overflow-wrap:anywhere}

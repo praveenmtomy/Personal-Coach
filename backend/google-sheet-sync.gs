@@ -26,7 +26,7 @@ const TABS = {
   // High-fives and nudges between members of one group (one of each per person per day). A high-five can carry a one-line note the group sees.
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated', 'note'],
   // Post-workout photos: the picture is kept in the "blobs" tab, shown only to the groups chosen. Deleted after PHOTO_DAYS.
-  photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated'],
+  photos: ['id', 'person_id', 'group_ids', 'date', 'file_id', 'caption', 'updated', 'kind'], // kind: meal, or empty
   // Reactions and comments on a photo belong to one group: other groups the photo is in don't see them
   photo_reacts: ['id', 'photo_id', 'group_id', 'person_id', 'emoji', 'updated'],
   photo_comments: ['id', 'photo_id', 'group_id', 'person_id', 'text', 'updated'],
@@ -47,11 +47,13 @@ const TABS = {
   plan_replies: ['id', 'plan_id', 'group_id', 'person_id', 'answer', 'updated'],
   // Question of the day: q = which question, pick = a or b
   daily: ['id', 'group_id', 'person_id', 'date', 'q', 'pick', 'updated'],
+  // Our recipes: person_id = whose recipe it is, saved_by = who put it in the book. Pictures are in "blobs" and stay until the recipe is taken out
+  recipes: ['id', 'group_id', 'person_id', 'saved_by', 'title', 'how', 'file_id', 'how_file', 'thumb', 'photo_id', 'added', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -234,8 +236,14 @@ function groupBoard(group, members, me) {
     const pid = String(ph.person_id), date = ymd(ph.date);
     if (!short[pid] || daysAgo(date) > PHOTO_DAYS - 1 || String(ph.group_ids).split(',').indexOf(String(group.id)) < 0) return;
     feed.push({ date, at: ph.updated instanceof Date ? ph.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: 'posted a photo', kind: 'photo',
-      photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me),
+      photo: photoKey(ph.id), caption: String(ph.caption || '').slice(0, 120), mine: pid === String(me), meal: String(ph.kind) === 'meal',
       reacts: reactCounts(reacts, ph.id, group.id), comments: comments.filter((c) => String(c.photo_id) === String(ph.id) && String(c.group_id) === String(group.id)).length });
+  });
+  // recipes added straight to the book (one saved from a photo is already in the feed as that photo)
+  const recs = rowsOf('recipes').filter((r) => String(r.group_id) === String(group.id));
+  recs.forEach((r) => {
+    const pid = String(r.person_id), date = ymd(r.added); if (r.photo_id || !short[pid] || daysAgo(date) > 6) return;
+    feed.push({ date, at: msOf(r.added), who: short[pid].id, name: short[pid].name, text: plain(r.title), kind: 'recipe', recipe: String(r.id) });
   });
   feed.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
   // Weekly recap: on Sunday it covers this week, Monday to Wednesday it covers last week
@@ -251,7 +259,7 @@ function groupBoard(group, members, me) {
       top: top && top.n ? { name: top.name, n: top.n } : null, improved: imp && imp.d > 0 ? { name: imp.name, d: imp.d } : null };
   }
   const allDays = {}; Object.keys(byPerson).forEach((pid) => { allDays[pid] = Object.assign({}, ...Object.values(byPerson[pid])); });
-  return { ok: true, week: thisWeek, today, people, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
+  return { ok: true, week: thisWeek, today, people, recipes: recs.length, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
 function parseChallenge(v) {
   try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }
@@ -368,6 +376,8 @@ function deleteMe(me) {
   const owned = {}; rowsOf('groups').forEach((g) => { if (String(g.owner_id) === me) owned[String(g.id)] = true; });
   rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) blobDel('photo:' + ph.file_id); });
   rowsOf('chat').forEach((c) => { if (c.file_id && (String(c.person_id) === me || owned[String(c.group_id)])) blobDel('chat:' + c.file_id); });
+  dropRecipes((r) => String(r.person_id) === me || owned[String(r.group_id)]);
+  rowsOf('recipes').forEach((r) => { if (String(r.saved_by) === me) groupSheet('recipes').getRange(r._row, TABS.recipes.indexOf('saved_by') + 1).setValue(''); });
   let n = 0;
   Object.keys(TABS).forEach((name) => {
     const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return;
@@ -376,7 +386,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily' || name === 'recipes') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -463,11 +473,14 @@ function groupAction(b) {
     if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(String(b.image || '')) || String(b.image).length > 700000) return { ok: false, error: 'That photo is too big' };
     cleanPhotos();
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-    if (rowsOf('photos').filter((ph) => String(ph.person_id) === me && ymd2(ph.date, tz) === today).length >= 3) return { ok: false, error: 'You can post 3 photos a day' };
+    if (rowsOf('photos').filter((ph) => String(ph.person_id) === me && ymd2(ph.date, tz) === today && (String(ph.kind) === 'meal') === (b.meal === true)).length >= 3) return { ok: false, error: b.meal === true ? 'You can post 3 meals a day' : 'You can post 3 photos a day' };
+    const rec = b.meal === true && b.recipe ? recipeInput(b.recipe) : null; if (rec && rec.error) return { ok: false, error: rec.error };
     const id = Utilities.getUuid(), fileId = Utilities.getUuid();
     blobPut('photo:' + fileId, String(b.image).split(',')[1]); // kept in this Sheet, only read by this script
-    groupSheet('photos').appendRow([id, me, gids.join(','), today, fileId, clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date()]);
-    return { ok: true, photo: photoKey(id) };
+    groupSheet('photos').appendRow([id, me, gids.join(','), today, fileId, clean(String(b.caption || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 120)), new Date(), b.meal === true ? 'meal' : '']);
+    let full = false;
+    if (rec) gids.forEach((gid) => { if (recipeCount(gid) >= RECIPE_MAX) full = true; else recipeAdd(gid, me, me, rec, String(b.image).split(',')[1], id); });
+    return { ok: true, photo: photoKey(id), full };
   }
   if (b.action === 'photo_get' || b.action === 'photo_delete' || b.action === 'photo_react' || b.action === 'photo_comment') {
     cleanPhotos();
@@ -497,6 +510,10 @@ function groupAction(b) {
     }
     const data = blobGet('photo:' + ph.file_id); if (!data) return { ok: false, error: 'This photo has expired' };
     const r = { ok: true, image: 'data:image/jpeg;base64,' + data, reacts: {}, mine: [], comments: [] };
+    if (ctx && String(ph.kind) === 'meal') {
+      const saved = rowsOf('recipes').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid)[0];
+      r.meal = true; r.recipe = saved ? String(saved.id) : '';
+    }
     if (ctx) {
       const nameIn = (pid) => (members.filter((m) => String(m.group_id) === gid && String(m.person_id) === String(pid))[0] || {}).display_name || 'Someone';
       rowsOf('photo_reacts').forEach((x) => { if (String(x.photo_id) === String(ph.id) && String(x.group_id) === gid) { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); } });
@@ -543,6 +560,7 @@ function groupAction(b) {
   }
   if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
   if (b.action.indexOf('plan_') === 0 || b.action === 'daily_answer') return togetherAction(b, g, mine, activeIn(g.id), me, members);
+  if (b.action.indexOf('recipe_') === 0) return recipeAction(b, g, mine, activeIn(g.id), me, members, owner);
   if (b.action === 'buddy_ask') return buddyAsk(b, g, mine, activeIn(g.id), me);
   if (b.action === 'group_cheer') {
     const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
@@ -578,7 +596,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'recipes') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -850,6 +868,79 @@ function togetherClean() {
     dropPlans((p) => Number(p.at) < Date.now() - PLAN_KEEP * 864e5);
     dropRows('daily', (r) => ymd2(r.date, tz) < old);
   } finally { lock.releaseLock(); }
+}
+
+/* ---------- Our recipes: a book each group fills together ---------- */
+const RECIPE_MAX = 60; // in one group
+const isJpeg = (v, max) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(String(v)) && String(v).length <= max;
+const recipeCount = (gid) => rowsOf('recipes').filter((r) => String(r.group_id) === String(gid)).length;
+// The checked parts of a recipe. A part that wasn't sent stays undefined, so a change leaves it as it was
+function recipeInput(b) {
+  const o = { title: String(b.title || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 60), how: String(b.how || '').replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f<>]/g, ' ').trim().slice(0, 2000) };
+  if (!o.title) return { error: 'Give the recipe a name first' };
+  if (b.how_image && !isJpeg(b.how_image, 700000)) return { error: 'The photo of the recipe is too big' };
+  if (b.image && !isJpeg(b.image, 700000)) return { error: 'That photo is too big' };
+  if (b.how_image !== undefined) o.howImage = String(b.how_image || '').split(',')[1] || '';
+  if (b.image !== undefined) o.image = String(b.image || '').split(',')[1] || '';
+  if (b.thumb !== undefined) o.thumb = isJpeg(b.thumb, 30000) ? String(b.thumb) : '';
+  return o;
+}
+function recipeBlob(data) { if (!data) return ''; const id = Utilities.getUuid(); blobPut('recipe:' + id, data); return id; }
+function recipeAdd(gid, cook, by, rec, image, photoId) {
+  const id = Utilities.getUuid(), now = new Date();
+  groupSheet('recipes').appendRow([id, String(gid), cook, by, clean(rec.title), clean(rec.how), recipeBlob(image), recipeBlob(rec.howImage), rec.thumb || '', photoId || '', now, now]);
+  return id;
+}
+function dropRecipes(hit) {
+  rowsOf('recipes').filter(hit).forEach((r) => {
+    [r.file_id, r.how_file].forEach((f) => { if (f) blobDel('recipe:' + f); });
+    dropRows('photo_reacts', (x) => String(x.photo_id) === 'recipe:' + r.id);
+  });
+  dropRows('recipes', hit);
+}
+function recipeAction(b, g, mine, act, me, members, owner) {
+  const gid = String(g.id), inG = {}; act.forEach((m) => { inG[String(m.person_id)] = true; });
+  const all = rowsOf('recipes').filter((r) => String(r.group_id) === gid), hearts = rowsOf('photo_reacts').filter((x) => String(x.group_id) === gid && String(x.photo_id).indexOf('recipe:') === 0 && inG[String(x.person_id)]);
+  const nameOf = (pid) => plain((members.filter((m) => String(m.group_id) === gid && String(m.person_id) === pid)[0] || {}).display_name) || 'Someone';
+  const show = (r) => { const h = hearts.filter((x) => String(x.photo_id) === 'recipe:' + r.id); return { id: String(r.id), title: plain(r.title), by: nameOf(String(r.person_id)), mine: String(r.person_id) === me, hearts: h.length, loved: h.some((x) => String(x.person_id) === me) }; };
+  if (b.action === 'recipe_list') return { ok: true, recipes: all.map((r) => Object.assign(show(r), { thumb: String(r.thumb || ''), at: msOf(r.added) })).sort((x, y) => y.hearts - x.hearts || y.at - x.at) };
+  if (b.action === 'recipe_save' && !b.recipe) {
+    const rec = recipeInput(b); if (rec.error) return { ok: false, error: rec.error };
+    if (!b.photo) { if (all.length >= RECIPE_MAX) return { ok: false, error: 'Our recipes is full (' + RECIPE_MAX + '). Take one out first' }; return { ok: true, id: recipeAdd(gid, me, me, rec, rec.image, '') }; }
+    // someone's meal photo: it has to be a meal in this group, posted by someone still in it
+    const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo) && String(x.kind) === 'meal' && String(x.group_ids).split(',').indexOf(gid) >= 0 && inG[String(x.person_id)])[0];
+    if (!ph) return { ok: false, error: 'This photo has expired' };
+    const had = all.filter((r) => String(r.photo_id) === String(ph.id))[0]; if (had) return { ok: true, id: String(had.id) };
+    if (all.length >= RECIPE_MAX) return { ok: false, error: 'Our recipes is full (' + RECIPE_MAX + '). Take one out first' };
+    const cook = String(ph.person_id), id = recipeAdd(gid, cook, me, { title: rec.title, how: '', thumb: rec.thumb }, blobGet('photo:' + ph.file_id) || '', String(ph.id));
+    if (cook !== me) pushTo({ [cook]: true }, { title: plain(g.name) || 'FitBurrow', body: '📖 ' + (plain(mine.display_name) || 'Someone') + ' saved your ' + rec.title + ' in Our recipes. Add how it\'s made?', tag: 'recipe:' + id, kind: 'hi', group: gid }, (h) => { h.hi++; });
+    return { ok: true, id };
+  }
+  const r = all.filter((x) => String(x.id) === String(b.recipe))[0]; if (!r) return { ok: false, error: 'This recipe was taken out' };
+  const cook = String(r.person_id) === me, may = cook || String(r.saved_by) === me;
+  if (b.action === 'recipe_get') {
+    const pic = (f) => { const d = f ? blobGet('recipe:' + f) : ''; return d ? 'data:image/jpeg;base64,' + d : ''; };
+    return { ok: true, recipe: Object.assign(show(r), { how: plain(r.how), image: pic(r.file_id), howImg: pic(r.how_file), edit: may, remove: may || owner }) };
+  }
+  if (b.action === 'recipe_love') {
+    const id = 'recipe:' + r.id + ':' + gid + ':' + me; dropRows('photo_reacts', (x) => String(x.id) === id);
+    if (b.on === true) groupSheet('photo_reacts').appendRow([id, 'recipe:' + r.id, gid, me, '❤️', new Date()]);
+    return { ok: true };
+  }
+  if (b.action === 'recipe_off') {
+    if (!may && !owner) return { ok: false, error: 'Only the cook, the person who saved it or the group owner can take it out' };
+    dropRecipes((x) => String(x.id) === String(r.id)); return { ok: true };
+  }
+  if (b.action === 'recipe_save') {
+    if (!may) return { ok: false, error: 'Only the cook or the person who saved it can change it' };
+    const rec = recipeInput(b); if (rec.error) return { ok: false, error: rec.error };
+    const set = (k, v) => groupSheet('recipes').getRange(r._row, TABS.recipes.indexOf(k) + 1).setValue(v), swap = (k, data) => { if (r[k]) blobDel('recipe:' + r[k]); set(k, recipeBlob(data)); };
+    set('title', clean(rec.title)); set('how', clean(rec.how)); set('updated', new Date());
+    if (rec.howImage !== undefined) swap('how_file', rec.howImage);
+    if (rec.image !== undefined) { swap('file_id', rec.image); set('thumb', rec.thumb || ''); }
+    return { ok: true, id: String(r.id) };
+  }
+  return { ok: false, error: 'Unknown action' };
 }
 
 /* ---------- Someone went quiet: ask one friend to say hi ----------

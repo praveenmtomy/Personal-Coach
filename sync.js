@@ -119,6 +119,7 @@ export const groupRemove = (group, member) => gcall('group_remove', { group, mem
 export async function groupBoard(group) {
   const j = await gcall('group_board', { group });
   if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ }
+  try { localStorage.setItem('cooking', j.recipes == null ? '' : '1'); } catch { /* none */ }
   const seen = (await db.get('kv', 'chatSeen:' + group).catch(() => null)) || 0; j.chatUnread = (j.chat_last || 0) > seen;
   await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
 }
@@ -156,7 +157,13 @@ export const dailyAnswer = (group, q, pick) => gcall('daily_answer', { group, q,
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
-export const photoPost = (groups, image, caption) => gcall('photo_post', { groups, image, caption });
+export const photoPost = (groups, image, caption, extra = {}) => gcall('photo_post', { groups, image, caption, ...extra });
+// Our recipes
+export const recipeList = (group) => gcall('recipe_list', { group });
+export const recipeGet = (group, recipe) => gcall('recipe_get', { group, recipe });
+export const recipeSave = (group, rec, recipe = '') => gcall('recipe_save', { group, recipe, ...rec });
+export const recipeLove = (group, recipe, on) => gcall('recipe_love', { group, recipe, on });
+export const recipeOff = (group, recipe) => gcall('recipe_off', { group, recipe });
 export const photoGet = (photo, group) => gcall('photo_get', { photo, group });
 export const photoReact = (photo, group, emoji) => gcall('photo_react', { photo, group, emoji });
 export const photoComment = (photo, group, text) => gcall('photo_comment', { photo, group, text });
