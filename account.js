@@ -22,7 +22,7 @@ async function call(body) {
 }
 export async function signup(user, pin, personId) {
   const pin_hash = await hashPin(user, pin);
-  const j = await call({ action: 'signup', user, pin_hash, person_id: personId });
+  const j = await call({ action: 'signup', user, pin_hash, person_id: personId, old_hash: (await get())?.pin_hash || '' }); // changing a PIN needs the one before
   await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
   await backup();
   return j;

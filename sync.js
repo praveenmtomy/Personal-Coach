@@ -1,4 +1,4 @@
-// Optional backup to the coach's Google Sheet. Only runs when SYNC_URL is set and the person agreed.
+// Optional backup to the coach's database. Only runs when SYNC_URL is set and the person agreed.
 // Works offline-first: changes wait in a queue on the phone and go out when there's signal.
 import { SYNC_URL } from './config.js';
 import { send as ask } from './net.js';
@@ -38,8 +38,10 @@ async function send() {
   const q = (await db.get('kv', 'syncq').catch(() => null)) || {};
   const keys = Object.keys(q).slice(0, 40); if (!keys.length) return;
   try {
-    // text/plain + no-cors: Google Apps Script accepts it without a CORS preflight
-    await ask('', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    // text/plain needs no CORS preflight. Google's script can't be read back (no-cors); the cloud server says whether it kept them, and otherwise they stay in the queue
+    const google = SYNC_URL.startsWith('https://script.google.com/');
+    const r = await ask('', { method: 'POST', ...(google ? { mode: 'no-cors' } : {}), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    if (!google && !(await r.json()).ok) throw new Error('not kept');
     const now = (await db.get('kv', 'syncq').catch(() => null)) || {};
     for (const k of keys) if (now[k]?.at === q[k].at) delete now[k];
     await db.put('kv', now, 'syncq');
