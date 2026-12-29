@@ -48,7 +48,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '87';
+export const APP_VERSION = '88';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2129,7 +2129,7 @@ function chatSeenNow(gid) {
 /* ---------- Notifications: one offer on the Together tab, and a switch in Settings ---------- */
 async function pushNote() {
   if (!(await push.ready()) || push.blocked() || (await push.isOn()) || (await db.get('kv', 'pushAsked').catch(() => null))) return '';
-  return `<div class="note push"><p><b>🔔 Know when someone writes</b></p><p class="kv">Get a notification for new messages, high-fives and hellos, even when FitBurrow is closed. Quiet from 10 pm to 7 am.</p>
+  return `<div class="note push"><p><b>🔔 Know when someone writes</b></p><p class="kv">Get a notification for new messages, high-fives and hellos, even when FitBurrow is closed.</p>
     <div class="row"><button class="btn small primary" id="push-yes">Turn on notifications</button><button class="btn small" id="push-no">Not now</button></div></div>`;
 }
 function bindPushNote() {
