@@ -4,7 +4,7 @@ Usage: python3 tools/release.py 5"""
 import hashlib, os, re, sys
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 v = sys.argv[1]
-skip = {'.git', 'tools', 'README.md', '.nojekyll', 'sw.js'}
+skip = {'.git', 'supabase', 'tools', 'README.md', '.nojekyll', 'sw.js'}
 files = []
 for d, dirs, fs in os.walk(root):
     dirs[:] = [x for x in dirs if x not in skip]

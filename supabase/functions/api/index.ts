@@ -1,0 +1,61 @@
+// FitBurrow's cloud server. Takes the same requests as the Google Sheet script, so the app only needs another address.
+import { handleGet, handlePost, handleTimer } from './core.js';
+import { newKeys, sendAll } from './push.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+
+const URL_ = Deno.env.get('SUPABASE_URL')!, KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, FROM = 'https://praveenmtomy.github.io/Personal-Coach/';
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const MAX = 6_000_000; // the biggest thing the app sends is a 10-second clip, or a recipe with two photos
+const auth = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
+async function rpc(name: string, args: unknown = {}) {
+  const r = await fetch(`${URL_}/rest/v1/rpc/${name}`, { method: 'POST', headers: auth, body: JSON.stringify(args) }), t = await r.text();
+  if (!r.ok) throw new Error(`${name}: ${r.status} ${t.slice(0, 300)}`);
+  return t ? JSON.parse(t) : null;
+}
+const db = { load: (p: unknown) => rpc('fb_load', { p }), save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats') };
+let secrets: Record<string, string> | null = null;
+async function getSecrets() {
+  if (secrets) return secrets;
+  let s = await rpc('fb_secrets');
+  if (!s.PUSH_PUBLIC) { await rpc('fb_secrets_add', { p: await newKeys() }); s = await rpc('fb_secrets'); } // only adds what is missing
+  return (secrets = s);
+}
+// A name for a group's live channel that only its members get. The channel itself only ever says "look again", never what was written
+const live = (gid: string, s: Record<string, string>) => createHmac('sha256', s.LIVE).update(gid).digest('base64url').slice(0, 24);
+const TELL: Record<string, string> = { chat: 'chat', photos: 'board', photo_reacts: 'board', photo_comments: 'board', cheers: 'board', plans: 'board', plan_replies: 'board', daily: 'board', recipes: 'board', groups: 'board', group_members: 'board', buddies: 'board', chal_days: 'board' };
+// deno-lint-ignore no-explicit-any
+async function after(out: any, body: any, s: Record<string, string>) {
+  const jobs: Promise<unknown>[] = [];
+  if (out.push?.length) jobs.push(sendAll(out.push, s, FROM).then((p: unknown) => rpc('fb_push_results', { p })));
+  const g = body?.group ? String(body.group).trim().toLowerCase() : '', kinds = new Set((out.changed || []).map((c: { t: string }) => TELL[c.t]).filter(Boolean));
+  const gids = g ? [g] : body?.action === 'photo_post' && Array.isArray(body.groups) ? body.groups.map(String) : [];
+  if (kinds.size && gids.length && out.res?.ok) jobs.push(fetch(`${URL_}/realtime/v1/api/broadcast`, { method: 'POST', headers: auth, body: JSON.stringify({ messages: gids.flatMap((x: string) => [...kinds].map((k) => ({ topic: 'g:' + live(x, s), event: k, payload: {}, private: false }))) }) }).then(async (r) => { if (!r.ok) console.error('live', r.status, await r.text()); else await r.body?.cancel(); }));
+  await Promise.allSettled(jobs);
+}
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: { ...CORS, 'Access-Control-Max-Age': '86400' } });
+  try {
+    const s = await getSecrets(), url = new URL(req.url);
+    if (req.method === 'GET') return json(await handleGet(Object.fromEntries(url.searchParams), { db, secrets: s }));
+    if (req.method !== 'POST') return json({ ok: false, error: 'Unknown request' }, 405);
+    if (url.pathname.endsWith('/timer')) {
+      if (!s.TIMER || !same(req.headers.get('x-timer') || '', s.TIMER)) return json({ ok: false, error: 'Not allowed' }, 403);
+      const out = await handleTimer(url.searchParams.get('all') === '1', { db, secrets: s }); await after(out, null, s); return json({ ...out.res, sent: out.push.length });
+    }
+    if (Number(req.headers.get('content-length') || 0) > MAX) return json({ ok: false, error: 'That is too big' }, 413);
+    const text = await req.text(); if (text.length > MAX) return json({ ok: false, error: 'That is too big' }, 413);
+    const body = JSON.parse(text), out = await handlePost(body, { db, secrets: s });
+    if (out.res?.ok && (body.action === 'group_board' || body.action === 'chat_list')) out.res.live = 'g:' + live(String(body.group).trim().toLowerCase(), s);
+    // the answer goes out first; notifications follow
+    // @ts-ignore EdgeRuntime is part of Supabase
+    EdgeRuntime.waitUntil(after(out, body, s).catch((e: Error) => console.error('after', e.message)));
+    return json(out.res);
+  } catch (e) {
+    console.error((e as Error).stack || e); // details stay in the server's log
+    return json({ ok: false, error: /^Busy/.test((e as Error).message) ? (e as Error).message : 'Something went wrong. Try again' });
+  }
+});

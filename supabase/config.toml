@@ -1,0 +1,5 @@
+project_id = "fitburrow"
+
+# People sign in with their name and PIN inside the request, as they do now, so Supabase's own sign-in check is off
+[functions.api]
+verify_jwt = false
