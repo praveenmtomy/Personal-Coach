@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf } from './plan.js';
+import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds } from './plan.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
@@ -37,7 +37,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '74';
+export const APP_VERSION = '75';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -247,7 +247,7 @@ async function drawToday(run, at) {
   $('#mkplan')?.addEventListener('click', () => renderSetup(true));
   $('#mkacc')?.addEventListener('click', () => drawCreateAccount(false));
   bindGoalCard(view); bindRenameNote(); bindBreak();
-  if (!mood.brk && !mood.back && !noPlan() && !state.profile.target && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
+  if (!mood.brk && !mood.back && !noPlan() && !goalsOf(state.profile).length && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
@@ -687,13 +687,13 @@ async function checkinCard() {
     <span class="kv">${all[0] ? 'Last one ' + esc(fmtDate(all[0].date)) + '. ' : ''}Every 2 weeks the app checks sessions done, weight and waist, lifts and form, then suggests changes.</span></div>`;
 }
 async function openCheckin() {
-  const c = await checkinData(), adv = checkinAdvice(c), gc = await goalCardHtml(true), gs = await goalStatus();
+  const c = await checkinData(), adv = checkinAdvice(c), gc = await goalCardHtml(true), gl = await goalStatus(), gs = mainStatus(gl);
   const pct = (x) => Math.round(x * 100) + '%';
   const review = !gs ? 'Setting a goal with a target and a date makes these check-ins much more useful.'
     : gs.status === 'behind' ? (gs.t.kind === 'weight' ? 'You\'re a little behind your goal. That\'s normal: either tighten up food a bit this fortnight, or move your date out a few weeks. Both are fine.' : 'You\'re a little behind. Aim for one more active day a week, or move your date out. Both are fine.')
-    : gs.status === 'reached' ? 'You reached your goal. Time to celebrate and set the next one.' : gs.status === 'weigh' ? 'Weigh in a few mornings this week so we can see your trend.' : 'Nice work. Keep doing exactly what you\'re doing.';
+    : gs.status === 'reached' ? `You reached your goal${gl.length > 1 ? 's' : ''}. Time to celebrate and set the next one.` : gs.status === 'weigh' ? 'Weigh in a few mornings this week so we can see your trend.' : 'Nice work. Keep doing exactly what you\'re doing.';
   sheet(`<div class="sheet-head"><h2>Check-in</h2><button class="btn small" data-close>Close</button></div>
-    <h3 class="h3">Your goal</h3>${gc}<p class="kv">${esc(review)}</p>
+    <h3 class="h3">${gl.length > 1 ? 'Your goals' : 'Your goal'}</h3>${gc}<p class="kv">${esc(review)}</p>
     <p class="kv">Since ${esc(fmtDate(c.from))}</p>
     <div class="stats">
       <div class="stat"><div class="l">${ownCoach() ? 'Active days' : 'Sessions'}</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
@@ -743,7 +743,7 @@ async function yearCard() {
   return `<button class="daymap yearcard" id="year-open">${heatMap(y, { labels: false })}<span><small>${y.workouts ? cap(yearSpan(y)) : 'Your training picture'}</small><b>${y.workouts ? `${y.workouts} workout${y.workouts === 1 ? '' : 's'}` : 'Starts with your first workout'}</b><em>See my summary ›</em></span></button>`;
 }
 async function renderYear() {
-  const { y, pts } = await yearData(), p = state.profile, tw = p.target?.kind === 'weight' ? p.target.targetWeight : null;
+  const { y, pts } = await yearData(), p = state.profile, tw = goalsOf(p).find((g) => g.kind === 'weight')?.targetWeight ?? null;
   $('#title').textContent = 'My 12 months'; $('#subnav').hidden = true;
   const top = y.order?.slice(0, 2), low = y.order?.filter((a) => level(y.areas[a].week) < 3).slice(-2).reverse();
   const early = y.weeksIn < 4;
@@ -1500,7 +1500,7 @@ function recipeForm(g, old) {
   draw();
 }
 
-/* ---------- Goals: a concrete target, a date and a why. Stays on the phone. ---------- */
+/* ---------- Goals: one or more, each with a concrete target; they share a date and a why. Stays on the phone. ---------- */
 const GOAL_KINDS = [['weight', 'Lose weight'], ['strength', 'Get stronger'], ['fitness', 'Get fitter'], ['move', 'Move more, feel better']];
 const GOAL_IDEAS = {
   strength: ['10 push-ups in a row', 'Squat my bodyweight', 'Carry my shopping without a break'],
@@ -1516,15 +1516,22 @@ async function latestWeight() {
   const rows = (await db.all('body').catch(() => [])).filter((r) => r.weight).sort((a, b) => a.date.localeCompare(b.date));
   return rows.at(-1) || null;
 }
-function goalFields(t, w) {
-  const k = t.kind || '';
-  const ideas = GOAL_IDEAS[k] || [];
-  return `<fieldset class="pick"><legend>What's your main goal?</legend><div class="row">${GOAL_KINDS.map(([v, l]) => `<button type="button" class="chip ${k === v ? 'on' : ''}" data-gk="${v}" aria-pressed="${k === v}">${esc(l)}</button>`).join('')}</div></fieldset>
-    ${k === 'weight' ? `${weightField({ name: 'gw', label: 'Target weight', val: num(t.targetWeight), min: 35, max: 300, lo: w ? Math.max(35, Math.round(w * 0.7)) : 45, hi: w ? Math.max(36, Math.floor(w)) : 120, start: w ? Math.round(w * 0.95) : undefined, base: w || undefined, baseWord: 'today' })}
-      <p class="kv small">${w ? `A first goal of 5 to 10% down (${shown(w * 0.95)} to ${wt(w * 0.9)}) makes a real difference. ` : ''}A healthy pace is 0.5 to 1% of your weight a week.</p>`
-    : k ? `<div><p class="lbl">Your target</p>${pickField({ name: 'gtext', label: 'Your target', val: t.targetText, opts: ideas, own: 'Something else', ph: 'e.g. ' + (ideas[0] || '') })}</div>` : ''}
-    ${k ? `${whenField(t.date)}
-      <div><p class="lbl">Why does it matter to you? <small>optional</small></p>${pickField({ name: 'gwhy', label: 'Why it matters', val: t.why, opts: ['Keep up with my kids', 'More energy', 'Feel stronger', 'Better health', 'A special event'], own: 'Something else', optional: true })}</div>` : ''}`;
+// what the person has picked so far: { kinds, weight, text: { kind: target }, date, why }
+function goalForm(p) {
+  const goals = goalsOf(p), m = goals[0];
+  return { kinds: p.goals ? goals.map((g) => g.kind) : goalKinds(p), weight: goals.find((g) => g.kind === 'weight')?.targetWeight, text: Object.fromEntries(goals.map((g) => [g.kind, g.targetText || ''])), date: m?.date >= ymd() ? m.date : '', why: m?.why || '' };
+}
+const goalLabel = (k) => GOAL_KINDS.find(([v]) => v === k)?.[1] || '';
+const goalText = (g) => (g.kind === 'weight' ? `${shown(g.startWeight)} → ${wt(g.targetWeight)}` : g.targetText);
+function goalFields(f, w) {
+  const many = f.kinds.length > 1, head = (k) => (many ? `${goalLabel(k)}: your target` : 'Your target');
+  const part = (k) => (k === 'weight' ? `<div class="goal-part">${weightField({ name: 'gw', label: many ? 'Lose weight: your target' : 'Target weight', val: num(f.weight), min: 35, max: 300, lo: w ? Math.max(35, Math.round(w * 0.7)) : 45, hi: w ? Math.max(36, Math.floor(w)) : 120, start: w ? Math.round(w * 0.95) : undefined, base: w || undefined, baseWord: 'today' })}
+      <p class="kv small">${w ? `A first goal of 5 to 10% down (${shown(w * 0.95)} to ${wt(w * 0.9)}) makes a real difference. ` : ''}A healthy pace is 0.5 to 1% of your weight a week.</p></div>`
+    : `<div class="goal-part"><p class="lbl">${esc(head(k))}</p>${pickField({ name: 'gtext-' + k, label: head(k), val: f.text[k], opts: GOAL_IDEAS[k], own: 'Something else', ph: 'e.g. ' + GOAL_IDEAS[k][0] })}</div>`);
+  return `<fieldset class="pick"><legend>What do you want to do? <small class="kv">Pick as many as you like</small></legend><div class="row">${GOAL_KINDS.map(([v, l]) => { const on = f.kinds.includes(v); return `<button type="button" class="chip ${on ? 'on' : ''}" data-gk="${v}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(l)}</button>`; }).join('')}</div></fieldset>
+    ${f.kinds.map(part).join('')}
+    ${f.kinds.length ? `${whenField(f.date)}
+      <div><p class="lbl">Why does it matter to you? <small>optional</small></p>${pickField({ name: 'gwhy', label: 'Why it matters', val: f.why, opts: ['Keep up with my kids', 'More energy', 'Feel stronger', 'Better health', 'A special event'], own: 'Something else', optional: true })}</div>` : ''}`;
 }
 // by when: tap a length of time, let us pick, or open the date picker
 const inMonths = (n) => { const d = new Date(); d.setMonth(d.getMonth() + n); return ymd(d); };
@@ -1533,97 +1540,124 @@ function whenField(date = '') {
   return `<div class="when"><p class="lbl">By when?</p><div class="tchips">${opts.map(([v, l]) => `<button type="button" class="chip ${!own && v === (date || '') ? 'on' : ''}" aria-pressed="${!own && v === (date || '')}" data-when="${v}">${l}</button>`).join('')}<button type="button" class="chip ${own ? 'on' : ''}" aria-pressed="${!!own}" data-when="own">${own ? esc(fmtDate(date)) : 'Pick a date'}</button></div>
     <span class="field" ${own ? '' : 'hidden'}><input name="gdate" type="date" value="${esc(date || '')}" min="${ymd()}" aria-label="Goal date"></span></div>`;
 }
-// reads the goal fields; returns { target } or { err }
-function readGoal(form, t, w) {
-  const k = t.kind; if (!k) return { err: 'Pick your main goal.' };
-  const date = form.gdate?.value || '', why = (form.gwhy?.value || '').trim().slice(0, 80);
-  const out = { kind: k, why, startDate: t.startDate || ymd(), startWeight: t.startWeight || w || null };
-  if (k === 'weight') {
-    const gw = toKg(form.gw?.value); if (!(gw >= 35 && gw <= 300)) return { err: 'Slide to set your target weight.' };
-    const from = out.startWeight || w; if (!from) return { err: 'Add your weight today first.' };
-    if (gw >= from) return { err: 'Your target is above your weight today. Pick "Get stronger" if you want to build muscle.' };
-    const pace = date ? (from - gw) / from / Math.max(1, (parseYmd(date) - parseYmd(ymd())) / 6048e5) : 0;
-    if (pace > 0.01) return { err: `That's faster than 1% a week. Try ${fmtDate(weightDate(from, gw))} or later.` };
-    Object.assign(out, { targetWeight: gw, date: date || weightDate(from, gw) });
-  } else {
-    const text = (form.gtext?.value || '').trim().slice(0, 80); if (!text) return { err: 'Tap a target, or add your own.' };
-    Object.assign(out, { targetText: text, date: date || addDays(ymd(), 84) });
-  }
-  return { target: out };
+// copies what is on screen into the form, so nothing is lost when another goal is ticked
+function keepGoalInputs(root, f) {
+  root.querySelectorAll('input[name^=g]').forEach((i) => {
+    const v = i.value.trim();
+    if (i.name === 'gw') f.weight = v ? toKg(v) : undefined; else if (i.name === 'gdate') f.date = v; else if (i.name === 'gwhy') f.why = v;
+    else if (i.name.startsWith('gtext-')) f.text[i.name.slice(6)] = v;
+  });
 }
-function bindGoalFields(root, t, redraw) {
-  root.querySelectorAll('[data-gk]').forEach((b) => b.addEventListener('click', () => { t.kind = b.dataset.gk; redraw(); }));
+// checks the form; returns { goals } or { err }. was = the goals saved before, w = weight now
+function readGoals(f, was, w) {
+  if (!f.kinds.length) return { err: 'Pick at least one goal.' };
+  const why = f.why.slice(0, 80), goals = [], named = (k, t) => (f.kinds.length > 1 ? `${goalLabel(k)}: ${t[0].toLowerCase()}${t.slice(1)}` : t);
+  let date = f.date;
+  for (const k of f.kinds) {
+    // an unfinished goal keeps its start, a new one or one after a win starts today
+    const old = was.find((g) => g.kind === k), text = (f.text[k] || '').slice(0, 80), same = old && (k === 'weight' ? old.targetWeight === f.weight : old.targetText === text);
+    const keep = old && (same || !old.reached), out = { kind: k, why, startDate: (keep && old.startDate) || ymd(), startWeight: (keep && old.startWeight) || w || null, reached: (same && old.reached) || null };
+    if (k === 'weight') {
+      const gw = f.weight; if (!(gw >= 35 && gw <= 300)) return { err: named(k, 'Slide to set your target weight.') };
+      const from = out.startWeight; if (!from) return { err: 'Add your weight today first.' };
+      if (gw >= from) return { err: `Your target is above your weight today. Pick "Get stronger" if you want to build muscle.` };
+      const now = Math.min(from, w || from), pace = date && !(same && old.date === date) ? (now - gw) / now / Math.max(1, (parseYmd(date) - parseYmd(ymd())) / 6048e5) : 0;
+      if (pace > 0.01) return { err: `That's faster than 1% a week. Try ${fmtDate(weightDate(now, gw))} or later.` };
+      out.targetWeight = gw; date = date || weightDate(now, gw);
+    } else {
+      if (!text) return { err: named(k, 'Tap a target, or add your own.') };
+      out.targetText = text;
+    }
+    goals.push(out);
+  }
+  date = date || addDays(ymd(), 84);
+  return { goals: goals.map((g) => ({ ...g, date })) };
+}
+function bindGoalFields(root, f, redraw) {
+  root.querySelectorAll('[data-gk]').forEach((b) => b.addEventListener('click', () => {
+    keepGoalInputs(root, f); const k = b.dataset.gk, on = f.kinds.includes(k);
+    f.kinds = GOAL_KINDS.map(([v]) => v).filter((v) => (v === k ? !on : f.kinds.includes(v))); redraw();
+  }));
   root.querySelectorAll('[data-when]').forEach((b) => b.addEventListener('click', () => {
     const box = b.closest('.when'), i = box.querySelector('input'), own = b.dataset.when === 'own';
     box.querySelectorAll('[data-when]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     if (!own) i.value = b.dataset.when; i.parentElement.hidden = !own; if (own) try { i.showPicker?.(); } catch { /* tap the field instead */ }
   }));
 }
-async function saveGoal(target) {
-  state.profile = { ...state.profile, target, goal: goalToPlan(target.kind), goalReached: null };
+// weight comes first in the list, so profile.goal is 'fat' whenever losing weight is one of the goals
+const withGoals = (p, goals) => { const { target, goalReached, ...rest } = p; return { ...rest, goals, goal: goals.length ? goalToPlan(goals[0].kind) : p.goal }; };
+async function saveGoals(goals) {
+  state.profile = withGoals(state.profile, goals);
   await db.put('kv', state.profile, 'profile'); PROGRAM = state.plan = makePlan(state.profile); sync.setProfile(state.profile); sync.person(state.profile);
 }
-async function goalSheet(after) {
-  const lw = await latestWeight(), w = lw?.weight || state.profile.weight;
-  const t = { ...(state.profile.target || {}), kind: state.profile.target?.kind || (state.profile.goal === 'fat' ? 'weight' : state.profile.goal) };
+async function goalSheet() {
+  const lw = await latestWeight(), w = lw?.weight || state.profile.weight, f = goalForm(state.profile);
   const draw = () => {
-    const keep = $('#goalf') ? { gw: $('#goalf').gw ? toKg($('#goalf').gw.value) ?? undefined : undefined, gtext: $('#goalf').gtext?.value, gdate: $('#goalf').gdate?.value, gwhy: $('#goalf').gwhy?.value } : {};
-    sheet(`<div class="sheet-head"><h2>Your goal</h2><button class="btn small" data-close>Close</button></div>
+    sheet(`<div class="sheet-head"><h2>Your goals</h2><button class="btn small" data-close>Close</button></div>
       <p class="kv">A clear target keeps you going. It stays on your phone: groups never see it.</p>
-      <form class="form" id="goalf">${goalFields({ ...t, targetWeight: keep.gw ?? t.targetWeight, targetText: keep.gtext ?? t.targetText, date: keep.gdate ?? t.date, why: keep.gwhy ?? t.why }, w)}
-      <p class="err" id="goal-err"></p><button class="btn primary wide">Save my goal</button></form>`);
-    bindGoalFields($('#sheet-body'), t, draw);
+      <form class="form" id="goalf">${goalFields(f, w)}
+      <p class="err" id="goal-err" role="alert"></p><button class="btn primary wide">${f.kinds.length > 1 ? 'Save my goals' : 'Save my goal'}</button></form>`);
+    bindGoalFields($('#sheet-body'), f, draw);
     $('#goalf').addEventListener('submit', async (e) => {
-      e.preventDefault(); const r = readGoal(e.target, t.kind !== state.profile.target?.kind ? { kind: t.kind } : t, w);
+      e.preventDefault(); keepGoalInputs(e.target, f); const r = readGoals(f, goalsOf(state.profile), w);
       if (r.err) { $('#goal-err').textContent = r.err; return; }
-      if (t.kind !== state.profile.target?.kind) r.target.startWeight = w; // a new kind of goal starts from today
-      await saveGoal(r.target); closeSheet(true); toast('Goal saved. Let\'s go! 💪'); after ? after() : go(state.tab);
+      await saveGoals(r.goals); closeSheet(true); toast(`${r.goals.length > 1 ? 'Goals' : 'Goal'} saved. Let's go! 💪`); go(state.tab);
     });
   };
   draw();
 }
-// progress towards the goal, for the Today card and the check-in
+// progress towards each goal, for the Home card and the check-in
 async function goalStatus() {
-  const t = state.profile?.target; if (!t) return null;
-  const today = ymd(), total = Math.max(1, (parseYmd(t.date) - parseYmd(t.startDate)) / 864e5), gone = Math.max(0, (parseYmd(today) - parseYmd(t.startDate)) / 864e5);
-  const daysLeft = Math.max(0, Math.round((parseYmd(t.date) - parseYmd(today)) / 864e5)), timePct = Math.min(1, gone / total);
-  if (t.kind === 'weight') {
-    const lw = await latestWeight(), now = lw?.weight ?? t.startWeight, from = t.startWeight, to = t.targetWeight;
-    const pct = Math.max(0, Math.min(1, (from - now) / (from - to)));
-    const expected = from - (from - to) * timePct, stale = !lw || (parseYmd(today) - parseYmd(lw.date)) / 864e5 > 7;
-    const reached = now <= to;
-    const status = reached ? 'reached' : stale ? 'weigh' : now <= expected + 0.3 ? 'on' : 'behind';
-    return { t, pct, now, from, to, daysLeft, status, reached };
-  }
-  // other goals: consistency, weeks where you hit your active-days target since the goal started
-  const a = await fun.activeDays(sessionDone), tgt = weeklyTarget(), byWeek = {};
-  for (const d of a.days) if (d >= t.startDate) { const k = ymd(monday(parseYmd(d))); byWeek[k] = (byWeek[k] || 0) + 1; }
-  const weeks = Math.max(1, Math.ceil((gone + 1) / 7)), hit = Object.values(byWeek).filter((n) => n >= tgt).length;
-  const recent = [0, 1].map((i) => byWeek[ymd(monday(parseYmd(addDays(today, -7 * i))))] || 0);
-  const status = state.profile.goalReached ? 'reached' : weeks < 2 ? 'start' : (recent[1] >= tgt || recent[0] >= tgt) ? 'on' : 'behind';
-  return { t, pct: state.profile.goalReached ? 1 : timePct, daysLeft, status, hit, weeks, tgt, reached: !!state.profile.goalReached };
+  const goals = goalsOf(state.profile); if (!goals.length) return [];
+  const today = ymd(), lw = await latestWeight(), a = goals.some((t) => t.kind !== 'weight') ? await fun.activeDays(sessionDone) : null, tgt = weeklyTarget();
+  return goals.map((t) => {
+    const total = Math.max(1, (parseYmd(t.date) - parseYmd(t.startDate)) / 864e5), gone = Math.max(0, (parseYmd(today) - parseYmd(t.startDate)) / 864e5);
+    const daysLeft = Math.max(0, Math.round((parseYmd(t.date) - parseYmd(today)) / 864e5)), timePct = Math.min(1, gone / total);
+    if (t.kind === 'weight') {
+      const now = lw?.weight ?? t.startWeight, from = t.startWeight, to = t.targetWeight;
+      const pct = Math.max(0, Math.min(1, (from - now) / (from - to)));
+      const expected = from - (from - to) * timePct, stale = !lw || (parseYmd(today) - parseYmd(lw.date)) / 864e5 > 7;
+      const reached = now <= to;
+      const status = reached ? 'reached' : stale ? 'weigh' : now <= expected + 0.3 ? 'on' : 'behind';
+      return { t, pct, now, daysLeft, status, reached };
+    }
+    // other goals: consistency, weeks where you hit your active-days target since the goal started
+    const byWeek = {};
+    for (const d of a.days) if (d >= t.startDate) { const k = ymd(monday(parseYmd(d))); byWeek[k] = (byWeek[k] || 0) + 1; }
+    const weeks = Math.max(1, Math.ceil((gone + 1) / 7)), hit = Object.values(byWeek).filter((n) => n >= tgt).length;
+    const recent = [0, 1].map((i) => byWeek[ymd(monday(parseYmd(addDays(today, -7 * i))))] || 0);
+    const status = t.reached ? 'reached' : weeks < 2 ? 'start' : (recent[1] >= tgt || recent[0] >= tgt) ? 'on' : 'behind';
+    return { t, pct: t.reached ? 1 : timePct, daysLeft, status, hit, weeks, reached: !!t.reached };
+  });
 }
+// one status for the whole card: whatever needs attention first, and "reached" only when every goal is
+const mainStatus = (list) => ['behind', 'weigh', 'on', 'start', 'reached'].map((s) => list.find((g) => g.status === s)).find(Boolean) || null;
 const GOAL_STATUS = { on: ['✅', 'On track'], behind: ['⚠️', 'A bit behind. One more active day this week gets you back on track.'], weigh: ['⚖️', 'Weigh in under Me → Progress to see if you\'re on track'], start: ['🚀', 'Just started. Keep showing up.'], reached: ['🎉', 'Goal reached!'] };
 async function goalCardHtml(inCheckin) {
   if (!state.profile || noPlan()) return '';
-  const g = await goalStatus();
-  if (!g) return `<div class="goal-card empty"><div><b>🎯 Set your goal</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goal</button></div>`;
-  const { t } = g, [ic, label] = GOAL_STATUS[g.status];
-  const what = t.kind === 'weight' ? `${shown(g.from)} → ${wt(g.to)}` : esc(t.targetText);
-  const steps = state.plan?.targets?.steps;
-  return `<div class="goal-card ${g.status}"><div class="gc-h"><b>🎯 ${what}</b><button class="linkish" id="goal-edit">Edit</button></div>
-    <div class="gc-bar" role="img" aria-label="${Math.round(g.pct * 100)}% of the way"><i style="width:${Math.round(g.pct * 100)}%"></i></div>
-    <div class="gc-m">${t.kind === 'weight' ? `<span>Now ${wt(g.now)}</span>` : `<span>${g.hit} of ${g.weeks} week${g.weeks > 1 ? 's' : ''} on target</span>`}<span>${g.reached ? '' : g.daysLeft ? `${Math.ceil(g.daysLeft / 7)} week${Math.ceil(g.daysLeft / 7) > 1 ? 's' : ''} left · ${esc(fmtDate(t.date))}` : 'Target date today'}</span></div>
-    <p class="gc-s">${ic} ${esc(label)}</p>${steps && !g.reached ? `<p class="gc-why" style="font-style:normal">👟 Aim for ${steps.toLocaleString()} steps a day</p>` : ''}
+  const list = await goalStatus(), g = mainStatus(list), many = list.length > 1;
+  if (!g) return `<div class="goal-card empty"><div><b>🎯 Set your goals</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goals</button></div>`;
+  const [ic, label] = GOAL_STATUS[g.status], steps = state.plan?.targets?.steps, { t } = g, habit = list.filter((x) => x.weeks && !x.reached).sort((a, b) => b.weeks - a.weeks)[0] || list.find((x) => x.weeks);
+  const bar = (x) => `<div class="gc-bar" role="img" aria-label="${Math.round(x.pct * 100)}% of the way"><i style="width:${Math.round(x.pct * 100)}%"></i></div>`;
+  const left = g.reached ? '' : g.daysLeft ? `${Math.ceil(g.daysLeft / 7)} week${Math.ceil(g.daysLeft / 7) > 1 ? 's' : ''} left · ${esc(fmtDate(t.date))}` : 'Target date today';
+  const weeksOn = habit ? `${habit.hit} of ${habit.weeks} week${habit.weeks > 1 ? 's' : ''} on target` : '';
+  const rows = !many ? '' : list.map((x) => `<div class="gc-g"><div class="gc-h"><span>${esc(goalText(x.t))}</span>${x.reached ? '<small>🎉 Done</small>' : x.t.kind === 'weight' ? `<small>Now ${wt(x.now)}</small>` : inCheckin ? '' : `<button class="linkish" data-gdone="${x.t.kind}" aria-label="I did it: ${esc(goalText(x.t))}">I did it!</button>`}</div>${x.t.kind === 'weight' ? bar(x) : ''}</div>`).join('');
+  return `<div class="goal-card ${g.status}"><div class="gc-h"><b>🎯 ${many ? 'Your goals' : esc(goalText(t))}</b><button class="linkish" id="goal-edit">Edit</button></div>
+    ${many ? rows : bar(g)}
+    <div class="gc-m"><span>${!many && t.kind === 'weight' ? `Now ${wt(g.now)}` : weeksOn}</span><span>${left}</span></div>
+    <p class="gc-s">${ic} ${esc(many && g.reached ? 'All goals reached!' : label)}</p>${steps && !g.reached ? `<p class="gc-why" style="font-style:normal">👟 Aim for ${steps.toLocaleString()} steps a day</p>` : ''}
     ${t.why ? `<p class="gc-why">“${esc(t.why)}”</p>` : ''}
-    ${g.reached ? `<div class="row"><button class="btn small primary" id="goal-share">🎉 Share with my group</button><button class="btn small" id="goal-new">Set a new goal</button></div>`
-      : t.kind !== 'weight' && !inCheckin ? '<button class="linkish" id="goal-done">I did it! Mark as reached</button>' : ''}</div>`;
+    ${list.some((x) => x.reached) ? `<div class="row"><button class="btn small primary" id="goal-share">🎉 Share with my group</button>${g.reached ? '<button class="btn small" id="goal-new">Set a new goal</button>' : ''}</div>`
+      : !many && t.kind !== 'weight' && !inCheckin ? `<button class="linkish" data-gdone="${t.kind}">I did it! Mark as reached</button>` : ''}</div>`;
 }
 function bindGoalCard(root) {
   root.querySelector('#goal-set')?.addEventListener('click', () => goalSheet());
   root.querySelector('#goal-edit')?.addEventListener('click', () => goalSheet());
-  root.querySelector('#goal-new')?.addEventListener('click', async () => { state.profile = { ...state.profile, target: null, goalReached: null }; await db.put('kv', state.profile, 'profile'); goalSheet(); });
-  root.querySelector('#goal-done')?.addEventListener('click', async () => { state.profile = { ...state.profile, goalReached: ymd() }; await db.put('kv', state.profile, 'profile'); fun.confetti(); fun.buzz([20, 40, 20]); go(state.tab); });
+  root.querySelector('#goal-new')?.addEventListener('click', async () => { state.profile = withGoals(state.profile, []); await db.put('kv', state.profile, 'profile'); goalSheet(); });
+  root.querySelectorAll('[data-gdone]').forEach((b) => b.addEventListener('click', async () => {
+    state.profile = withGoals(state.profile, goalsOf(state.profile).map((x) => (x.kind === b.dataset.gdone ? { ...x, reached: ymd() } : x)));
+    await db.put('kv', state.profile, 'profile'); fun.confetti(); fun.buzz([20, 40, 20]); go(state.tab);
+  }));
   root.querySelector('#goal-share')?.addEventListener('click', () => goalShareSheet());
 }
 /* ---------- Personal trainer sessions (for people who train with their own PT) ---------- */
@@ -3116,7 +3150,7 @@ const STEPS = [
     { k: 'height', label: 'Height', type: 'num', unit: 'cm', req: true, min: 120, max: 230, lo: 140, hi: 205, start: 170 },
     { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300, step: 0.5, lo: 40, hi: 160, start: 75 },
   ] },
-  { title: 'Your goal', sub: 'A clear target and a date keep you going. Your goal stays on your phone.', custom: 'goal', fields: [
+  { title: 'Your goals', sub: 'A clear target and a date keep you going. Your goals stay on your phone.', custom: 'goal', fields: [
     { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
   ] },
   { title: 'Where do you want to focus?', sub: 'Tap the body. We add more work there and still train your whole body.', custom: 'focus', fields: [] },
@@ -3130,10 +3164,11 @@ const STEPS = [
     { k: 'conditions', label: 'Do you have a heart condition, high blood pressure, diabetes, are pregnant, or take regular medication?', type: 'pick', req: true, opts: [[false, 'No'], [true, 'Yes']] },
   ] },
 ];
-let draft = null, stepI = 0;
+let draft = null, stepI = 0, goalF = null; // goalF: the goals step while it is being filled in
 function renderSetup(redo) {
   if (!redo && !state.profile && state.pendingJoin && account.enabled()) return renderQuickJoin(state.pendingJoin);
   if (!redo && !draft) { try { const d = JSON.parse(localStorage.getItem('setupDraft') || 'null'); if (d) { draft = d; stepI = STEPS.length; } } catch { /* none */ } }
+  if (redo || !draft) goalF = null;
   draft = redo ? { ...state.profile } : (draft || { injuries: [] }); stepI = redo ? 0 : stepI;
   document.body.classList.add('setup');
   $('#title').textContent = 'Set up your plan';
@@ -3149,7 +3184,7 @@ function drawStep() {
   const codeLink = stepI === 0 && account.enabled() && !state.profile ? `<div class="note signin-note" id="code-note"><span>Got a group code from a friend?</span> <button type="button" class="btn small" id="go-code">Add it</button></div>` : '';
   view.innerHTML = `${brand}${dots}${signLink}${codeLink}<p class="lead">${esc(st.title)}</p><p class="sub">${esc(st.sub)}</p>
     <form class="form" id="stepf" novalidate>
-      ${st.custom === 'goal' ? goalFields(draft.target || (draft.target = { kind: draft.goal === 'fat' ? 'weight' : draft.goal || '' }), draft.weight) : ''}
+      ${st.custom === 'goal' ? goalFields(goalF ||= goalForm(draft), draft.weight) : ''}
       ${st.custom === 'focus' ? '<div id="bmp"></div>' : ''}
       ${st.fields.map((f) => {
         if (f.type === 'num') return (f.unit === 'kg' ? weightField : numField)({ name: f.k, label: f.label, val: draft[f.k], unit: f.unit, min: f.min, max: f.max, step: f.step || 1, lo: f.lo, hi: f.hi, start: f.start, cls: 'row1' });
@@ -3181,7 +3216,7 @@ function drawStep() {
     const picked = new Set(draft.focus || []);
     bindPicker($('#bmp'), picked, () => { draft.focus = [...picked]; $('#stepf .btn.primary').textContent = picked.size ? 'Next' : 'No preference, next'; });
   }
-  if (st.custom === 'goal') bindGoalFields(view, draft.target, () => { readInputs(); drawStep(); });
+  if (st.custom === 'goal') bindGoalFields(view, goalF, () => { readInputs(); drawStep(); });
   $('#back')?.addEventListener('click', () => { readInputs(); stepI--; drawStep(); });
   $('#later')?.addEventListener('click', () => { draft = null; go('today'); });
   $('#go-signin')?.addEventListener('click', openSignin);
@@ -3190,18 +3225,17 @@ function drawStep() {
     const miss = st.fields.find((f) => f.req && (draft[f.k] == null || draft[f.k] === '' || (f.type === 'num' && !(draft[f.k] >= f.min && draft[f.k] <= f.max))));
     if (miss) { $('#err').textContent = miss.type === 'num' ? `Slide to set: ${miss.label.toLowerCase()}.` : `Please check: ${miss.label}.`; return; }
     if (st.custom === 'goal') {
-      const r = readGoal(e.target, { startWeight: draft.weight, startDate: ymd(), ...draft.target }, draft.weight);
+      const r = readGoals(goalF, goalsOf(state.profile), draft.weight);
       if (r.err) { $('#err').textContent = r.err; return; }
-      draft.target = r.target; draft.goal = goalToPlan(r.target.kind);
+      draft = withGoals(draft, r.goals);
     }
     stepI++; drawStep(); scrollTo(0, 0);
   });
 }
-const GOAL_INPUTS = { gw: 'targetWeight', gtext: 'targetText', gdate: 'date', gwhy: 'why' };
 function readInputs() {
+  if (STEPS[stepI]?.custom === 'goal' && goalF) keepGoalInputs($('#stepf'), goalF);
   view.querySelectorAll('#stepf input[name]').forEach((i) => {
-    if (!i.name) return;
-    if (GOAL_INPUTS[i.name]) { draft.target = { ...(draft.target || {}), [GOAL_INPUTS[i.name]]: i.name === 'gw' ? toKg(i.value) : i.value.trim() }; return; }
+    if (!i.name || /^g(w|date|why|text-)/.test(i.name)) return;
     draft[i.name] = i.name === 'weight' ? toKg(i.value) : 'num' in i.dataset ? num(i.value) : i.value.trim();
   });
 }
@@ -3221,7 +3255,7 @@ function drawReview(dots) {
     ${Object.values(plan.days).map((d) => `<div class="note"><b>${esc(d.title)}:</b> ${d.items.map((i) => i.focus ? `<b class="fo">${esc(EXERCISES[i.id].name)}</b>` : esc(EXERCISES[i.id].name)).join(', ')}${d.finisher ? '. ' + esc(d.finisher) : ''}</div>`).join('')}
     ${t ? `<div class="stats"><div class="stat"><div class="l">Daily calories</div><div class="v">${t.kcal.toLocaleString()}</div><div class="d">about</div></div>
       <div class="stat"><div class="l">Daily protein</div><div class="v">${t.protein} g</div><div class="d">spread over 3 to 4 meals</div></div></div>
-      ${p.target ? `<p class="kv">🎯 Your goal: <b>${p.target.kind === 'weight' ? `${esc(shown(p.weight))} → ${esc(wt(p.target.targetWeight))}` : esc(p.target.targetText)}</b> by ${esc(fmtDate(p.target.date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
+      ${goalsOf(p).length ? `<p class="kv">🎯 Your goal${goalsOf(p).length > 1 ? 's' : ''}: <b>${goalsOf(p).map((g) => esc(goalText(g))).join(' · ')}</b> by ${esc(fmtDate(goalsOf(p)[0].date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
     <form class="form" id="agree">
       <label class="check must" id="ok-row"><input type="checkbox" name="ok"> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
       ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
@@ -3323,11 +3357,11 @@ function openSettings() {
     ${state.profile ? `<h2>Taking a break</h2><p class="kv">${br.current(state.settings.breaks) ? 'You\'re on a break. Your streak waits for you.' : 'Holiday, sick, or need a rest? Your streak waits for you.'}</p><button class="btn wide" id="set-break">${br.current(state.settings.breaks) ? 'I\'m back' : '☕ Take a break'}</button>` : ''}
     <h2>Your plan</h2>
     ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
-    ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal: ${esc({ fat: 'lose fat', strength: 'get stronger', fitness: 'general fitness' }[state.profile.goal])}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal${goalKinds(state.profile).length > 1 ? 's' : ''}: ${esc(goalKinds(state.profile).map((k) => goalLabel(k).toLowerCase()).join(' + '))}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
     ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label><p class="kv small set-ok" id="own-st" role="status"></p>
       <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p><p class="kv small set-ok" id="place-st" role="status"></p>` : ''}
-    ${state.profile && !noPlan() ? `<h2>Your goal</h2><p class="kv">${state.profile.target ? `🎯 ${state.profile.target.kind === 'weight' ? `${esc(shown(state.profile.target.startWeight))} → ${esc(wt(state.profile.target.targetWeight))}` : esc(state.profile.target.targetText)} by ${esc(fmtDate(state.profile.target.date))}` : 'No goal set yet.'}</p><button class="btn wide" id="set-goal">${state.profile.target ? 'Change my goal' : 'Set my goal'}</button>` : ''}
+    ${state.profile && !noPlan() ? `<h2>Your goals</h2><p class="kv">${goalsOf(state.profile).length ? `🎯 ${goalsOf(state.profile).map((g) => esc(goalText(g))).join('<br>🎯 ')}<br>by ${esc(fmtDate(goalsOf(state.profile)[0].date))}` : 'No goals set yet.'}</p><button class="btn wide" id="set-goal">${goalsOf(state.profile).length ? 'Change my goals' : 'Set my goals'}</button>` : ''}
     ${state.profile && !noPlan() ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
     <button class="btn wide" id="redo" style="margin-top:10px">${noPlan() ? 'Make my plan' : 'Redo setup questions'}</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>

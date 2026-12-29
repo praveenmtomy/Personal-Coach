@@ -2,7 +2,7 @@
 // Works offline-first: changes wait in a queue on the phone and go out when there's signal.
 import { SYNC_URL } from './config.js';
 import * as db from './db.js';
-import { EXERCISES, needsDoctor } from './plan.js';
+import { EXERCISES, needsDoctor, goalKinds } from './plan.js';
 
 let profile = null, device = null, timer = 0, busy = false;
 export const enabled = () => !!SYNC_URL;
@@ -46,7 +46,7 @@ export async function flush() {
 export async function pending() { return Object.keys((await db.get('kv', 'syncq').catch(() => null)) || {}).length; }
 
 export function person(p) {
-  return enqueue('people', { id: device, name: p.name || '', age: p.age, sex: p.sex, height_cm: p.height, start_weight_kg: p.weight, goal: p.goal, experience: p.exp,
+  return enqueue('people', { id: device, name: p.name || '', age: p.age, sex: p.sex, height_cm: p.height, start_weight_kg: p.weight, goal: [...new Set(goalKinds(p).map((k) => ({ weight: 'fat', move: 'fitness' }[k] || k)))].join(', '), experience: p.exp,
     days_per_week: p.days, minutes: p.minutes, trains_at: p.place, pain_areas: (p.injuries || []).join(', '), health_condition: p.conditions ? 'yes' : 'no',
     doctor_check_needed: needsDoctor(p) ? 'yes' : 'no', consent_at: p.consentSync ? new Date(p.consentSync).toISOString() : '' });
 }

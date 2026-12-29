@@ -286,13 +286,20 @@ function startPlan(p, week) {
   };
 }
 
+/* ---------- Goals: people can have several, all shaping one plan ---------- */
+// profile.goals = [{ kind, targetWeight or targetText, date, why, startDate, startWeight, reached }], weight first.
+// Profiles saved before v75 had one goal, in profile.target.
+export const goalsOf = (p) => p?.goals || (p?.target?.kind ? [{ ...p.target, reached: p.goalReached || null }] : []);
+export const goalKinds = (p) => { const g = goalsOf(p); return g.length ? g.map((x) => x.kind) : p?.goal ? [p.goal === 'fat' ? 'weight' : p.goal] : []; };
+const wantsStrength = (p) => p?.exp === 'regular' && goalKinds(p).includes('strength');
+
 export function buildPlan(p, opt = {}) {
   if (p.exp === 'starting') return startPlan(p, opt.week || 0);
   const block = opt.block || 0;
   const place = TEMPLATES[p.place] ? p.place : 'gym', T = TEMPLATES[place];
   const injuries = p.injuries || [];
   const careful = p.exp !== 'regular' || p.age >= 45 || injuries.length > 0;
-  const strength = p.goal === 'strength' && p.exp === 'regular';
+  const strength = wantsStrength(p);
   const deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
   const perDay = p.minutes <= 30 ? 4 : p.minutes <= 45 ? 5 : 6;
   const banned = EQUIP_OK[place] || [];
@@ -350,8 +357,8 @@ export function buildPlan(p, opt = {}) {
   keys.forEach((k, i) => { days[k] = { title: 'Day ' + k, items: withFocus(fix(T[k]), i), finisher: T.finisher[k] }; });
   if (n >= 4) days.D = { title: 'Day D', items: withFocus(fix([...T.A.slice(0, 3), ...T.C.slice(3)]), 3), finisher: 'Easy cardio: 15 min, can still talk' };
   if (n >= 5) days.E = { title: 'Cardio', items: fix([s('dead-bug', 2, 6, 'reps', true), s('bird-dog', 2, 5, 'reps', true)]), finisher: 'Easy cardio 30 to 40 min: bike, swim or brisk walk' };
-  // the goal shapes the end of each session
-  const kind = p.target?.kind || (p.goal === 'fat' ? 'weight' : p.goal);
+  // the goals shape the end of each session; with several, the one that needs the most cardio decides
+  const kinds = goalKinds(p), kind = ['weight', 'fitness', 'move', 'strength'].find((k) => kinds.includes(k));
   const long = p.minutes >= 45, walkFirst = place !== 'gym';
   const GOAL_FIN = {
     weight: long ? `Fat-burn finisher, 12 min: ${walkFirst ? 'brisk walk or march' : 'bike or incline walk'}, 1 min faster, 1 min easy` : `Fat-burn finisher, 8 min: ${walkFirst ? 'brisk walk' : 'bike'}, 1 min faster, 1 min easy`,
@@ -391,7 +398,7 @@ const BIG_FIRST = ['legs', 'back', 'chest', 'glutes', 'shoulders', 'core', 'arms
 const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slide'];
 const orderOf = (id) => (worked(id)[0][0] === 'core' ? 3 : SMALL.includes(id) ? 2 : 1); // big moves first, core last
 // Rest after a set, in line with the plan's own note: 2 min for strength, otherwise 60 to 90 s
-export const restSecs = (id, p) => (p?.goal === 'strength' && p.exp === 'regular' ? 120 : orderOf(id) === 1 ? 90 : 60);
+export const restSecs = (id, p) => (wantsStrength(p) ? 120 : orderOf(id) === 1 ? 90 : 60);
 const WARM = 5, COOL = 2;
 // Minutes one move takes: the sets, the rest between them and a minute to set up
 export function moveMinutes(it) {
@@ -410,7 +417,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
   const picked = Object.keys(AREAS).filter((a) => areas.includes(a)), light = opt.light || [], avoid = opt.avoid || [], seed = opt.seed || 0;
   const place = PLACE_GEAR[opt.place || p.place] ? opt.place || p.place : 'gym', starting = p.exp === 'starting';
   const careful = isCareful(p), deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
-  const strength = p.goal === 'strength' && p.exp === 'regular';
+  const strength = wantsStrength(p);
   const easy = minutes <= 10, warm = easy ? 2 : WARM, cool = easy ? 1 : COOL;
   const ok = (id) => quickFits(id, p, place) && (!easy || (EASY_IDS.includes(id) && id !== 'step-up')); // no step needed
   const baseSets = easy ? 1 : starting || deload || (careful && !p.extraSet) || (minutes <= 30 && picked.length >= 4) ? 2 : 3;
@@ -479,9 +486,9 @@ export function targets(p) {
   const tdee = bmr * (p.days >= 4 ? 1.465 : 1.375);
   const floor = p.sex === 'female' ? 1200 : 1500;
   const kcal = Math.max(floor, (p.goal === 'fat' ? tdee - 500 : tdee) + (+p.kcalAdj || 0));
-  const goalW = p.goal === 'fat' ? (+p.target?.targetWeight || w * 0.9) : w;
-  const kind = p.target?.kind || (p.goal === 'fat' ? 'weight' : p.goal);
-  const steps = p.exp === 'starting' ? 6000 : { weight: 9000, fitness: 8000, move: 7000, strength: 6000 }[kind] || 7000;
+  const goalW = p.goal === 'fat' ? (+goalsOf(p).find((g) => g.kind === 'weight')?.targetWeight || w * 0.9) : w;
+  const kinds = goalKinds(p);
+  const steps = p.exp === 'starting' ? 6000 : kinds.length ? Math.max(...kinds.map((k) => ({ weight: 9000, fitness: 8000, move: 7000, strength: 6000 }[k] || 7000))) : 7000;
   return {
     maintain: Math.round(tdee / 50) * 50, kcal: Math.round(kcal / 50) * 50,
     protein: Math.round((1.6 * goalW) / 5) * 5,

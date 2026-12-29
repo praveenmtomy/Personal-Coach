@@ -327,6 +327,8 @@ body.kb .tabs{display:none}body.kb #toast{bottom:12px}
 .goal-card.behind .gc-bar i{background:var(--amber)}.goal-card.reached .gc-bar i{background:linear-gradient(90deg,var(--teal),var(--amber))}
 .gc-m{display:flex;justify-content:space-between;gap:8px;font-size:.8125rem;color:var(--mute)}
 .gc-s{margin:6px 0 0;font-size:.875rem;font-weight:600}.gc-why{margin:4px 0 0;font-style:italic;color:var(--mute);font-size:.875rem}
+.goal-part .kv{margin-bottom:0}
+.gc-g{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}.gc-g .gc-h span{font-weight:600}.gc-g small{color:var(--mute);font-size:.8125rem;white-space:nowrap}.gc-g .linkish{white-space:nowrap;font-size:.8125rem}.gc-g+.gc-m{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .goal-card .row{margin-top:8px}.goal-card>.linkish{margin-top:6px;font-size:.8125rem}
 .check.must{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--card)}
 .check.must:has(input:checked){border-color:var(--teal)}
