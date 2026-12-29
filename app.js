@@ -10,6 +10,7 @@ import * as push from './push.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
+import * as bud from './buddy.js';
 import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
@@ -34,7 +35,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '69';
+export const APP_VERSION = '70';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -233,7 +234,8 @@ async function drawToday(run, at) {
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
-  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? (await inboxNote(true)) + (await chatNote()) + plan : plan + (await inboxNote(true)) + (await chatNote()) + body}`;
+  const buddies = mood.brk ? '' : await buddyNotes(['live'], mood.st.days), buddyNews = mood.brk ? '' : await buddyNotes(['invite', 'result'], mood.st.days);
+  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -258,7 +260,7 @@ async function drawToday(run, at) {
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
   $('#hero-rec')?.addEventListener('click', () => recoverySheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
-  bindInbox(renderToday);
+  bindInbox(renderToday); bindBuddy();
   view.querySelectorAll('[data-readchat]').forEach((x) => x.addEventListener('click', async () => { const g = (await myGroups()).find((y) => y.id === x.dataset.readchat); if (g) chatSheet(g, () => { if (state.tab === 'today') renderToday(); }); }));
   refreshInbox();
   view.querySelectorAll('[data-locked]').forEach((b) => b.addEventListener('click', () => toast(`${b.dataset.locked} is done. It opens again on ${RESET}.`)));
@@ -1129,7 +1131,8 @@ async function myStats() {
   const list = br.settle(state.settings.breaks, last); if (JSON.stringify(list) !== JSON.stringify(state.settings.breaks || [])) await saveBreaks(list);
   const st = fun.stats(a.days, weeklyTarget(), list);
   const vids = await db.count('videos').catch(() => 0), cheers = (await db.get('kv', 'cheersGiven').catch(() => null)) || 0;
-  return { ...st, days: a.days, workouts: a.workouts, videos: vids, cheers };
+  const races = Object.values((await db.get('kv', 'buddyDone').catch(() => null)) || {});
+  return { ...st, days: a.days, workouts: a.workouts, videos: vids, cheers, races: races.length, homes: races.filter((x) => x === 'home').length };
 }
 /* ---------- Taking a break, and an easy way back ---------- */
 async function saveBreaks(list) {
@@ -1182,10 +1185,11 @@ async function endBreak() {
   telling = telling.then(async () => { const ids = (await breakTold()).map((g) => g.id); await saveTold([]); if (ids.length) await tellGroups(ids, '👋 I\'m back from my break!'); });
 }
 async function breakSheet() {
+  const racing = ((await db.get('kv', 'inbox').catch(() => null))?.buddies || []).some((x) => bud.info(x, ymd()).kind === 'live');
   const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags();
   let pick = 7; const opts = [[3, '3 days'], [7, '1 week'], [14, '2 weeks'], [0, 'Until I\'m back']];
   sheet(`<div class="sheet-head"><h2>Take a break</h2><button class="btn small" data-close>Close</button></div>
-    <p>Holiday, sick, or just need a rest? Your streak waits for you.</p>
+    <p>Holiday, sick, or just need a rest? Your streak waits for you.${racing ? ' Your buddy week stops too, with no dare.' : ''}</p>
     <p class="lbl">How long?</p><div class="brk-o">${opts.map(([n, l]) => `<button type="button" data-brk="${n}">${l}</button>`).join('')}</div>
     <p class="kv" id="brk-when" role="status"></p>
     ${groups.length ? `<label class="check"><input type="checkbox" id="brk-all" checked> <span><b>${groups.length > 1 ? 'Let my groups know' : `Let ${esc(tags[groups[0].id] || groups[0].name)} know`}</b></span></label><div class="brk-g" ${groups.length > 1 ? '' : 'hidden'}>${groups.map((g) => `<label class="check"><input type="checkbox" name="bt" value="${esc(g.id)}" checked> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}</div><p class="kv" id="brk-tell" role="status"></p>` : ''}
@@ -1821,7 +1825,7 @@ async function refreshInbox(force) {
   if (!force && ib?.at && Date.now() - ib.at < 2 * 60000) return;
   inboxBusy = true;
   try {
-    const seen = (x) => JSON.stringify([x?.items || [], x?.asks || []]), now = await sync.groupInbox();
+    const seen = (x) => JSON.stringify([x?.items || [], x?.asks || [], x?.buddies || []]), now = await sync.groupInbox();
     if (seen(now) !== seen(ib) && !$('#sheet').open) { if (state.tab === 'today') renderToday({ keep: true }); else if (state.tab === 'friends' && !fr.group && !state.pendingJoin) renderFriends(); }
   } catch { /* try later */ }
   inboxBusy = false;
@@ -1947,11 +1951,12 @@ async function renderFriends() {
   if (!fr.group) return renderGroupList(groups, tags, live);
   const g = groups.find((x) => x.id === fr.group);
   let b = await db.get('kv', 'gboard:' + g.id).catch(() => null), err = '';
+  const myDays = (await fun.activeDays(sessionDone)).days, seenB = await buddySeen();
   let offered = false; const offer = groups.length === 1 ? await pushNote() : ''; // with more groups the offer is on the list
   const draw = () => {
     if (!live() || fr.group !== g.id) return; // a newer screen or another group took over
     const keep = $('.note.push'); // stays as it is while the board reloads
-    view.innerHTML = groupHtml(g, tags[g.id], b, err);
+    view.innerHTML = groupHtml(g, tags[g.id], b, err, buddyCard(g, b, myDays, seenB)); bindBuddy(b);
     if (offer && (keep || !offered)) { offered = true; $('.g-act').insertAdjacentHTML('afterend', offer); if (keep) $('.note.push').replaceWith(keep); else bindPushNote(); }
     paintUnread();
     $('#g-back').addEventListener('click', () => (history.state?.g ? history.back() : showGroups()));
@@ -2019,13 +2024,13 @@ function groupCard(g, tag, b) {
 async function renderGroupList(groups, tags, live) {
   const here = () => live() && !fr.group, boards = {};
   for (const g of groups) boards[g.id] = await db.get('kv', 'gboard:' + g.id).catch(() => null);
-  const hello = (await inboxNote()) + (await pushNote());
+  const hello = (await buddyNotes(['invite', 'result'])) + (await inboxNote()) + (await pushNote());
   if (!here()) return;
   view.innerHTML = `${hello}<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
     ${groups.map((g) => `<button class="gl" data-g="${esc(g.id)}">${groupCard(g, tags[g.id], boards[g.id])}</button>`).join('')}
     <div class="gl-add"><button class="btn" id="ga-new">＋ Start a new group</button><button class="btn" id="ga-code">🔑 Join a friend's group</button></div>
     <p class="ppl"></p>`;
-  fillPeople(); bindInbox(renderFriends); bindPushNote(); refreshInbox();
+  fillPeople(); bindInbox(renderFriends); bindBuddy(); bindPushNote(); refreshInbox();
   view.querySelectorAll('.gl').forEach((x) => x.addEventListener('click', () => openGroup(x.dataset.g)));
   $('#ga-new').addEventListener('click', () => createGroupSheet()); $('#ga-code').addEventListener('click', joinCodeSheet);
   if (!navigator.onLine) return;
@@ -2042,7 +2047,7 @@ async function renderGroupList(groups, tags, live) {
 }
 
 /* One group, top to bottom: talk, who's active, cheer someone on, what's new, then the extras by name */
-function groupHtml(g, tag, b, msg) {
+function groupHtml(g, tag, b, msg, buddy = '') {
   const ppl = b?.people || [], now = boardToday(b), r = b?.recap;
   const more = (id, icon, title, sub) => `<button class="g-row" id="${id}"><span class="g-ri" aria-hidden="true">${icon}</span><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><i class="chev" aria-hidden="true">›</i></button>`;
   return `<div class="g-bar"><button class="btn small" id="g-back">‹ My groups</button><button class="btn small" id="g-invite">＋ Invite</button></div>
@@ -2052,7 +2057,7 @@ function groupHtml(g, tag, b, msg) {
     ${!b ? `<p class="empty">${navigator.onLine ? 'Loading your group…' : 'Connect to the internet to see this group.'}</p>` : ''}
     ${ppl.length === 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
     ${ppl.length > 1 && now ? burrowHtml(b) : ''}
-    ${ppl.length > 1 ? chalCard(g, b) : ''}
+    ${ppl.length > 1 ? chalCard(g, b) + buddy : ''}
     ${ppl.length > 1 && now ? cheerHtml(ppl) : ''}
     ${feedHtml(b)}
     ${ppl.length > 1 ? more('g-week', '📅', 'Everyone\'s week', r && r.members > 1 ? `${r.thisWeek ? 'This week' : 'Last week'}: ${esc(r.total)} active days together` : 'See which days people were active') : ''}
@@ -2132,6 +2137,134 @@ function challengeView(g, b) {
     const x = e.target; if (!x.dataset.sure) { x.dataset.sure = '1'; x.textContent = 'Tap again to end it for everyone'; return; }
     x.disabled = true; x.textContent = 'Ending…';
     sync.groupEdit(g.id, { challenge: null }).then(() => { closeSheet(true); toast('Challenge ended'); renderFriends(); }).catch((er) => { x.disabled = false; x.textContent = 'End this challenge'; $('#cv-err').textContent = `Didn't end: ${er.message}`; });
+  });
+}
+/* ---------- Buddy week: two people race home, 5 active days in 7 (buddy.js) ---------- */
+const buddySeen = async () => new Set((await db.get('kv', 'buddySeen').catch(() => null)) || []);
+const raceParts = { avatar: (a, n) => avatarHtml(a, n), esc };
+const walked = new Set(); // the animals walk to their place once, not at every redraw
+const raceHtml = (i) => { const k = i.id + i.n + i.m, walk = !walked.has(k); walked.add(k); return bud.race(i, raceParts, walk); };
+let raceList = []; // what is on the screen now
+// A result counts only once the steps were fetched after the last day
+const buddyInfos = (list, at, days) => (list || []).map((x) => bud.info(x, ymd(), days)).filter((i) => i.kind !== 'result' || ymd(new Date(at || 0)) > i.end);
+async function buddyNotes(kinds, days) {
+  const ib = await db.get('kv', 'inbox').catch(() => null); if (!ib?.buddies?.length) return '';
+  const mine = new Set((await myGroups()).map((g) => g.id)), seen = await buddySeen(), by = {}; days ||= (await fun.activeDays(sessionDone)).days;
+  for (const i of buddyInfos(ib.buddies, ib.at, days)) if (mine.has(i.group)) (by[i.group] ??= []).push(i);
+  const show = Object.values(by).map((l) => bud.pick(l, seen)).filter((i) => i && kinds.includes(i.kind));
+  return show.map((i) => buddyHtml(i, true)).join('');
+}
+function buddyHtml(i, home) {
+  const o = esc(bud.first(i.b)), at = home && i.group_name ? ` <small>in ${esc(i.group_name)}</small>` : '', btn = (a, t, cls = '') => `<button class="btn small ${cls}" data-bd="${a}" data-id="${esc(i.id)}">${t}</button>`; raceList.push(i);
+  if (i.kind === 'live') return `<button class="cg bd" data-bd="open" data-id="${esc(i.id)}"><span class="cg-h"><b>🐾 You and ${o}</b><small>${esc(i.when)}</small></span>${raceHtml(i)}<span class="cg-f"><span>${esc(bud.line(i))}</span><span class="cg-go">Open ›</span></span></button>`;
+  const dare = i.dare !== 'none' && bud.DARES[i.dare];
+  if (i.kind === 'invite') return `<div class="note inbox bd-n"><p>🐾 <b>${o}</b> wants to do a <b>buddy week</b> with you${at}</p><p class="kv">Race each other home: 5 active days in the next 7. If you both make it, you both win.${dare ? ` If not, whoever is behind has a dare: ${esc(bud.dareText(i.dare))}.` : ''}</p><div class="row">${btn('yes', 'I\'m in!', 'primary')}${btn('no', 'Not this time')}</div></div>`;
+  if (i.kind === 'waiting') return `<div class="note bd-n"><p>🐾 Waiting for <b>${o}</b> to say yes to a buddy week.</p><button class="linkish" data-bd="off" data-id="${esc(i.id)}">Take it back</button></div>`;
+  if (i.kind === 'no' || i.kind === 'off') return `<div class="note bd-n"><p>${i.kind === 'no' ? `🐾 ${o} can't do a buddy week this time.` : `🐾 Your buddy week with ${o} was called off. No dare.`}</p>${btn('hide', 'OK')}</div>`;
+  const [t, d] = bud.ending(i), todo = i.result === 'lost' && dare && !i.dareDone;
+  return `<div class="note inbox bd-n"><p class="bd-h">${esc(t)}</p>${raceHtml(i)}<p>${esc(d)}</p>
+    <div class="row">${todo ? btn('done', '✓ I did the dare', 'primary') + btn('chat', '💬 Do it in the chat') : ''}${btn('again', '🐾 Go again', todo ? '' : 'primary')}${btn('hide', 'Close')}</div></div>`;
+}
+// On a group's page: my own buddy week or a way to start one, then the others'
+function buddyCard(g, b, days, seen) {
+  if (!Array.isArray(b?.buddies)) return ''; // the group's Sheet doesn't have this yet
+  raceList = []; const all = buddyInfos(b.buddies, b.at, days).map((i) => ({ ...i, group: g.id })), me = bud.pick(all, seen), others = all.filter((i) => !i.mine && ['live', 'result'].includes(i.kind));
+  const row = (i) => `<div class="bd-o"><b>${esc(bud.first(i.a))} and ${esc(bud.first(i.b))}</b><small>${i.kind === 'live' ? esc(i.when) : i.result === 'home' ? 'Both got home 🎉' : i.result === 'level' ? 'A draw' : `${esc(bud.first(i.result === 'won' ? i.a : i.b))} won 🏆`}</small>${raceHtml(i)}</div>`;
+  return (me ? buddyHtml(me) : `<button class="cg start" data-bd="start"><span class="cg-e" aria-hidden="true">🐾</span><span class="cg-t"><b>Start a buddy week</b><small>Pick a friend and race each other home.</small></span><i class="chev" aria-hidden="true">›</i></button>`)
+    + (others.length ? `<div class="g-card bd-os"><p class="hero-k">Other buddy weeks</p>${others.slice(0, 4).map(row).join('')}</div>` : '');
+}
+function bindBuddy(b) {
+  const list = raceList; raceList = []; buddyFx(list);
+  view.querySelectorAll('[data-bd]').forEach((x) => x.addEventListener('click', () => buddyTap(x, list.find((i) => i.id === x.dataset.id), b)));
+}
+// Change it on this phone straight away (both saved copies), then draw the screen again
+async function buddyPatch(id, change) {
+  const fix = (l) => (l || []).flatMap((x) => (x.id !== id ? [x] : change ? [{ ...x, ...change }] : []));
+  const ib = await db.get('kv', 'inbox').catch(() => null); if (ib?.buddies) await db.put('kv', { ...ib, buddies: fix(ib.buddies) }, 'inbox');
+  for (const g of await myGroups()) { const c = await db.get('kv', 'gboard:' + g.id).catch(() => null); if (c?.buddies?.some((x) => x.id === id)) await db.put('kv', { ...c, buddies: fix(c.buddies) }, 'gboard:' + g.id); }
+}
+const buddyDraw = () => { if (state.tab === 'friends') renderFriends(); else if (state.tab === 'today') renderToday({ keep: true }); };
+async function buddyHide(i) { await db.put('kv', [...(await buddySeen()), bud.seenKey(i)].slice(-60), 'buddySeen'); }
+async function buddyTap(x, i, b) {
+  const a = x.dataset.bd, o = i ? bud.first(i.b) : '';
+  if (a === 'start') return buddyAskSheet((await myGroups()).find((g) => g.id === fr.group), b);
+  if (!i) return;
+  if (a === 'open') return buddySheet(i);
+  if (a === 'hide') { await buddyHide(i); return buddyDraw(); }
+  if (a === 'chat') { const g = (await myGroups()).find((y) => y.id === i.group); if (g) chatSheet(g, buddyDraw); return; }
+  if (a === 'again') {
+    const g = (await myGroups()).find((y) => y.id === i.group); if (!g) return;
+    let c = await db.get('kv', 'gboard:' + g.id).catch(() => null);
+    if (!c?.people) { x.disabled = true; x.textContent = 'One moment…'; try { c = await sync.groupBoard(g.id); } catch (er) { toast(`Didn't work: ${er.message}`); } x.disabled = false; x.textContent = '🐾 Go again'; if (!c) return; } // the group was never opened on this phone
+    return buddyAskSheet(g, c, i);
+  }
+  const all = [...x.parentNode.querySelectorAll('button')], was = x.textContent; all.forEach((y) => { y.disabled = true; }); x.textContent = a === 'yes' || a === 'done' ? 'Sending…' : 'One moment…'; fun.buzz();
+  try {
+    const res = a === 'yes' || a === 'no' ? await sync.buddyReply(i.id, a === 'yes') : a === 'done' ? await sync.buddyDone(i.id) : await sync.buddyOff(i.id);
+    if (a === 'yes' && !res.gone) { const t = ymd(); await buddyPatch(i.id, { status: 'on', start: t, end: plus(t, 6) }); fun.confetti(); toast(`🐾 You're on! ${o} has been told. Your first step can be today.`); }
+    else if (a === 'done' && !res.gone) { await buddyPatch(i.id, { done: i.iAsked ? 'from' : 'to' }); fun.confetti(); toast(`😄 Good sport! ${o} has been told.`); }
+    else { await buddyPatch(i.id, null); if (res.gone) toast('That invite has gone. You can start a new one from your group.'); }
+    buddyDraw(); if (a !== 'done') refreshInbox(true);
+  } catch (er) { all.forEach((y) => { y.disabled = false; }); x.textContent = was; toast(`Didn't work: ${er.message}`); }
+}
+// The first time someone gets home, or a week ends well: confetti. Finished weeks also count for the badges.
+async function buddyFx(list) {
+  const mine = list.filter((i) => i.mine && ((i.kind === 'live' && i.n >= bud.STEPS) || i.kind === 'result')); if (!mine.length) return;
+  const had = (await db.get('kv', 'buddyFx').catch(() => null)) || [], done = (await db.get('kv', 'buddyDone').catch(() => null)) || {}; let party = false, saved = false;
+  for (const i of mine) {
+    if (i.kind === 'result' && done[i.id] !== i.result) { done[i.id] = i.result; saved = true; }
+    const k = bud.seenKey(i); if (had.includes(k)) continue; had.push(k);
+    if (i.kind === 'live') { party = true; toast(`🏡 5 steps, you're home! ${i.m >= bud.STEPS ? 'You both made it.' : `Now cheer ${bud.first(i.b)} on.`}`); } else if (['home', 'won'].includes(i.result)) party = true;
+  }
+  if (party || saved) await db.put('kv', had.slice(-60), 'buddyFx');
+  if (saved) { await db.put('kv', done, 'buddyDone'); await badgeCheckQuiet(); }
+  if (party) { fun.confetti(); fun.buzz([20, 40, 20]); }
+}
+const BUDDY_RULES = `<ul class="bd-ul"><li><b>🐾</b><span>Every active day is one step. Any walk, sport or workout counts.</span></li><li><b>🏡</b><span>5 steps in 7 days gets you home, so there's time to rest.</span></li><li><b>🎉</b><span>Both home? You both win. If not, whoever is behind does the dare.</span></li></ul>`;
+// Pick a friend, pick a dare, send. "again" goes straight to the dare with the same friend.
+function buddyAskSheet(g, b, again) {
+  const live = new Set((b?.buddies || []).map((x) => bud.info(x, ymd())).filter((i) => i.kind === 'live').flatMap((i) => [i.a.id, i.b.id])), all = (b?.people || []).filter((x) => !x.me), ppl = all.filter((x) => !live.has(x.id));
+  const dareStep = (who, back) => {
+    const keys = Object.keys(bud.DARES), real = keys.filter((k) => k !== 'none'); let dare = real[Math.floor(Math.random() * real.length)];
+    sheet(`<div class="sheet-head"><h2>🐾 You and ${esc(bud.first(who))}</h2>${back ? '<button class="btn small" id="bd-back">‹ Back</button>' : '<button class="btn small" data-close>Close</button>'}</div>${BUDDY_RULES}
+      <p class="lbl">Pick a dare</p><div class="bd-dares">${keys.map((k) => `<button type="button" class="chip" data-dare="${k}">${esc(bud.dareText(k))}</button>`).join('')}</div>
+      <p class="err" id="bd-err"></p><button class="btn primary big wide" id="bd-go">Ask ${esc(bud.first(who))}</button>`);
+    const paint = () => document.querySelectorAll('[data-dare]').forEach((x) => { const on = x.dataset.dare === dare; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); paint();
+    document.querySelectorAll('[data-dare]').forEach((x) => x.addEventListener('click', () => { dare = x.dataset.dare; paint(); }));
+    $('#bd-back')?.addEventListener('click', () => buddyAskSheet(g, b));
+    $('#bd-go').addEventListener('click', async (e) => {
+      const go = e.target; go.disabled = true; go.textContent = 'Sending…';
+      try {
+        const res = await sync.buddyAsk(g.id, who.id, dare); if (again) await buddyHide(again);
+        await sync.groupInbox().catch(() => {}); // brings the new one to Home
+        closeSheet(true); if (res.started) fun.confetti(); toast(res.started ? `🐾 ${bud.first(who)} had asked you too, so you're on!` : `🐾 ${bud.first(who)} has been asked. You start when they say yes.`); buddyDraw();
+      } catch (er) { go.disabled = false; go.textContent = `Ask ${bud.first(who)}`; $('#bd-err').textContent = er.message; }
+    });
+  };
+  const same = again && all.find((x) => x.id === again.b.id && x.name === again.b.name); if (same) return dareStep(same);
+  if (ppl.length === 1) return dareStep(ppl[0]);
+  sheet(`<div class="sheet-head"><h2>Start a buddy week</h2><button class="btn small" data-close>Close</button></div>${ppl.length ? `<p>Who do you want to race home?</p>
+    ${ppl.map((x) => `<button class="g-row bd-p" data-p="${esc(x.id)}">${avatarHtml(x.avatar, x.name)}<span><b>${esc(x.name)}</b></span><i class="chev" aria-hidden="true">›</i></button>`).join('')}` : '<p>Everyone here is already in a buddy week. Invite someone new, or try again in a few days.</p>'}`);
+  document.querySelectorAll('.bd-p').forEach((x) => x.addEventListener('click', () => dareStep(ppl.find((y) => y.id === x.dataset.p), true)));
+}
+function buddySheet(i) {
+  const o = esc(bud.first(i.b)), p = i.past || { both: 0, me: 0, them: 0 }, dare = i.dare !== 'none' && bud.DARES[i.dare];
+  sheet(`<div class="sheet-head"><h2>🐾 You and ${o}</h2><button class="btn small" data-close>Close</button></div>
+    ${bud.race(i, raceParts)}<p class="bd-s"><b>${esc(bud.line(i))}</b><br>${esc(i.when)}, until ${esc(fmtDate(i.end))}</p>
+    ${dare ? `<p class="bd-dare"><small>The dare for whoever is behind</small><b>${esc(bud.dareText(i.dare))}</b></p>` : ''}
+    <p class="lbl">Send ${o} a line</p><div class="hf-picks" id="bd-say">${bud.SAYS.map((t) => `<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <p class="lbl">Your shared burrow</p>${bud.burrow(p.both)}<p class="kv">${p.both ? `You've both got home ${p.both === 1 ? 'once' : `${p.both} times`}.` : 'Get home together and it gets its first thing.'}${p.me || p.them ? ` Other weeks: you won ${p.me}, ${o} won ${p.them}.` : ''}</p>
+    <details class="bd-how"><summary>How it works</summary>${BUDDY_RULES}</details>
+    <p class="err" id="bd-err"></p><button class="btn wide" id="bd-stop">Stop this buddy week</button>`);
+  document.querySelectorAll('[data-say]').forEach((x) => x.addEventListener('click', async () => {
+    const box = $('#bd-say'), was = [...box.childNodes]; box.innerHTML = `<span class="cb done sent">Sending…</span>`; fun.buzz();
+    try { await sync.buddySay(i.id, x.dataset.say); box.innerHTML = `<span class="cb done sent">✓ Sent: ${esc(x.dataset.say)}</span>`; } catch (er) { box.replaceChildren(...was); $('#bd-err').textContent = `Didn't send: ${er.message}`; }
+  }));
+  $('#bd-stop').addEventListener('click', async (e) => {
+    const x = e.target; if (!x.dataset.sure) { x.dataset.sure = '1'; x.textContent = 'Tap again to stop. No dare for anyone'; return; }
+    x.disabled = true; x.textContent = 'Stopping…';
+    try { await sync.buddyOff(i.id); await buddyHide({ ...i, kind: 'off' }); await buddyPatch(i.id, null); closeSheet(true); toast('Buddy week stopped. No dare.'); buddyDraw(); refreshInbox(true); }
+    catch (er) { x.disabled = false; x.textContent = 'Stop this buddy week'; $('#bd-err').textContent = `Didn't stop: ${er.message}`; }
   });
 }
 // The group's burrow: an underground cross-section, one room per person, lit amber when they were active today
@@ -3108,7 +3241,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
