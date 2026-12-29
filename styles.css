@@ -740,3 +740,8 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 #upd{position:fixed;left:50%;translate:-50% 0;width:max-content;bottom:calc(var(--safe-b) + 84px);z-index:7;display:flex;align-items:center;gap:8px;min-height:48px;max-width:calc(100vw - 24px);padding:8px 18px;border-radius:999px;background:var(--card);color:var(--ink);border:2px solid var(--teal);box-shadow:0 8px 24px rgba(0,0,0,.22)}
 #upd[hidden]{display:none}#upd b{color:var(--teal-ink)}
 body.upd #view{padding-bottom:calc(var(--safe-b) + 150px)}body.upd #toast{bottom:calc(var(--safe-b) + 142px)}
+/* resting or ready */
+:root{--rest:light-dark(#a797cf,#8b7bc0)}
+.bm-a.rs:not(.on){fill:var(--rest)}.k1.ks{background:var(--rest)}
+.bm-chips .chip.rs:not(.on){border-color:var(--rest);background:color-mix(in srgb,var(--rest) 22%,var(--card))}
+.rs-key{margin:2px 0 10px}#sheet-body #rs-quick{margin-top:10px}
