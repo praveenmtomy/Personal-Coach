@@ -307,7 +307,7 @@ function startPlan(p, week) {
 export const goalsOf = (p) => p?.goals || (p?.target?.kind ? [{ ...p.target, reached: p.goalReached || null }] : []);
 export const goalKinds = (p) => { const g = goalsOf(p); return g.length ? g.map((x) => x.kind) : p?.goal ? [p.goal === 'fat' ? 'weight' : p.goal] : []; };
 /* ---------- Experience: how much work a plan starts with ---------- */
-// profile.exp: 'starting' (own small plan), 'new' and 'returning' (gentle), 'steady' (in between, v81), 'regular' (full).
+// profile.exp: 'starting' (own small plan), 'new' and 'returning' (gentle), 'steady' (in between, v89), 'regular' (full).
 // 45 or over, or a sore area, always starts gentle.
 const isCareful = (p) => !['steady', 'regular'].includes(p.exp) || p.age >= 45 || (p.injuries || []).length > 0;
 const isSteady = (p) => p.exp === 'steady' && !isCareful(p);
