@@ -4,7 +4,7 @@ import { SYNC_URL } from './config.js';
 import * as db from './db.js';
 import { EXERCISES, needsDoctor, goalKinds } from './plan.js';
 
-let profile = null, device = null, timer = 0, busy = false;
+let profile = null, device = null, timer = 0, busy = null;
 export const enabled = () => !!SYNC_URL;
 export async function init(p) {
   profile = p;
@@ -27,11 +27,15 @@ async function enqueue(type, row) {
   await db.put('kv', q, 'syncq');
   clearTimeout(timer); timer = setTimeout(flush, 1500);
 }
+// One send at a time. A caller that arrives in the middle waits, so a screen never asks the group before the day has arrived
 export async function flush() {
-  if (!anyOn() || busy || !navigator.onLine) return;
+  while (busy) await busy;
+  if (!anyOn() || !navigator.onLine) return;
+  busy = send(); try { await busy; } finally { busy = null; }
+}
+async function send() {
   const q = (await db.get('kv', 'syncq').catch(() => null)) || {};
   const keys = Object.keys(q).slice(0, 40); if (!keys.length) return;
-  busy = true;
   try {
     // text/plain + no-cors: Google Apps Script accepts it without a CORS preflight
     await fetch(SYNC_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
@@ -41,7 +45,6 @@ export async function flush() {
     if (Object.keys(now).length) setTimeout(flush, 500);
     await db.put('kv', Date.now(), 'lastSync');
   } catch { /* offline or blocked: try again later */ }
-  busy = false;
 }
 export async function pending() { return Object.keys((await db.get('kv', 'syncq').catch(() => null)) || {}).length; }
 
@@ -73,7 +76,9 @@ export const video = (id, v) => enqueue('videos', { id: device + ':' + id, ...wh
 // Friends leaderboard: a display name and the dates someone was active. Nothing else.
 export const member = (name, active = true) => enqueue('members', { id: device, display_name: name, active: active ? 'yes' : 'no' });
 // One row per day: a workout and an activity on the same day are merged, never overwrite each other
+let dayHook = () => {}; export const onDay = (fn) => { dayHook = fn; }; // told whenever a day's log changes
 export async function activeDay(date, workout, activity, setActivity = false) {
+  dayHook();
   if (!on('days')) return;
   const k = 'dayShared:' + date, prev = (await db.get('kv', k).catch(() => null)) || {};
   if (setActivity && !activity && !prev.activity) return;
@@ -115,16 +120,19 @@ export const groupCreate = (name, display_name, avatar) => gcall('group_create',
 export const groupJoin = (group, display_name, avatar) => gcall('group_join', { group, display_name, avatar });
 export const groupLeave = (group) => gcall('group_leave', { group });
 export const groupEdit = (group, changes) => gcall('group_edit', { group, ...changes });
+export const chalMark = (group, cid, days) => gcall('chal_mark', { group, cid, days });
 export const groupRemove = (group, member) => gcall('group_remove', { group, member });
 export async function groupBoard(group) {
-  const j = await gcall('group_board', { group });
+  const j = await gcall('group_board', { group, today: localDay(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ }
+  knowsSafety(j);
   try { localStorage.setItem('cooking', j.recipes == null ? '' : '1'); } catch { /* none */ }
+  if (j.custom) await db.put('kv', { ...((await db.get('kv', 'chals').catch(() => null)) || {}), [group]: j.challenge || null }, 'chals');
   const seen = (await db.get('kv', 'chatSeen:' + group).catch(() => null)) || 0; j.chatUnread = (j.chat_last || 0) > seen;
   await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
-export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note });
+export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note, today: localDay() });
 export async function chatUnread(groups) {
   // how many new chat messages (from others) each of my groups has since I last opened its chat
   const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
@@ -132,16 +140,26 @@ export async function chatUnread(groups) {
   const list = (await db.get('kv', 'settings').catch(() => null))?.breaks, now = list && JSON.stringify(list), send = !!now && now !== (await db.get('kv', 'breaksSent').catch(() => null));
   const j = await gcall('chat_unread', { seen, ...(send ? { breaks: list } : {}) }), out = {};
   if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
+  if (j.chals) await db.put('kv', j.chals, 'chals'); // challenges people built themselves, so this phone knows what to count
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
+  if (!!j.remind !== !!(await db.get('kv', 'remindOk').catch(() => null))) await db.put('kv', !!j.remind, 'remindOk');
   await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;
 }
 // Phone notifications (push.js)
-export const pushOn = (sub, tz, quiet, hello) => gcall('webpush_on', { sub, tz, quiet, hello });
+export const pushOn = (sub, tz, quiet, hello, msgs) => gcall('webpush_on', { sub, tz, quiet, hello, msgs });
+// Can the script send notifications and reminders? For people without a group (groups hear it from chat_unread). Says nothing about who asks.
+export async function pushInfo() {
+  if (!enabled() || !navigator.onLine || (await db.get('kv', 'remindOk').catch(() => null))) return;
+  if (Date.now() - ((await db.get('kv', 'remindAt').catch(() => null)) || 0) < 6 * 36e5) return;
+  const j = await (await fetch(SYNC_URL + '?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
+  if (j.push_key && j.remind) { await db.put('kv', j.push_key, 'pushKey'); await db.put('kv', true, 'remindOk'); }
+}
+export const remindSet = (r) => gcall('remind_set', r);
 export const pushOff = (endpoint) => gcall('webpush_off', { endpoint });
 export async function groupInbox() { const j = await gcall('group_inbox'), v = { at: Date.now(), items: j.items || [], asks: j.asks || [], buddies: j.buddies || [] }; await db.put('kv', v, 'inbox'); return v; }
 // Answer to "Sam might like a hello from you"
-export const askReply = (ask, hi) => gcall('ask_reply', { ask, hi });
+export const askReply = (ask, hi) => gcall('ask_reply', { ask, hi, today: localDay() });
 // Buddy week (two people, 7 days): ask, answer, stop, "I did the dare", and a quick line to the other one
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const buddyAsk = (group, member, dare) => gcall('buddy_ask', { group, member, dare, today: localDay() });
@@ -157,7 +175,7 @@ export const dailyAnswer = (group, q, pick) => gcall('daily_answer', { group, q,
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
-export const photoPost = (groups, image, caption, extra = {}) => gcall('photo_post', { groups, image, caption, ...extra });
+export const photoPost = (groups, image, caption, extra = {}) => gcall('photo_post', { groups, image, caption, today: localDay(), ...extra });
 // Our recipes
 export const recipeList = (group) => gcall('recipe_list', { group });
 export const recipeGet = (group, recipe) => gcall('recipe_get', { group, recipe });
@@ -169,8 +187,14 @@ export const photoReact = (photo, group, emoji) => gcall('photo_react', { photo,
 export const photoComment = (photo, group, text) => gcall('photo_comment', { photo, group, text });
 export const photoDelete = (photo) => gcall('photo_delete', { photo });
 export const groupMine = () => gcall('group_mine');
+// Report and block. Hidden until the Sheet script knows them
+const knowsSafety = (j) => { try { localStorage.setItem('safety', j.safety ? '1' : ''); } catch { /* none */ } };
+export const reportSend = (group, kind, item, reason, block) => gcall('report_send', { group, kind, item, reason, block });
+export const blockOn = (group, kind, item) => gcall('block_on', { group, kind, item });
+export const blockOff = (id) => gcall('block_off', { id });
+export const blockList = () => gcall('block_list');
 // Group chat: text and photos, seen only by that group
-export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
+export async function chatList(group) { const j = await gcall('chat_list', { group }); knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
 export const chatSend = (group, text, media = '') => gcall('chat_send', { group, text, media });
 export const chatPhoto = (group, key) => gcall('chat_photo', { group, key });
 export const chatDelete = (group, key) => gcall('chat_delete', { group, key });

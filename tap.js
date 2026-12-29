@@ -10,16 +10,21 @@ const fire = (el) => el.dispatchEvent(new Event('change', { bubbles: true }));
 /* ---------- numbers: big − and + (hold to go faster) and an optional slider ---------- */
 // lo/hi = what the slider covers, min/max = what is allowed. An empty val shows "Slide to set" until it is touched.
 // by = how much one tap of − or + moves it, if that is more than the slider's step.
+// unit 'ft' = the value is in inches and shows as "5 ft 7 in".
+// units = { of, on, opts: [[key, label]] } adds a small unit switch under the label; app.js handles the tap on [data-setu].
 // base + baseWord ("last time") adds a line such as "Down 0.4 kg from last time".
-export function numField({ name = '', label, val, unit = '', min = 0, max = 999, step = 1, lo, hi, start, by, base, baseWord = 'last time', attrs = '', cls = '', note = '' }) {
+const words = (v, unit) => (unit === 'ft' ? `${Math.floor(v / 12)} ft ${v % 12} in` : `${v} ${unit}`.trim());
+const face = (v, unit) => (v == null ? '<b>Slide to set</b>' : unit === 'ft' ? `<b>${Math.floor(v / 12)}</b> <span>ft</span> <b>${v % 12}</b> <span>in</span>` : `<b>${v}</b> <span>${esc(unit)}</span>`);
+const unitSwitch = ({ of, on, opts }, label) => `<div class="seg tnum-u" role="radiogroup" aria-label="${esc(label)} in">${opts.map(([k, l, long]) => `<button type="button" role="radio" aria-checked="${k === on}" aria-label="${esc(long)}" class="${k === on ? 'on' : ''}" data-setu="${of}" data-u="${k}">${l}</button>`).join('')}</div>`;
+export function numField({ name = '', label, val, unit = '', min = 0, max = 999, step = 1, lo, hi, start, by, base, baseWord = 'last time', attrs = '', cls = '', note = '', units = null }) {
   const v = val === '' || val == null ? null : +val, slide = lo != null, at = v ?? start ?? (slide ? (lo + hi) / 2 : min);
   if (slide && v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   return `<div class="tnum ${v == null ? 'unset' : ''} ${cls}" data-tnum data-min="${min}" data-max="${max}" data-step="${step}" data-by="${by || step}" data-at="${at}" data-unit="${esc(unit)}" ${base != null ? `data-base="${base}" data-bw="${esc(baseWord)}"` : ''} role="group" aria-label="${esc(label)}">
-    <div class="tnum-l">${esc(label)}${note ? ` <small>${esc(note)}</small>` : ''}</div>
+    <div class="tnum-l">${esc(label)}${note ? ` <small>${esc(note)}</small>` : ''}${units ? unitSwitch(units, label) : ''}</div>
     <div class="tnum-r"><button type="button" class="tnum-b" data-d="-1" aria-label="${esc(label)}, less">−</button>
-      <div class="tnum-v" aria-live="polite"><b>${v ?? 'Slide to set'}</b> <span>${esc(unit)}</span></div>
+      <div class="tnum-v" aria-live="polite">${face(v, unit)}</div>
       <button type="button" class="tnum-b" data-d="1" aria-label="${esc(label)}, more">+</button></div>
-    ${slide ? `<input type="range" min="${lo}" max="${hi}" step="${step}" value="${at}" aria-label="${esc(label)}${unit ? ' in ' + esc(unit) : ''}">` : ''}
+    ${slide ? `<input type="range" min="${lo}" max="${hi}" step="${step}" value="${at}" aria-label="${esc(label)}${unit === 'ft' ? ' in feet and inches' : unit ? ' in ' + esc(unit) : ''}"${v != null ? ` aria-valuetext="${esc(words(v, unit))}"` : ''}>` : ''}
     <p class="tnum-n">${base != null && v != null ? esc(diffText(v, base, unit, step, baseWord)) : ''}</p>
     <input type="hidden" name="${esc(name)}" data-num value="${v ?? ''}" ${attrs}></div>`;
 }
@@ -30,8 +35,8 @@ function diffText(v, base, unit, step, word) {
 function setNum(box, v, quiet) {
   const d = box.dataset, step = +d.step; v = tidy(clamp(v, +d.min, +d.max), step);
   const h = box.querySelector('[data-num]'), r = box.querySelector('[type=range]');
-  d.at = v; h.value = v; box.classList.remove('unset'); box.querySelector('.tnum-v b').textContent = v;
-  if (r) { if (v < +r.min) r.min = v; if (v > +r.max) r.max = v; r.value = v; }
+  d.at = v; h.value = v; box.classList.remove('unset'); box.querySelector('.tnum-v').innerHTML = face(v, d.unit);
+  if (r) { if (v < +r.min) r.min = v; if (v > +r.max) r.max = v; r.value = v; r.setAttribute('aria-valuetext', words(v, d.unit)); }
   if (d.base != null) box.querySelector('.tnum-n').textContent = diffText(v, +d.base, d.unit, step, d.bw);
   if (!quiet) fire(h);
 }
