@@ -11,9 +11,10 @@ fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cl
 const dbName = fs.readFileSync(path.join(root, 'db.js'), 'utf8').match(/DB = '([^']+)'/)[1]; edit('db.js', [`DB = '${dbName}'`, `DB = '${dbName}-test'`]);
 const list = [...files].filter((f) => f !== 'sw.js').sort();
 edit('sw.js', [`indexedDB.open('${dbName}')`, `indexedDB.open('${dbName}-test')`]); { const p = path.join(out, 'sw.js'); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/const FILES = \[[^\]]*\];/, `const FILES = ${JSON.stringify(['./', ...list])};`)); }
-edit('app.js', ['async function renameNote() {\n', "async function renameNote() {\n  return ''; // test version: never ask anyone to remove their app\n"]);
+edit('app.js', ['async function renameNote() {\n', "async function renameNote() {\n  return ''; // test version: never ask anyone to remove their app\n"], ['praveenmtomy.github.io/Personal-Coach', 'this page']);
+fs.writeFileSync(path.join(out, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
 edit('manifest.webmanifest', ['"name": "FitBurrow"', '"name": "FitBurrow TEST"'], ['"short_name": "FitBurrow"', '"short_name": "Burrow TEST"']);
-edit('index.html', ['<title>FitBurrow</title>', '<title>FitBurrow TEST</title>\n<meta name="robots" content="noindex">'], ['content="FitBurrow"', 'content="Burrow TEST"'], ['<h1 id="title">', '<b class="test-tag">TEST</b><h1 id="title">'],
+edit('index.html', ['<title>FitBurrow</title>', '<title>FitBurrow TEST</title>\n<meta name="robots" content="noindex, nofollow">'], ['content="FitBurrow"', 'content="Burrow TEST"'], ['<h1 id="title">', '<b class="test-tag">TEST</b><h1 id="title">'],
   ['<main id="view"', '<p class="test-note">Test version. Please use a made-up name and made-up answers. Your real FitBurrow is not affected.</p>\n<main id="view"']);
 fs.appendFileSync(path.join(out, 'styles.css'), '\n.test-tag{background:#b3261e;color:#fff;border-radius:6px;padding:2px 7px;font-size:13px;letter-spacing:.04em;margin-right:8px;flex:none}.test-note{background:#b3261e;color:#fff;margin:0;padding:8px 16px;font-size:14px;line-height:1.35;text-align:center}\n');
 const { chromium } = createRequire('/')('playwright'), b = await chromium.launch(); // a red TEST band on every icon
