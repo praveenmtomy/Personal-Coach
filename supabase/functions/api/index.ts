@@ -46,7 +46,7 @@ const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { sta
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 // The one-time key for copying data in. Closed when there is none
 const importKey = async (req: Request) => { const k = await rpc('fb_import_key'); return typeof k === 'string' && k.length >= 32 && same(req.headers.get('x-import') || '', k); };
-// Who is asking, for the limits: the old Google address (it proves itself with the Sheet's key), or a hash of the address that changes every day
+// Who is asking, for the limits (Supabase puts the real address in x-forwarded-for itself; one a caller sends is replaced, checked 2026-12-30): the old Google address (it proves itself with the Sheet's key), or a hash of the address that changes every day
 const whoIs = (req: Request, s: Record<string, string>) => (s.EXPORT && same(req.headers.get('x-export') || '', s.EXPORT) ? 'sheet' : createHmac('sha256', s.LIVE).update(new Date().toISOString().slice(0, 10) + (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()).digest('base64url').slice(0, 16));
 
 Deno.serve(async (req: Request) => {
@@ -82,7 +82,7 @@ Deno.serve(async (req: Request) => {
     }
     if (Number(req.headers.get('content-length') || 0) > MAX) return json({ ok: false, error: 'That is too big' }, 413);
     const text = await req.text(); if (text.length > MAX) return json({ ok: false, error: 'That is too big' }, 413);
-    const body = JSON.parse(text), who = whoIs(req, s), out = await limited(body, text.length, (p_add: unknown) => rpc('fb_hit', { p_who: who, p_add }), (b: unknown) => handlePost(b, { db, secrets: s }));
+    const body = JSON.parse(text), who = whoIs(req, s), out = await limited(body, text.length, (p_add: unknown, p_max: unknown) => rpc('fb_hit', { p_who: who, p_add, p_max }), (b: unknown) => handlePost(b, { db, secrets: s }), who === 'sheet');
     if (out.res?.ok && (body.action === 'group_board' || body.action === 'chat_list')) out.res.live = 'g:' + live(String(body.group).trim().toLowerCase(), s);
     // the channels of all my groups, for the red badge
     if (out.res?.ok && body.action === 'chat_unread') out.res.live = Object.fromEntries((out.seen.tables.group_members || []).filter((m: Record<string, string>) => m.person_id === String(body.person_id) && m.active === 'yes').map((m: Record<string, string>) => [m.group_id, 'g:' + live(m.group_id, s)]));

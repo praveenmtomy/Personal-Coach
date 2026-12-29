@@ -122,7 +122,7 @@ function buildUsers() {
   const nameOf = (u) => { const c = {}; u.names.forEach((n) => { c[n] = (c[n] || 0) + 1; }); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || '(no name yet)'; };
   list.sort((a, b) => (b.last > a.last ? 1 : b.last < a.last ? -1 : 0));
   const rows = list.map((u) => [nameOf(u), u.groups.filter((g, i, a) => a.indexOf(g) === i).join(', '), u.first, u.last,
-    Object.keys(u.wkDays).length, u.wk, u.total, u.signin ? 'yes' : 'no', u.backup ? 'yes' : 'no']);
+    Object.keys(u.wkDays).length, u.wk, u.total, u.signin ? 'yes' : 'no', u.backup ? 'yes' : 'no'].map(clean)); // a name is only ever text, never a formula
   const active7 = list.filter((u) => u.last >= weekAgo).length, wkTotal = list.reduce((t, u) => t + u.wk, 0), new7 = list.filter((u) => u.first >= weekAgo).length;
   // last 14 days: people active each day, and new people each day (for the charts)
   const activeOn = {}; Object.keys(P).forEach((id) => Object.keys(P[id].days).forEach((x) => { activeOn[x] = (activeOn[x] || 0) + 1; }));
@@ -948,7 +948,7 @@ function safetyAction(b, g, mine, act, me, members) {
     if (!had || (t.kind === 'person' && String(had.status) !== 'waiting' && String(had.status) !== 'stopped')) {
       if (rows.filter((r) => String(r.from_id) === me && Date.now() - msOf(r.sent) < 864e5).length >= REPORTS_A_DAY) return { ok: false, error: 'That\'s a lot of reports today. You can still block someone' };
       const data = t.media() || ''; blobDel('report:' + id); if (data) blobPut('report:' + id, data);
-      upsertRaw('reports', [id, new Date(), 'waiting', REASONS[b.reason], clean(t.name), clean(plain(g.name)), t.kind, clean(t.text), /^data:video/.test(data) ? 'video' : data ? 'photo' : '', mine.display_name, me, t.who, gid, t.id, new Date()]);
+      upsertRaw('reports', [id, new Date(), 'waiting', REASONS[b.reason], clean(t.name), clean(plain(g.name)), t.kind, clean(t.text), /^data:video/.test(data) ? 'video' : data ? 'photo' : '', clean(mine.display_name), me, t.who, gid, t.id, new Date()]);
       REPORT_NEW = { reason: REASONS[b.reason], kind: t.kind };
     }
   }
