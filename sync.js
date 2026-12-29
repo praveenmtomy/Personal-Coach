@@ -73,7 +73,9 @@ export const video = (id, v) => enqueue('videos', { id: device + ':' + id, ...wh
 // Friends leaderboard: a display name and the dates someone was active. Nothing else.
 export const member = (name, active = true) => enqueue('members', { id: device, display_name: name, active: active ? 'yes' : 'no' });
 // One row per day: a workout and an activity on the same day are merged, never overwrite each other
+let dayHook = () => {}; export const onDay = (fn) => { dayHook = fn; }; // told whenever a day's log changes
 export async function activeDay(date, workout, activity, setActivity = false) {
+  dayHook();
   if (!on('days')) return;
   const k = 'dayShared:' + date, prev = (await db.get('kv', k).catch(() => null)) || {};
   if (setActivity && !activity && !prev.activity) return;
@@ -115,11 +117,13 @@ export const groupCreate = (name, display_name, avatar) => gcall('group_create',
 export const groupJoin = (group, display_name, avatar) => gcall('group_join', { group, display_name, avatar });
 export const groupLeave = (group) => gcall('group_leave', { group });
 export const groupEdit = (group, changes) => gcall('group_edit', { group, ...changes });
+export const chalMark = (group, cid, days) => gcall('chal_mark', { group, cid, days });
 export const groupRemove = (group, member) => gcall('group_remove', { group, member });
 export async function groupBoard(group) {
   const j = await gcall('group_board', { group });
   if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ }
   try { localStorage.setItem('cooking', j.recipes == null ? '' : '1'); } catch { /* none */ }
+  if (j.custom) await db.put('kv', { ...((await db.get('kv', 'chals').catch(() => null)) || {}), [group]: j.challenge || null }, 'chals');
   const seen = (await db.get('kv', 'chatSeen:' + group).catch(() => null)) || 0; j.chatUnread = (j.chat_last || 0) > seen;
   await db.put('kv', { at: Date.now(), ...j }, 'gboard:' + group); return j;
 }
@@ -132,6 +136,7 @@ export async function chatUnread(groups) {
   const list = (await db.get('kv', 'settings').catch(() => null))?.breaks, now = list && JSON.stringify(list), send = !!now && now !== (await db.get('kv', 'breaksSent').catch(() => null));
   const j = await gcall('chat_unread', { seen, ...(send ? { breaks: list } : {}) }), out = {};
   if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
+  if (j.chals) await db.put('kv', j.chals, 'chals'); // challenges people built themselves, so this phone knows what to count
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
   await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;

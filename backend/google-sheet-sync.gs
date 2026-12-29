@@ -47,13 +47,16 @@ const TABS = {
   plan_replies: ['id', 'plan_id', 'group_id', 'person_id', 'answer', 'updated'],
   // Question of the day: q = which question, pick = a or b
   daily: ['id', 'group_id', 'person_id', 'date', 'q', 'pick', 'updated'],
+  // Challenges people build themselves: which days counted for one person. The phone works that out, so no distances or times are here.
+  // cid = which challenge, days = a list like ["2027-01-05"] (never a bare date, or the Sheet would change it)
+  chal_days: ['id', 'group_id', 'person_id', 'cid', 'days', 'updated'],
   // Our recipes: person_id = whose recipe it is, saved_by = who put it in the book. Pictures are in "blobs" and stay until the recipe is taken out
   recipes: ['id', 'group_id', 'person_id', 'saved_by', 'title', 'how', 'file_id', 'how_file', 'thumb', 'photo_id', 'added', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'chal_mark', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -196,7 +199,7 @@ function groupBoard(group, members, me) {
     .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' ? String(c.note || '').slice(0, 120) : '' }));
   const sentRow = (to, kind) => cheers.filter((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind)[0];
   const sent = (to, kind) => !!sentRow(to, kind);
-  const breaks = breaksOf();
+  const breaks = breaksOf(), marks = ch && ch.kind === 'custom' ? chalDays(group.id, ch) : {};
   const people = members.map((m, i) => {
     const pid = String(m.person_id), w = byPerson[pid] || {};
     const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
@@ -207,7 +210,8 @@ function groupBoard(group, members, me) {
     const st = steps[pid] || [];
     let progress = null;
     if (ch) {
-      if (ch.kind === 'steps') progress = chSteps[pid] || 0;
+      if (ch.kind === 'custom') progress = (marks[pid] || []).length;
+      else if (ch.kind === 'steps') progress = chSteps[pid] || 0;
       else {
         const pool = ch.kind === 'workouts' ? (workouts[pid] || {}) : Object.assign({}, ...Object.values(w));
         progress = Object.keys(pool).filter((d) => d >= ch.start && d <= ch.end).length;
@@ -217,7 +221,7 @@ function groupBoard(group, members, me) {
     // on a break, or just back: nobody is told, they simply aren't listed as quiet
     const back = lastBreakDay(off, today), rest = pausedNow(off, today) ? 0 : back ? daysAgo(back) : Infinity;
     return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
-      avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress,
+      avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress, done: ch && ch.kind === 'custom' ? marks[pid] || [] : undefined,
       last: rest ? last : '', quiet: rest === 0 ? 0 : last ? Math.min(daysAgo(last), rest) : null, activeToday: last === today,
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
       cheered: sent(pid, 'cheer'), noted: !!(sentRow(pid, 'cheer') || {}).note, nudged: sent(pid, 'nudge') };
@@ -259,10 +263,30 @@ function groupBoard(group, members, me) {
       top: top && top.n ? { name: top.name, n: top.n } : null, improved: imp && imp.d > 0 ? { name: imp.name, d: imp.d } : null };
   }
   const allDays = {}; Object.keys(byPerson).forEach((pid) => { allDays[pid] = Object.assign({}, ...Object.values(byPerson[pid])); });
-  return { ok: true, week: thisWeek, today, people, recipes: recs.length, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
+  return { ok: true, week: thisWeek, today, people, recipes: recs.length, custom: true, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
 function parseChallenge(v) {
   try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }
+}
+
+// Challenges people build themselves: { what: 'Walk', by: 'km', amt: 5, per: 4, weeks: 4 } = walk 5 km, 4 days a week, for 4 weeks
+function chalRule(r) {
+  const n = (v, lo, hi) => { const x = Number(v); return x >= lo && x <= hi ? x : null; };
+  const what = cleanName(r && r.what), by = r && ['km', 'mins'].indexOf(r.by) >= 0 ? r.by : '', per = n(r && r.per, 1, 7), weeks = n(r && r.weeks, 1, 12);
+  const amt = by ? n(r.amt, by === 'km' ? 0.1 : 1, by === 'km' ? 500 : 600) : 0;
+  return what && amt !== null && per === Math.floor(per) && weeks === Math.floor(weeks) && per && weeks ? { what, by, amt: Math.round(amt * 1000) / 1000, per, weeks } : null;
+}
+function chalDays(gid, ch) {
+  const o = {};
+  rowsOf('chal_days').forEach((r) => { if (String(r.group_id) !== String(gid) || String(r.cid) !== ch.cid) return; try { o[String(r.person_id)] = JSON.parse(r.days).filter((d) => d >= ch.start && d <= ch.end); } catch (e) { /* skip */ } });
+  return o;
+}
+function chalMark(b, g, me) {
+  const ch = parseChallenge(g.challenge); if (!ch || ch.kind !== 'custom' || ch.cid !== String(b.cid)) return { ok: false, error: 'This challenge isn\'t running any more' };
+  const last = new Date(Date.now() + 864e5).toISOString().slice(0, 10), seen = {}; // a day ahead: it may already be tomorrow where they are
+  const days = (Array.isArray(b.days) ? b.days : []).map(String).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= ch.start && d <= ch.end && d <= last && !seen[d] && (seen[d] = true)).sort();
+  upsertRaw('chal_days', [g.id + ':' + me, g.id, me, ch.cid, JSON.stringify(days), new Date()]);
+  return { ok: true, days: days.length };
 }
 
 /* ---------- Private groups ---------- */
@@ -386,7 +410,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily' || name === 'recipes') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily' || name === 'chal_days' || name === 'recipes') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -448,9 +472,11 @@ function groupAction(b) {
       const t = msOf(c.updated); if (t <= Math.max(Number(seen[gid]) || 0, Number(seen[gid]) ? 0 : floor)) return;
       out[gid] = out[gid] || { n: 0, last: 0 }; out[gid].n++; out[gid].last = Math.max(out[gid].last, t);
     });
+    const chals = {}; // challenges people built themselves: the phone works out which of its days count
+    groups.forEach((g) => { const c = mineIds[String(g.id)] ? parseChallenge(g.challenge) : null; if (c && c.kind === 'custom') chals[String(g.id)] = c; });
     pushSeen(me); // they have the app open, so nothing needs to wait for the morning
     const saved = Array.isArray(b.breaks) ? (saveBreaks(me, b.breaks), true) : undefined;
-    return { ok: true, groups: out, push_key: pushKey(), breaks_ok: saved };
+    return { ok: true, groups: out, chals, push_key: pushKey(), breaks_ok: saved };
   }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
@@ -558,6 +584,7 @@ function groupAction(b) {
     r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
     return r;
   }
+  if (b.action === 'chal_mark') return chalMark(b, g, me);
   if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
   if (b.action.indexOf('plan_') === 0 || b.action === 'daily_answer') return togetherAction(b, g, mine, activeIn(g.id), me, members);
   if (b.action.indexOf('recipe_') === 0) return recipeAction(b, g, mine, activeIn(g.id), me, members, owner);
@@ -576,10 +603,11 @@ function groupAction(b) {
     const name = b.name !== undefined ? cleanName(b.name) || g.name : g.name;
     let ch = '';
     if (b.challenge) {
-      const c = b.challenge, kind = ['days', 'workouts', 'steps'].indexOf(c.kind) >= 0 ? c.kind : 'days';
+      const c = b.challenge, kind = ['days', 'workouts', 'steps', 'custom'].indexOf(c.kind) >= 0 ? c.kind : 'days', rule = kind === 'custom' ? chalRule(c.rule) : null;
+      if (kind === 'custom' && !rule) return { ok: false, error: 'Check the challenge' };
       const target = Math.max(1, Math.min(10000000, Math.round(Number(c.target) || 0)));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(c.start) || !/^\d{4}-\d{2}-\d{2}$/.test(c.end) || c.end < c.start) return { ok: false, error: 'Check the challenge dates' };
-      ch = JSON.stringify({ title: cleanName(c.title) || 'Challenge', kind, target, start: c.start, end: c.end });
+      ch = JSON.stringify({ title: cleanName(c.title) || 'Challenge', kind, target, start: c.start, end: c.end, ...(rule ? { rule, cid: 'c' + Utilities.getUuid().slice(0, 8) } : {}) });
     } else if (b.challenge === undefined) ch = g.challenge;
     gs.getRange(g._row, 1, 1, 5).setValues([[g.id, clean(name), g.owner_id, ch || '', new Date()]]);
     return { ok: true };
@@ -596,7 +624,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'recipes') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
