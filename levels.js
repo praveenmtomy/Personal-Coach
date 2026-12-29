@@ -54,7 +54,7 @@ export function withLevel(day, p, level, { hasKg = () => false, hold = {}, light
   if (level <= -2 && items.length > 2) { const drop = items.findLast((x) => !held(x) && !x.focus) || items.findLast((x) => !held(x)); if (drop) items = items.filter((x) => x !== drop); }
   items = [...items, ...late];
   if (level >= 2 && !late.length) { const more = extraMove(day.items, p, place, light); if (more) items.push(held(more) || more); }
-  return { ...day, items, ...(level <= -2 && day.finisher ? { finisher: 'Stop here, or walk slowly for 5 min.' } : {}) };
+  return { ...day, items, ...(level <= -2 && day.finisher ? { finisher: 'Skip the cardio, or walk slowly for 5 min.' } : {}) };
 }
 
 /* Weight for today. auto: what the app would suggest anyway; top: last time's weight; was / now: the level then and today

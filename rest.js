@@ -6,8 +6,8 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const save = () => { try { cur ? localStorage.setItem(KEY, JSON.stringify(cur)) : localStorage.removeItem(KEY); } catch { /* none */ } };
 
 // Sound is only allowed if it was set up during a tap, so this runs when the set is ticked
-function readySound() { try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { audio = null; } }
-function beep() {
+export function readySound() { try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { audio = null; } }
+export function beep() {
   if (audio?.state !== 'running') return;
   for (const at of [0, 0.22]) {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
