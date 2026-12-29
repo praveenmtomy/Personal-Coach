@@ -55,6 +55,8 @@ const TABS = {
   chal_days: ['id', 'group_id', 'person_id', 'cid', 'days', 'updated'],
   // Our recipes: person_id = whose recipe it is, saved_by = who put it in the book. Pictures are in "blobs" and stay until the recipe is taken out
   recipes: ['id', 'group_id', 'person_id', 'saved_by', 'title', 'how', 'file_id', 'how_file', 'thumb', 'photo_id', 'added', 'updated'],
+  // Each person's time zone, so "active today" follows their own clock. Groups only see whether someone was active, never the zone
+  zones: ['id', 'person_id', 'tz', 'updated'],
   // Who blocked whom. It works both ways and in every group, and the other person is never told. name = as they were called then
   blocks: ['id', 'from_id', 'to_id', 'name', 'updated'],
   // Reports about something in a group, for the owner of this Sheet: menu Fitkin > Look at reports. A copy of the photo or video is in "blobs" until it's decided
@@ -174,12 +176,13 @@ function board() { return { ok: true, week: '', people: [] }; }
 // Leaderboard for one group: active days this week (Mon to Sun), weekly streak, and challenge progress.
 // Device ids never leave the server: each person gets a short id that only means something inside this group.
 // members = everyone in the group. People hidden from each other (blocked) are left out, except in the challenge total.
-function groupBoard(group, members, me) {
+// today = the date on the phone that asks, so the day and the week turn at that person's own midnight.
+function groupBoard(group, members, me, today) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
   const fmt = (d) => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
   const ymd = (v) => (v instanceof Date ? fmt(v) : String(v).slice(0, 10));
   const monday = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return fmt(x); };
-  const thisWeek = monday(new Date());
+  const now = () => new Date(today + 'T12:00:00'), thisWeek = monday(now());
   const ids = {}; members.forEach((m) => { ids[String(m.person_id)] = true; });
   const ch = parseChallenge(group.challenge);
   const byPerson = {}, workouts = {}, steps = {}, chSteps = {};
@@ -201,15 +204,15 @@ function groupBoard(group, members, me) {
     if (monday(new Date(date + 'T12:00:00')) === thisWeek) { if (!steps[pid]) steps[pid] = []; steps[pid].push(Number(h.steps) || 0); }
     if (ch && date >= ch.start && date <= ch.end) chSteps[pid] = (chSteps[pid] || 0) + (Number(h.steps) || 0);
   });
-  const weeksBack = (n) => { const x = new Date(); x.setDate(x.getDate() - 7 * n); return monday(x); };
+  const weeksBack = (n) => { const x = now(); x.setDate(x.getDate() - 7 * n); return monday(x); };
   const size = (o) => (o ? Object.keys(o).length : 0);
-  const today = fmt(new Date()), daysAgo = (d) => Math.round((new Date(today + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5);
+  const daysAgo = (d) => Math.round((new Date(today + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5);
   const short = {}; members.filter(visible).forEach((m) => { short[String(m.person_id)] = { id: m.p, name: m.display_name }; });
   const cheers = rowsOf('cheers').filter((c) => String(c.group_id) === String(group.id) && short[String(c.from_id)] && short[String(c.to_id)])
     .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), key: keyOf('note', c.id), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' && !HIDE.item[c.id] ? String(c.note || '').slice(0, 120) : '' }));
   const sentRow = (to, kind) => cheers.filter((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind)[0];
   const sent = (to, kind) => !!sentRow(to, kind);
-  const breaks = breaksOf(), marks = ch && ch.kind === 'custom' ? chalDays(group.id, ch) : {};
+  const breaks = breaksOf(), zones = zonesOf(), marks = ch && ch.kind === 'custom' ? chalDays(group.id, ch) : {};
   const everyone = members.map((m) => {
     const pid = String(m.person_id), w = byPerson[pid] || {};
     const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
@@ -232,7 +235,7 @@ function groupBoard(group, members, me) {
     const back = lastBreakDay(off, today), rest = pausedNow(off, today) ? 0 : back ? daysAgo(back) : Infinity;
     return { id: m.p, off: !visible(m), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
       avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress, done: ch && ch.kind === 'custom' ? marks[pid] || [] : undefined,
-      last: rest ? last : '', quiet: rest === 0 ? 0 : last ? Math.min(daysAgo(last), rest) : null, activeToday: last === today,
+      last: rest ? last : '', quiet: rest === 0 ? 0 : last ? Math.min(daysAgo(last), rest) : null, activeToday: !!last && last >= today, here: !!last && last >= dateIn(zones[pid], today), // here = on their own clock
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
       cheered: sent(pid, 'cheer'), noted: !!(sentRow(pid, 'cheer') || {}).note, nudged: sent(pid, 'nudge') };
   }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
@@ -520,7 +523,7 @@ function groupAction(b) {
     if (!gids.length) return { ok: false, error: 'Pick at least one group' };
     if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(String(b.image || '')) || String(b.image).length > 700000) return { ok: false, error: 'That photo is too big' };
     cleanPhotos();
-    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = buddyToday(b);
     if (rowsOf('photos').filter((ph) => String(ph.person_id) === me && ymd2(ph.date, tz) === today && (String(ph.kind) === 'meal') === (b.meal === true)).length >= 3) return { ok: false, error: b.meal === true ? 'You can post 3 meals a day' : 'You can post 3 photos a day' };
     const rec = b.meal === true && b.recipe ? recipeInput(b.recipe) : null; if (rec && rec.error) return { ok: false, error: rec.error };
     const id = Utilities.getUuid(), fileId = Utilities.getUuid();
@@ -598,7 +601,8 @@ function groupAction(b) {
   if (!inGroup) return { ok: false, error: 'You\'re not in this group' };
   if (b.action === 'group_leave') { setMember(g.id, mine.display_name, false); return { ok: true }; }
   if (b.action === 'group_board') {
-    const r = groupBoard(g, activeIn(g.id), me);
+    saveZone(me, b.tz);
+    const r = groupBoard(g, activeIn(g.id), me, buddyToday(b));
     r.group = { id: g.id, name: g.name, owner };
     Object.assign(r, togetherBoard(g, seenIn(g.id), me));
     r.safety = 1; // the app shows Report and Block once this script knows them
@@ -617,7 +621,7 @@ function groupAction(b) {
   if (b.action === 'group_cheer') {
     const m = seenIn(g.id).filter((x) => x.p === String(b.member))[0], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
-    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    const today = buddyToday(b);
     const note = kind === 'cheer' ? clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)) : '';
     upsertRaw('cheers', [g.id + ':' + me + ':' + m.person_id + ':' + today + ':' + kind, g.id, me, String(m.person_id), today, kind, new Date(), note]);
     pushCheer(g, mine.display_name, String(m.person_id), kind, note);
@@ -649,7 +653,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -1151,6 +1155,9 @@ function parseBreaks(v) {
   return (Array.isArray(l) ? l : []).filter((x) => x && ok(x.from) && (!x.until || (ok(x.until) && x.until >= x.from))).slice(-12).map((x) => ({ from: x.from, until: x.until || '' }));
 }
 function breaksOf() { const o = {}; rowsOf('breaks').forEach((r) => { o[String(r.person_id)] = parseBreaks(r.list); }); return o; }
+function zonesOf() { const o = {}; rowsOf('zones').forEach((r) => { o[String(r.person_id)] = String(r.tz); }); return o; }
+function saveZone(me, tz) { tz = String(tz || ''); if (/^[A-Za-z][A-Za-z0-9_+\/-]{1,49}$/.test(tz) && zonesOf()[me] !== tz) upsertRaw('zones', [me, me, tz, new Date()]); }
+function dateIn(tz, other) { if (!tz) return other; try { return Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'); } catch (e) { return other; } }
 function saveBreaks(me, list) { upsertRaw('breaks', [me, me, JSON.stringify(parseBreaks(list)), new Date()]); }
 const shiftDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * DAY).toISOString().slice(0, 10);
 // One day of slack each side: "today" is not the same date everywhere in the world
@@ -1222,7 +1229,7 @@ const asksFor = (me, members, groups) => openAsks(me, members, groups).map((x) =
 function askReply(b, me, members, groups) {
   const x = openAsks(me, members, groups).filter((y) => String(y.a.id) === String(b.ask))[0];
   if (!x) return { ok: true, gone: true };
-  const hi = b.hi === true, to = String(x.a.to_id), gid = String(x.g.id), today = sheetToday();
+  const hi = b.hi === true, to = String(x.a.to_id), gid = String(x.g.id), today = buddyToday(b);
   groupSheet('asks').getRange(x.a._row, TABS.asks.indexOf('status') + 1).setValue(hi ? 'hi' : 'no');
   if (hi) {
     upsertRaw('cheers', [gid + ':' + me + ':' + to + ':' + today + ':nudge', gid, me, to, today, 'nudge', new Date(), '']);
@@ -1350,7 +1357,7 @@ function buddyAction(b, me, members, groups) {
     buddySet(x, { done: me }); pushBuddy(g, other, '😄 ' + my + ' did the dare!', x.id); return { ok: true };
   }
   // buddy_say: a quick line to the other one. It is a normal high-five with a note, so the group can join in
-  const note = clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)), day = sheetToday();
+  const note = clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)), day = today;
   if (!note || x.end < today) return { ok: true, gone: true };
   upsertRaw('cheers', [x.gid + ':' + me + ':' + other + ':' + day + ':cheer', x.gid, me, other, day, 'cheer', new Date(), note]);
   pushCheer(g, row(me).display_name, other, 'cheer', note);
@@ -1363,10 +1370,9 @@ function buddyResults() {
   try {
     const zones = {}, breaks = breaksOf(), members = rowsOf('group_members'), groups = rowsOf('groups');
     rowsOf('web_push').forEach((r) => { (zones[String(r.person_id)] = zones[String(r.person_id)] || []).push(String(r.tz)); });
-    const dateIn = (tz) => { try { return Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'); } catch (e) { return today; } };
     buddyRows().filter((x) => rows.some((r) => r.id === x.id) && x.status === 'on' && !x.told).forEach((x) => {
       const tz = (zones[x.from] || []).concat(zones[x.to] || []), late = today > shiftDay(x.end, 2);
-      if (!late && (today <= x.end || tz.some((z) => dateIn(z) <= x.end || isQuiet(z)))) return;
+      if (!late && (today <= x.end || tz.some((z) => dateIn(z, today) <= x.end || isQuiet(z)))) return;
       buddySet(x, { told: 'yes' });
       const row = (p) => members.filter((m) => String(m.group_id) === x.gid && String(m.person_id) === p && String(m.active) === 'yes')[0], g = groups.filter((y) => String(y.id) === x.gid)[0];
       if (late || !g || !row(x.from) || !row(x.to) || buddyBroken(breaks[x.from], x.start, x.end) || buddyBroken(breaks[x.to], x.start, x.end)) return;
