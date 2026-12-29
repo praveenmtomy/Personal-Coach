@@ -50,7 +50,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '91';
+export const APP_VERSION = '95';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1636,8 +1636,12 @@ function bindHow(s, draw, errEl) {
 }
 const howParts = () => ({ esc, mic: voice.micBtn() });
 async function photoSheet(only, start = {}) {
-  const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = '', cap = '', shown = false, picked = groups.map((g) => g.id).filter((id) => !only || id === only);
+  const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = start.img || '', cap = start.cap || '', shown = false, sent = false, picked = start.picked || groups.map((g) => g.id).filter((id) => !only || id === only);
   const keep = () => { const f = $('#phf'); if (!f) return; cap = f.cap?.value ?? cap; if (f.dish) s.dish = f.dish.value; if (f.how) s.how = f.how.value; picked = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value); };
+  // closed with a photo chosen but not posted (Close, a tap outside, the back button): say so, and offer the way back
+  const lost = () => toast('Your photo wasn\'t posted.', [['Go back', () => photoSheet(only, { ...s, img, cap, picked })]]);
+  const closed = () => { const d = $('#sheet'); if (d.open) return; d.removeEventListener('close', closed); keep(); if (img && !sent) lost(); };
+  $('#sheet').addEventListener('close', closed);
   const draw = () => {
     if (shown) keep(); shown = true;
     const kinds = cooking() ? `<div class="pick-row ph-k" role="group" aria-label="What is it?">${[['', '💪 Workout or day out'], ['1', '🍲 Meal']].map(([k, l]) => `<button type="button" class="chip ${!!k === s.meal ? 'on' : ''}" data-meal="${k}" aria-pressed="${!!k === s.meal}">${l}</button>`).join('')}</div>` : '';
@@ -1648,7 +1652,7 @@ async function photoSheet(only, start = {}) {
     : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
       <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
-      <p class="err" id="ph-err"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></form>`);
+      <div class="q-go"><p class="err" id="ph-err" role="alert"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></div></form>`);
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
     $('#sheet-body').querySelectorAll('[data-meal]').forEach((x) => x.addEventListener('click', () => { keep(); s.meal = !!x.dataset.meal; draw(); }));
     $('#ph-save')?.addEventListener('change', (e) => { s.save = e.target.checked; draw(); });
@@ -1662,13 +1666,13 @@ async function photoSheet(only, start = {}) {
       e.preventDefault(); keep(); const btn = e.target.querySelector('.primary'), bad = (t) => { $('#ph-err').textContent = t; }, dish = s.dish.trim();
       if (!picked.length) return bad('Pick at least one group.');
       if (s.meal && s.save && !dish) return bad('Give the recipe a name first.');
-      btn.disabled = true; btn.textContent = 'Posting…';
+      btn.disabled = true; btn.textContent = 'Posting…'; sent = true;
       try {
         const extra = s.meal ? { meal: true, ...(s.save ? { recipe: { title: dish, how: s.how.trim(), how_image: s.howImg, thumb: await thumbOf(img) } } : {}) } : {};
         const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti();
         if (extra.recipe) toast(res.full ? 'Posted. Our recipes is full, so it wasn\'t saved there.' : '📖 Posted, and saved in Our recipes.');
         if (state.tab === 'friends') renderFriends();
-      } catch (er) { bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
+      } catch (er) { sent = false; if (!btn.isConnected || !$('#sheet').open) return lost(); bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
     });
   };
   draw();
@@ -2048,7 +2052,7 @@ async function chatSheet(g, onDone) {
     <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); stopCam(); onDone?.(); });
   paint(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
   const prev = () => {
-    const p = $('#ch-prev'); p.innerHTML = '';
+    const p = $('#ch-prev'); p.innerHTML = ''; $('#chf').classList.toggle('has-media', !!media); // Send, not the microphone, even with no words
     if (!media) return;
     const box = document.createElement('div'); box.className = 'ch-pv'; box.append(protMedia(media));
     const x = document.createElement('button'); x.type = 'button'; x.className = 'btn small'; x.textContent = 'Remove'; x.addEventListener('click', () => { media = ''; prev(); });
