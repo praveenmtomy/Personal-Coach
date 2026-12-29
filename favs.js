@@ -17,7 +17,7 @@ export function nameFor(areas, taken = []) {
 
 /* A favourite from a workout. items: its moves before the level; short: a 10-minute one */
 export function makeFav({ items, level = 0, areas, place, mins, est, finisher = '', easy = false }, favs = []) {
-  const keep = items.map(({ extra, lvl, ...x }) => x);
+  const keep = items.map(({ extra, lvl, easier, ...x }) => x);
   if (!est) { // a plan day carries no length: warm-up and cool-down, moves, and the cardio
     const fin = /(\d+)(?: to (\d+))? min/.exec(finisher), sum = 8 + keep.reduce((t, x) => t + moveMinutes(x), 0) + (fin ? +(fin[2] || fin[1]) : 0);
     est = mins = Math.max(15, Math.round(sum / 5) * 5);
