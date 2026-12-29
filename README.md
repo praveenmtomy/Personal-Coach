@@ -19,6 +19,8 @@ To release: `python3 tools/release.py <next number>` (bumps the version and refr
 ## Third-party
 `vendor/mediapipe/` holds MediaPipe Tasks Vision 1.2.3 and the Pose Landmarker lite model, Apache-2.0, © Google.
 
+New versions: the open app looks for one when it comes back to the front and every 20 minutes (`update.js`), then shows "New version ready". It waits during a workout, a rest timer, typing or an open sheet.
+
 Workout reminders: `remind.js` in the app, "Workout reminders" in the Google script. Test with `node tools/remind.test.mjs`.
 
 ## Coach backup to Google Sheets (optional)

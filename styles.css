@@ -722,3 +722,7 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 /* small unit switch under a number's label (kg / lb, cm / ft) */
 .tnum-u{width:104px;margin:6px 0 0;padding:2px}.tnum-u button{min-height:36px;padding:0;font-size:.9375rem}
 @media (max-width:385px){.tnum.row1:has(.tnum-u){display:block}.tnum-l:has(.tnum-u){display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.tnum-l .tnum-u{margin:0}}
+/* a new version is ready: a small button above the tabs */
+#upd{position:fixed;left:50%;translate:-50% 0;width:max-content;bottom:calc(var(--safe-b) + 84px);z-index:7;display:flex;align-items:center;gap:8px;min-height:48px;max-width:calc(100vw - 24px);padding:8px 18px;border-radius:999px;background:var(--card);color:var(--ink);border:2px solid var(--teal);box-shadow:0 8px 24px rgba(0,0,0,.22)}
+#upd[hidden]{display:none}#upd b{color:var(--teal-ink)}
+body.upd #view{padding-bottom:calc(var(--safe-b) + 150px)}body.upd #toast{bottom:calc(var(--safe-b) + 142px)}

@@ -1,7 +1,9 @@
 // Offline support: every app file is saved on the phone at install, so the app works with no signal.
-// tools/release.py rewrites VERSION and FILES on each release.
-const VERSION = 'pc-89';
-const FILES = ['./', 'account.js', 'app.js', 'backend/google-sheet-sync.gs', 'bests.js', 'bodymap.js', 'breaks.js', 'buddy.js', 'calories.js', 'challenge.js', 'config.js', 'db.js', 'demos/band-bent-row.svg', 'demos/band-chest-press.svg', 'demos/band-curl.svg', 'demos/band-glute-bridge.svg', 'demos/band-pallof-press.svg', 'demos/band-pulldown.svg', 'demos/band-rdl.svg', 'demos/band-row.svg', 'demos/band-shoulder-press.svg', 'demos/band-split-squat.svg', 'demos/band-squat.svg', 'demos/bird-dog.svg', 'demos/brisk-walk.svg', 'demos/bw-box-squat.svg', 'demos/calf-raise.svg', 'demos/cat-cow.svg', 'demos/chest-press.svg', 'demos/chest-supported-row.svg', 'demos/close-push-up.svg', 'demos/curl-up.svg', 'demos/db-curl.svg', 'demos/db-floor-press.svg', 'demos/db-incline-press.svg', 'demos/db-rdl.svg', 'demos/db-row.svg', 'demos/dead-bug.svg', 'demos/farmer-carry.svg', 'demos/glute-bridge.svg', 'demos/goblet-box-squat.svg', 'demos/half-kneeling-press.svg', 'demos/hamstring-curl.svg', 'demos/hip-hinge.svg', 'demos/incline-push-up.svg', 'demos/inverted-row.svg', 'demos/lat-pulldown.svg', 'demos/leg-press.svg', 'demos/pallof-press.svg', 'demos/pike-push-up.svg', 'demos/plank.svg', 'demos/reverse-lunge.svg', 'demos/seated-cable-row.svg', 'demos/side-plank-knees.svg', 'demos/step-up.svg', 'demos/suitcase-carry.svg', 'demos/wall-slide.svg', 'fonts/barlow-condensed-800.woff2', 'fonts/fredoka.woff2', 'fonts/nunito.woff2', 'fun.js', 'gear.js', 'icons/favicon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon-maskable.svg', 'icons/icon.svg', 'index.html', 'levels.js', 'manifest.webmanifest', 'plan.js', 'pose.js', 'push.js', 'recipes.js', 'recovery.js', 'remind.js', 'rest.js', 'safety.js', 'styles.css', 'sync.js', 'tap.js', 'today.js', 'together.js', 'units.js', 'vendor/mediapipe/pose_landmarker_lite.task', 'vendor/mediapipe/vision_bundle.mjs', 'vendor/mediapipe/wasm/vision_wasm_internal.js', 'vendor/mediapipe/wasm/vision_wasm_internal.wasm', 'voice.js', 'worn.js', 'yearmap.js'];
+// tools/release.py rewrites VERSION, VENDOR and FILES on each release.
+const VERSION = 'pc-94';
+// The camera tracking files (20 MB) hardly ever change, so they are kept from one version to the next. The name changes when they do.
+const VENDOR = 'vendor-ee4b3230';
+const FILES = ['./', 'account.js', 'app.js', 'backend/google-sheet-sync.gs', 'bests.js', 'bodymap.js', 'breaks.js', 'buddy.js', 'calories.js', 'challenge.js', 'config.js', 'db.js', 'demos/band-bent-row.svg', 'demos/band-chest-press.svg', 'demos/band-curl.svg', 'demos/band-glute-bridge.svg', 'demos/band-pallof-press.svg', 'demos/band-pulldown.svg', 'demos/band-rdl.svg', 'demos/band-row.svg', 'demos/band-shoulder-press.svg', 'demos/band-split-squat.svg', 'demos/band-squat.svg', 'demos/bird-dog.svg', 'demos/brisk-walk.svg', 'demos/bw-box-squat.svg', 'demos/calf-raise.svg', 'demos/cat-cow.svg', 'demos/chest-press.svg', 'demos/chest-supported-row.svg', 'demos/close-push-up.svg', 'demos/curl-up.svg', 'demos/db-curl.svg', 'demos/db-floor-press.svg', 'demos/db-incline-press.svg', 'demos/db-rdl.svg', 'demos/db-row.svg', 'demos/dead-bug.svg', 'demos/farmer-carry.svg', 'demos/glute-bridge.svg', 'demos/goblet-box-squat.svg', 'demos/half-kneeling-press.svg', 'demos/hamstring-curl.svg', 'demos/hip-hinge.svg', 'demos/incline-push-up.svg', 'demos/inverted-row.svg', 'demos/lat-pulldown.svg', 'demos/leg-press.svg', 'demos/pallof-press.svg', 'demos/pike-push-up.svg', 'demos/plank.svg', 'demos/reverse-lunge.svg', 'demos/seated-cable-row.svg', 'demos/side-plank-knees.svg', 'demos/step-up.svg', 'demos/suitcase-carry.svg', 'demos/wall-slide.svg', 'fonts/barlow-condensed-800.woff2', 'fonts/fredoka.woff2', 'fonts/nunito.woff2', 'fun.js', 'gear.js', 'icons/favicon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon-maskable.svg', 'icons/icon.svg', 'index.html', 'levels.js', 'manifest.webmanifest', 'plan.js', 'pose.js', 'push.js', 'recipes.js', 'recovery.js', 'remind.js', 'rest.js', 'safety.js', 'styles.css', 'sync.js', 'tap.js', 'today.js', 'together.js', 'units.js', 'update.js', 'vendor/mediapipe/pose_landmarker_lite.task', 'vendor/mediapipe/vision_bundle.mjs', 'vendor/mediapipe/wasm/vision_wasm_internal.js', 'vendor/mediapipe/wasm/vision_wasm_internal.wasm', 'voice.js', 'worn.js', 'yearmap.js'];
 const FONT_CACHE = 'fonts-v1';
 
 /* ---------- Notifications: shown even when the app is closed ---------- */
@@ -62,17 +64,17 @@ self.addEventListener('notificationclick', (e) => {
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
-    const c = await caches.open(VERSION);
+    const c = await caches.open(VERSION), big = await caches.open(VENDOR);
     // fetch fresh copies (skip the browser's HTTP cache), a few at a time
     const queue = [...FILES];
     await Promise.all(Array.from({ length: 4 }, async () => {
-      while (queue.length) { const u = queue.shift(); const r = await fetch(new Request(u, { cache: 'reload' })); if (!r.ok) throw new Error(u + ' ' + r.status); await c.put(u, r); }
+      while (queue.length) { const u = queue.shift(), to = u.startsWith('vendor/') ? big : c; if (to === big && await big.match(u)) continue; const r = await fetch(new Request(u, { cache: 'reload' })); if (!r.ok) throw new Error(u + ' ' + r.status); await to.put(u, r); }
     }));
     await self.skipWaiting();
   })());
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== FONT_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => ![VERSION, VENDOR, FONT_CACHE].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const req = e.request; if (req.method !== 'GET') return;

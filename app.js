@@ -12,6 +12,7 @@ import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
 import * as rem from './remind.js';
+import * as upd from './update.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
 import * as rcp from './recipes.js';
@@ -48,7 +49,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '89';
+export const APP_VERSION = '94';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -98,18 +99,11 @@ async function boot() {
   $('#btn-settings').addEventListener('click', openSettings);
   rest.init(() => { if ($('#sheet').open || document.body.classList.contains('setup')) return; if (state.tab !== 'today') go('today'); todayDone?.then(() => view.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); });
   $('#file-cap').addEventListener('change', onFilePicked);
-  if ('serviceWorker' in navigator && window.isSecureContext) {
-    const had = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
-    // a new version took over: reload once so the screen runs the new code, but never under someone's thumb.
-    // Straight away if nothing was touched yet, otherwise when the app is next put away with nothing open.
-    let fresh = false, touched = false;
-    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { touched = true; }, { once: true, capture: true });
-    const busy = () => $('#sheet').open || rec.stream || state.open || document.body.classList.contains('setup') || document.activeElement?.matches?.('input,textarea,select');
-    const update = () => { if (fresh && (!touched || (document.hidden && !busy()))) { fresh = false; location.reload(); } };
-    navigator.serviceWorker.addEventListener('controllerchange', () => { fresh = had; update(); });
-    document.addEventListener('visibilitychange', update);
-  }
+  upd.init({
+    mine: APP_VERSION,
+    busy: () => $('#sheet').open || rec.stream || training() || document.body.matches('.setup,.resting') || !!document.activeElement?.matches?.('textarea,select,input:not([type=checkbox],[type=radio],[type=range],[type=file])'),
+    leave: () => { if (state.tab === 'friends' && fr.group) history.replaceState(null, '', '#group=' + fr.group); }, // back to the same group
+  });
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type === 'pushed') { if (e.data.kind === 'chat') refreshUnread(true); else refreshInbox(true); }
     if (e.data?.type === 'open') openFromNotification(e.data.to);
@@ -202,8 +196,11 @@ async function loadSession(day) {
   if (state.session.pain == null && state.session.level == null && baseDay(day)) state.session.level = usualLevel(day);
 }
 const sessionTitle = (s) => (s.quick ? `${s.quick.title}: ${areaNames(s.quick.areas).toLowerCase()}` : PROGRAM?.days[s.day]?.title);
+// In the middle of a workout: a move was opened or a set was logged in the last 45 minutes, and it isn't finished
+let trainAt = 0;
+const training = () => Date.now() - trainAt < 45 * 60e3;
 // did: the level and number of sets each move was done at, so the next suggestion compares like with like
-const saveSession = () => { const s = state.session; if (baseDay(s.day)) for (const it of dayOf(s.day).items) if (s.log[it.id]) (s.did ??= {})[it.id] = [it.lvl || 0, it.sets]; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
+const saveSession = () => { const s = state.session; trainAt = s.pain == null ? Date.now() : 0; if (baseDay(s.day)) for (const it of dayOf(s.day).items) if (s.log[it.id]) (s.did ??= {})[it.id] = [it.lvl || 0, it.sets]; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
 
 // The app was left open overnight: show the new day (and on Monday, the open days)
 function newDay() {
@@ -296,7 +293,7 @@ async function drawToday(run, at) {
   view.querySelectorAll('[data-locked]').forEach((b) => b.addEventListener('click', () => toast(`${b.dataset.locked} is done. It opens again on ${RESET}.`)));
   view.querySelector('[data-saw]')?.addEventListener('click', (e) => { histSel = e.target.dataset.saw; histMonth = null; go('history'); });
   view.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { state.day = b.dataset.day; state.open = null; renderToday(); }));
-  view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { const at = { ex: b.dataset.id, y: b.getBoundingClientRect().top }; state.open = state.open === b.dataset.id ? null : b.dataset.id; renderToday(at); }));
+  view.querySelectorAll('.ex-head').forEach((b) => b.addEventListener('click', () => { const at = { ex: b.dataset.id, y: b.getBoundingClientRect().top }; state.open = state.open === b.dataset.id ? null : b.dataset.id; if (state.open) trainAt = Date.now(); renderToday(at); }));
   view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecorder(b.dataset.rec)));
   view.querySelectorAll('[data-addset]').forEach((b) => b.addEventListener('click', () => { const l = setLog(b.dataset.addset); l.push({ kg: l.at(-1)?.kg ?? '', reps: '', done: false }); state.setAt = null; saveSession(); renderToday(); }));
   view.querySelectorAll('[data-exnote]').forEach((t) => t.addEventListener('change', () => { (state.session.exNotes ??= {})[t.dataset.exnote] = t.value.trim(); saveSession(); }));
@@ -320,7 +317,7 @@ async function drawToday(run, at) {
 // Opens a day's first move that isn't done yet
 function startDay(k) {
   const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
-  state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  state.open = it?.id || null; trainAt = Date.now(); renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 // The workout for a date: the planned one, or the next open one on a day without a plan (people pick their own reminder days)
 const nextDay = (d) => planDay(d) || Object.keys(PROGRAM.days).find((k) => !state.locked[k]);
@@ -3403,7 +3400,7 @@ async function showResult(id) {
 function pickFile(camera) {
   const f = $('#file-cap');
   if (camera) f.setAttribute('capture', 'environment'); else f.removeAttribute('capture');
-  f.value = ''; f.click();
+  f.value = ''; trainAt = Date.now(); f.click(); // the camera app covers this one: don't refresh behind it
 }
 async function onFilePicked(e) {
   const file = e.target.files?.[0]; if (!file) return;
