@@ -6,7 +6,7 @@ const D = 'Dumbbell or kettlebell', B = 'Resistance band', W = 'Bodyweight', bot
 const OK = { dumbbells: [D, W], bands: [B, W], [both]: [D, B, W], bodyweight: [W] };
 const base = { age: 35, sex: 'female', height: 168, weight: 80, conditions: false };
 let n = 0;
-for (const place of Object.keys(OK)) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60]) for (const exp of ['new', 'regular'])
+for (const place of Object.keys(OK)) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60]) for (const exp of ['new', 'steady', 'regular'])
   for (const injuries of [[], ['back'], ['knee'], ['shoulder'], ['back', 'knee', 'shoulder']]) for (const focus of [[], ['arms'], ['back', 'glutes'], ['shoulders', 'core']]) for (let block = 0; block < 6; block++) {
     const plan = buildPlan({ ...base, place, days, minutes, exp, injuries, focus }, { block }), tag = [place, days, minutes, exp, injuries, focus, block].join(' '), used = new Set(); n++;
     for (const [k, d] of Object.entries(plan.days)) {
