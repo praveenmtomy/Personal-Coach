@@ -37,7 +37,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '73';
+export const APP_VERSION = '74';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -137,7 +137,7 @@ function go(tab) {
   if (tab === 'videos') { lib.mode = 'vid'; tab = 'library'; }
   if (tab === 'me') tab = state.meTab || 'history';
   if (!['today', 'history', 'progress', 'friends', 'library', 'gear'].includes(tab)) tab = 'today';
-  state.tab = tab;
+  state.tab = tab; view.classList.remove('wn-busy');
   // three tabs: Today, Together (groups) and Me (History, Progress, Exercises and Gear behind small switches)
   const me = ME_TABS.some(([k]) => k === tab);
   if (me) state.meTab = tab;
@@ -186,13 +186,13 @@ function newDay() {
 // Redraws Home. at.ex = the exercise that was tapped and at.y = where it was on screen, so it stays under the thumb.
 // at.keep = a redraw nobody asked for (news from a group): what is being read stays where it is.
 let todayRun = 0, todayDone = null;
-function renderToday(at = {}) { todayDone = drawToday(++todayRun, at); return todayDone; }
+function renderToday(at = {}) { if (at.keep && view.classList.contains('wn-busy')) return todayDone; todayDone = drawToday(++todayRun, at); return todayDone; }
 function paintToday(html, at) {
   const rows = ['.day-pick', '.quick-row'].map((q) => [q, view.querySelector(q)?.scrollLeft]), pics = {};
   // pictures that are already loaded are used again, so they don't blink
   view.querySelectorAll('.ex-thumb img, .demo img').forEach((i) => { if (i.complete && i.naturalWidth) (pics[i.getAttribute('src')] ??= []).push(i); });
   if (at.keep && scrollY > 0) { const h = $('.top').offsetHeight, b = [...view.querySelectorAll('.ex-head')].find((x) => x.getBoundingClientRect().bottom > h); if (b) at = { ex: b.dataset.id, y: b.getBoundingClientRect().top }; }
-  view.innerHTML = html;
+  view.innerHTML = html; view.classList.remove('wn-busy');
   view.querySelectorAll('.ex-thumb img, .demo img').forEach((i) => { const was = pics[i.getAttribute('src')]?.shift(); if (was) i.replaceWith(was); });
   for (const [q, x] of rows) if (x && view.querySelector(q)) view.querySelector(q).scrollLeft = x;
   const row = view.querySelector('.day-pick'), on = row?.querySelector('.chip.on');
@@ -241,7 +241,7 @@ async function drawToday(run, at) {
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
-  askWornToday();
+  wornDraw = askWornToday();
   view.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => ptSheet()));
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   $('#mkplan')?.addEventListener('click', () => renderSetup(true));
@@ -1047,22 +1047,34 @@ function wornSheet(old, save) {
   askWorn($('#wornq'), { old: old?.items ? old : { none: true }, last: state.settings.wornLast, save: async (w) => { await save(w); await rememberWorn(w); }, onUnit: setUnitTo, done: () => { closeSheet(true); toast('Weights updated'); go(state.tab); return ''; } });
 }
 // the daily question; activity = what the calories are worked out from
-function wornAsk(root, activity, save, title) {
+function wornAsk(root, activity, save, title, after, date = ymd()) {
   if (!root || state.settings.wornAsk === false) return;
   askWorn(root, { title, last: state.settings.wornLast, save: async (w) => { await save(w); await rememberWorn(w); }, onUnit: setUnitTo,
     never: async () => { state.settings = { ...state.settings, wornAsk: false }; await db.put('kv', state.settings, 'settings'); },
-    done: async (w) => w.items ? `<div class="note wn-done"><p>✓ ${esc(wornText(w))}</p>${calHtml({ ...activity, bodyKg: await weightOn(ymd()), worn: w })}</div>` : '' });
+    done: async (w) => { if (after) setTimeout(() => after(w)); return w.items ? `<div class="note wn-done"><p>✓ ${esc(wornText(w))}</p>${calHtml({ ...activity, bodyKg: await weightOn(date), worn: w })}</div>${after ? '<button class="btn primary wide" id="wn-ok">Done</button>' : ''}` : ''; } });
 }
 // Home asks about the last thing logged today, until it is answered
 const WORN_FOR = ['Walk', 'Run', 'Pilates', 'Yoga', 'Dance', 'My workout', 'Bootcamp or class'];
+const wornDue = (e) => !!e && !e.worn && WORN_FOR.includes(e.what) && state.settings.wornAsk !== false;
+function askWornFor(root, date, i, e, after) {
+  const name = e.what === 'My workout' ? 'workout' : e.what === 'Bootcamp or class' ? 'class' : e.what.toLowerCase();
+  wornAsk(root, e, async (w) => {
+    const now = await db.get('kv', dayKey(date)); if (now?.extra?.[i]?.what !== e.what) throw new Error('Changed'); // removed meanwhile
+    now.extra[i].worn = w; await db.put('kv', now, dayKey(date));
+  }, { run: 'Did you wear weights on your run?', walk: 'Did you wear weights on your walk?' }[name] || `Did you wear weights for your ${name}?`, after, date);
+}
+let wornDraw = null;
 async function askWornToday() {
   const rec = await db.get('kv', dayKey(ymd())).catch(() => null), e = rec?.extra?.at(-1);
-  if (!e || e.worn || !WORN_FOR.includes(e.what)) return;
-  const i = rec.extra.length - 1, name = e.what === 'My workout' ? 'workout' : e.what === 'Bootcamp or class' ? 'class' : e.what.toLowerCase();
-  wornAsk($('#worn-home'), e, async (w) => {
-    const now = await db.get('kv', dayKey(ymd())); if (now?.extra?.[i]?.what !== e.what) throw new Error('Changed'); // removed meanwhile
-    now.extra[i].worn = w; await db.put('kv', now, dayKey(ymd()));
-  }, { run: 'Did you wear weights on your run?', walk: 'Did you wear weights on your walk?' }[name] || `Did you wear weights for your ${name}?`);
+  if (wornDue(e)) askWornFor($('#worn-home'), ymd(), rec.extra.length - 1, e);
+}
+// right after saving the details, in the same sheet, so nobody has to go and look for it. False when there is nothing to ask.
+async function wornNext(date, i, then = () => go(state.tab)) {
+  const e = (await db.get('kv', dayKey(date)).catch(() => null))?.extra?.[i]; if (!wornDue(e)) return false;
+  sheet(`<div class="sheet-head"><h2>✓ ${e.what === 'My workout' ? 'Workout' : esc(e.what)} saved</h2><button class="btn small" data-close>Close</button></div><div id="wornq"></div>`, then);
+  askWornFor($('#wornq'), date, i, e, (w) => { if (!w.items) closeSheet(); });
+  $('#wornq').addEventListener('click', (ev) => { if (ev.target.id === 'wn-ok') closeSheet(); });
+  return true;
 }
 
 /* ---------- Apple Watch via an iPhone Shortcut ---------- */
@@ -1244,7 +1256,8 @@ async function quickLog(i, short) {
   await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
   const idx = rec.extra.length - 1;
   toast(`${e} ${what} logged · ${mins} min`, [['Add details', () => activitySheet(d, idx)], ['Undo', async () => { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); renderToday(); } }]]);
-  badgeCheckQuiet(); renderToday();
+  badgeCheckQuiet(); await renderToday(); await wornDraw;
+  $('#worn-home .wn-ask')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 // what people usually want to write down, as taps
 const NOTE = {
@@ -1270,8 +1283,10 @@ async function activitySheet(date, at, what) {
   $('#acts').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, rec = await load(), item = { ...old, what, mins: num(f.mins.value) || 30, note: f.note.value.trim() };
     rec.extra = [...(rec.extra || [])]; if (old) rec.extra[at] = item; else rec.extra.push(item);
-    await db.put('kv', rec, dayKey(date)); sync.day(rec); closeSheet(true); fun.buzz();
-    if (!old) badgeCheckQuiet(); toast(old ? 'Saved' : `${what} logged`); go(state.tab);
+    await db.put('kv', rec, dayKey(date)); sync.day(rec); fun.buzz();
+    if (!old) badgeCheckQuiet();
+    if (await wornNext(date, old ? at : rec.extra.length - 1)) return;
+    closeSheet(true); toast(old ? 'Saved' : `${what} logged`); go(state.tab);
   });
 }
 let toastT = 0;
@@ -1649,7 +1664,9 @@ async function ptSheet(date = ymd(), at = null) {
     fun.buzz(); fun.confetti();
     if (f.own?.checked) await setOwnCoach(true, true);
     badgeCheckQuiet(); if (state.tab === 'today') renderToday();
-    if (sync.enabled() && (await myGroups()).length) ptShareSheet(item); else { closeSheet(true); toast('Workout logged 💪'); }
+    const share = sync.enabled() && (await myGroups()).length > 0;
+    if (await wornNext(date, rec.extra.length - 1, () => { if (state.tab === 'today') renderToday(); if (share) ptShareSheet(item); })) return;
+    if (share) ptShareSheet(item); else { closeSheet(true); toast('Workout logged 💪'); }
   });
 }
 async function ptShareSheet(item) {
@@ -3407,7 +3424,7 @@ function openSettings() {
 let onSheetClose = null;
 function sheet(html, onClose) {
   const d = $('#sheet'), box = $('#sheet-body'), name = () => box.querySelector('h2')?.textContent, was = d.open ? name() : null;
-  box.innerHTML = html; onSheetClose = onClose || null;
+  box.innerHTML = html; box.classList.remove('wn-busy'); onSheetClose = onClose || null;
   if (name() !== was) box.scrollTop = 0; // a new sheet starts at its top; the same one redrawn stays where it was
   d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
   if (!d.open) { d.showModal(); box.focus({ preventScroll: true }); } // not the Close button: iPhone draws a ring around it
