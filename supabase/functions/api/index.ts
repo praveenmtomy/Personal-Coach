@@ -1,5 +1,6 @@
 // FitBurrow's cloud server. Takes the same requests as the Google Sheet script, so the app only needs another address.
 import { handleGet, handlePost, handleTimer } from './core.js';
+import { backup, restore } from './backup.js';
 import { newKeys, sendAll } from './push.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -14,6 +15,12 @@ async function rpc(name: string, args: unknown = {}) {
   return t ? JSON.parse(t) : null;
 }
 const db = { load: (p: unknown) => rpc('fb_load', { p }), save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats'), users: () => rpc('fb_users') };
+// The private bucket for the nightly copies
+const files = {
+  async put(name: string, b: Uint8Array) { const r = await fetch(`${URL_}/storage/v1/object/backups/${name}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' }, body: b }); if (!r.ok) throw new Error(`put ${name}: ${r.status} ${(await r.text()).slice(0, 200)}`); await r.body?.cancel(); },
+  async get(name: string) { const r = await fetch(`${URL_}/storage/v1/object/authenticated/backups/${name}`, { headers: auth, cache: 'no-store' }); if (!r.ok) throw new Error(`get ${name}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); },
+  async del(names: string[]) { const r = await fetch(`${URL_}/storage/v1/object/backups`, { method: 'DELETE', headers: auth, body: JSON.stringify({ prefixes: names }) }); if (!r.ok) throw new Error('del: ' + r.status); await r.body?.cancel(); },
+};
 let secrets: Record<string, string> | null = null;
 async function getSecrets() {
   if (secrets) return secrets;
@@ -45,6 +52,14 @@ Deno.serve(async (req: Request) => {
     if (url.pathname.endsWith('/timer')) {
       if (!s.TIMER || !same(req.headers.get('x-timer') || '', s.TIMER)) return json({ ok: false, error: 'Not allowed' }, 403);
       const out = await handleTimer(url.searchParams.get('all') === '1', { db, secrets: s }); await after(out, null, s); return json({ ...out.res, sent: out.push.length });
+    }
+    if (url.pathname.endsWith('/backup')) {
+      if (!s.TIMER || !same(req.headers.get('x-timer') || '', s.TIMER)) return json({ ok: false, error: 'Not allowed' }, 403);
+      const out = await backup({ rpc, files }); console.log('backup', JSON.stringify(out)); return json(out);
+    }
+    if (url.pathname.endsWith('/restore')) { // same one-hour key as the import
+      if (!same(req.headers.get('x-import') || '', String(await rpc('fb_import_key') || '-'.repeat(40)))) return json({ ok: false, error: 'Not allowed' }, 403);
+      const out = await restore({ rpc, files, day: url.searchParams.get('day') || '' }); console.log('restore', JSON.stringify(out)); return json(out);
     }
     if (url.pathname.endsWith('/import')) { // copying the Google Sheet across. Only while it is opened for an hour, with a one-time key (see tools/cloud/copy-to-cloud.gs)
       if (!same(req.headers.get('x-import') || url.searchParams.get('key') || '', String(await rpc('fb_import_key') || '-'.repeat(40)))) return json({ ok: false, error: 'Not allowed' }, 403);

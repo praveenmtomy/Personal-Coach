@@ -1,6 +1,7 @@
 // Sign-in with a name and a 6-digit PIN. The PIN never leaves the phone: only a slow hash of it does.
 // Full backups (no videos) are stored in the Sheet through the Sheet script.
 import { SYNC_URL } from './config.js';
+import { send as ask } from './net.js';
 import * as db from './db.js';
 
 export const enabled = () => !!SYNC_URL;
@@ -14,7 +15,7 @@ export async function hashPin(user, pin) {
 }
 async function call(body) {
   if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
-  const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  const r = await ask('', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Something went wrong');
   return j;

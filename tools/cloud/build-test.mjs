@@ -7,11 +7,13 @@ if (!process.argv[2] || (fs.existsSync(out) && fs.readdirSync(out).length)) thro
 const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter((f) => !/^(native|tools|supabase|backend|vendor|\.github)\/|^\.|^README/.test(f));
 for (const f of files) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.copyFileSync(path.join(root, f), path.join(out, f)); }
 const edit = (f, ...subs) => { const p = path.join(out, f); let t = fs.readFileSync(p, 'utf8'); for (const [a, b] of subs) { if (t.split(a).length < 2) throw new Error(`${f}: "${a}" not found`); t = t.replaceAll(a, b); } fs.writeFileSync(p, t); };
-fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cloud/build-test.mjs\nexport const SYNC_URL = 'https://${HOST}/functions/v1/api';\nexport const LIVE = { url: 'wss://${HOST}/realtime/v1/websocket', key: '${KEY}' };\n`);
+fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cloud/build-test.mjs\nexport const SYNC_URL = 'https://${HOST}/functions/v1/api';\nexport const LIVE = { url: 'wss://${HOST}/realtime/v1/websocket', key: '${KEY}' };\nexport const BACKUP_URL = location.origin + '/api';\n`);
+// the second address, for where supabase.co is blocked: Netlify passes /api on to the same server
+fs.writeFileSync(path.join(out, '_redirects'), `/api https://${HOST}/functions/v1/api 200!\n`);
 // a different name for what is kept on the phone too, in case it is ever hosted next to the live app
 const dbName = fs.readFileSync(path.join(root, 'db.js'), 'utf8').match(/DB = '([^']+)'/)[1]; edit('db.js', [`DB = '${dbName}'`, `DB = '${dbName}-test'`]);
 const list = [...files].filter((f) => f !== 'sw.js').sort();
-edit('sw.js', [`indexedDB.open('${dbName}')`, `indexedDB.open('${dbName}-test')`]); { const p = path.join(out, 'sw.js'); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/const FILES = \[[^\]]*\];/, `const FILES = ${JSON.stringify(['./', ...list])};`)); }
+edit('sw.js', [`indexedDB.open('${dbName}')`, `indexedDB.open('${dbName}-test')`]); edit('sw.js', ['if (u.origin !== location.origin) return;', "if (u.origin !== location.origin || u.pathname === '/api') return; // never keep the server's answers"]); { const p = path.join(out, 'sw.js'); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/const FILES = \[[^\]]*\];/, `const FILES = ${JSON.stringify(['./', ...list])};`)); }
 edit('app.js', ['async function renameNote() {\n', "async function renameNote() {\n  return ''; // test version: never ask anyone to remove their app\n"], ['praveenmtomy.github.io/Personal-Coach', 'this page']);
 fs.writeFileSync(path.join(out, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
 edit('manifest.webmanifest', ['"name": "FitBurrow"', '"name": "FitBurrow TEST"'], ['"short_name": "FitBurrow"', '"short_name": "Burrow TEST"']);

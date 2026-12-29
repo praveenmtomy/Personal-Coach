@@ -7,13 +7,13 @@ const root = new URL('../../', import.meta.url).pathname, types = { js: 'text/ja
 const tell = (g) => hub.forEach((s) => { if (s.joined.has(live(g))) s.ws.send(JSON.stringify({ topic: 'realtime:' + live(g), event: 'broadcast', payload: { type: 'broadcast', event: 'chat', payload: {} }, ref: null })); });
 const server = http.createServer(async (q, r) => {
   const u = new URL(q.url, 'http://x'); try {
-    if (u.pathname === '/api') {
+    if (u.pathname === '/api' || u.pathname === '/api2') {
       if (q.method === 'GET') return r.end(JSON.stringify(await handleGet(Object.fromEntries(u.searchParams), opts)));
       let t = ''; for await (const c of q) t += c; const b = JSON.parse(t), o = await handlePost(b, opts), s = o.res; calls.push(b.action || 'records');
       if (s.ok && ['group_board', 'chat_list'].includes(b.action)) s.live = live(b.group); if (s.ok && b.action === 'chat_unread') s.live = Object.fromEntries(o.seen.tables.group_members.filter((m) => m.person_id === b.person_id && m.active === 'yes').map((m) => [m.group_id, live(m.group_id)]));
       r.end(JSON.stringify(s)); if (o.changed.some((c) => c.t === 'chat')) tell(b.group); return;
     }
-    if (u.pathname === '/config.js') { r.setHeader('content-type', types.js); return r.end(`export const SYNC_URL = location.origin + '/api'; export const LIVE = { url: 'ws://' + location.host + '/live', key: 'k' };`); }
+    if (u.pathname === '/config.js') { r.setHeader('content-type', types.js); return r.end(`export const SYNC_URL = location.origin + '/api'; export const LIVE = { url: 'ws://' + location.host + '/live', key: 'k' }; export const BACKUP_URL = location.origin + '/api2';`); }
     const f = path.join(root, path.normalize(u.pathname === '/' ? 'index.html' : u.pathname)); r.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream'); r.end(fs.readFileSync(f));
   } catch (e) { r.statusCode = 404; r.end(String(e.message)); }
 }).listen(0); const U = `http://localhost:${server.address().port}/`;
@@ -49,4 +49,15 @@ for (const p of [maya, jon]) { await p.reload(); await p.waitForTimeout(1200); a
 if (process.env.SHOT) await maya.screenshot({ path: process.env.SHOT.replace('.png', '-owner.png') }); await maya.click('[data-ow=down]'); await maya.waitForSelector('text=No reports are waiting');
 // a new phone signs in and gets everything back
 const phone = await person('x'); const back = await phone.evaluate(async () => { const a = await import('./account.js'), db = await import('./db.js'); await a.signin('maya', '123456'); return [(await db.get('kv', 'profile')).name, (await (await import('./sync.js')).groupMine()).groups.length]; }).catch((e) => String(e)); assert(Array.isArray(back) && back[0] === 'Maya', JSON.stringify(back));
+// the first address is blocked for Jon: by itself over to the second one, nothing sent twice, and back when it answers again
+{ const n = async (p, t) => p.locator('#ch-list >> text=' + t).count(), route = () => jon.evaluate(() => localStorage.getItem('route')), seen = [], count = (q) => seen.push(new URL(q.url()).pathname); jon.on('request', count);
+  await jon.goto(U + '#today'); await jon.reload(); await jon.waitForTimeout(800); assert.equal(await route(), null);
+  const post = (t) => jon.evaluate(async ([c, t]) => { const s = await import('./sync.js'), t0 = Date.now(); try { await s.chatSend(c, t); } catch (e) { return e.message; } return Date.now() - t0; }, [code, t]), have = async (t) => (await maya.evaluate(async (c) => (await (await import('./sync.js')).chatList(c)).map((m) => m.text), code)).filter((x) => x === t).length;
+  await jon.route(/\/api(\?|$)/, (r) => r.abort()); assert(await post('Blocked one') < 4000); assert.equal(await have('Blocked one'), 1); assert.equal(await route(), '2');
+  seen.length = 0; await post('Blocked two'); assert.equal(await have('Blocked two'), 1); assert(seen.includes('/api2'));
+  await jon.unroute(/\/api(\?|$)/); await jon.reload(); await jon.waitForTimeout(1500); assert.equal(await route(), null, 'did not go back');
+  await jon.route(/\/api(\?|$)/, () => {}); const hung = await post('Hanging'); assert(hung > 6000 && hung < 14000, 'hang ' + hung); assert.equal(await have('Hanging'), 1); // an address that never answers
+  await jon.unroute(/\/api(\?|$)/); await jon.evaluate(() => localStorage.removeItem('route'));
+  await jon.route(/\/api(\?|$)/, async (r) => { if (r.request().method() === 'POST') await new Promise((d) => setTimeout(d, 8000)); await r.continue(); }); await post('Slow line'); assert.equal(await have('Slow line'), 1, 'sent twice'); assert.equal(await route(), null); // slow, not blocked
+  await jon.unroute(/\/api(\?|$)/); await jon.route(/\/api2?(\?|$)/, (r) => r.abort()); assert.equal(typeof await post('Nothing works'), 'string'); assert.equal(await route(), null); console.log('second address OK, switching from a dead address took', hung, 'ms'); }
 assert.deepEqual(bad, []); console.log('cloud flow OK: a message reaches the other phone in', times.join(', '), 'ms here; polls in 9 s:', idle); await b.close(); server.close(); await sql.end();

@@ -1,6 +1,7 @@
 // Optional backup to the coach's Google Sheet. Only runs when SYNC_URL is set and the person agreed.
 // Works offline-first: changes wait in a queue on the phone and go out when there's signal.
 import { SYNC_URL } from './config.js';
+import { send as ask } from './net.js';
 import * as db from './db.js';
 import { EXERCISES, needsDoctor, goalKinds } from './plan.js';
 
@@ -38,7 +39,7 @@ async function send() {
   const keys = Object.keys(q).slice(0, 40); if (!keys.length) return;
   try {
     // text/plain + no-cors: Google Apps Script accepts it without a CORS preflight
-    await fetch(SYNC_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    await ask('', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
     const now = (await db.get('kv', 'syncq').catch(() => null)) || {};
     for (const k of keys) if (now[k]?.at === q[k].at) delete now[k];
     await db.put('kv', now, 'syncq');
@@ -88,7 +89,7 @@ export async function activeDay(date, workout, activity, setActivity = false) {
 }
 export const myId = () => device;
 export async function board() {
-  const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=board', { cache: 'no-store' });
+  const r = await ask('?action=board', { cache: 'no-store' });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'board');
   await db.put('kv', { at: Date.now(), ...j }, 'board'); return j;
 }
@@ -98,11 +99,11 @@ export async function stats() {
   const c = await db.get('kv', 'stats').catch(() => null);
   if (c?.people && Date.now() - c.at < 3600e3) return c;
   if (!enabled() || !navigator.onLine) return c;
-  try { const j = await (await fetch(SYNC_URL + '?action=stats')).json(); if (j.ok) { const v = { at: Date.now(), people: j.people, active7: j.active7, groups: j.groups }; await db.put('kv', v, 'stats'); return v; } } catch { /* offline */ }
+  try { const j = await (await ask('?action=stats')).json(); if (j.ok) { const v = { at: Date.now(), people: j.people, active7: j.active7, groups: j.groups }; await db.put('kv', v, 'stats'); return v; } } catch { /* offline */ }
   return c;
 }
 export async function health() {
-  const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
+  const r = await ask('?action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'health');
   await db.put('kv', { at: Date.now(), days: j.days }, 'health'); return j.days;
 }
@@ -111,7 +112,7 @@ export const syncUrl = () => SYNC_URL;
 // Private groups. Each group has a secret invite code; people only ever see the groups they joined.
 async function gcall(action, extra = {}) {
   if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
-  const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
+  const r = await ask('', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Something went wrong');
   return j;
@@ -159,7 +160,7 @@ export const pushOn = (sub, tz, quiet, hello, msgs) => gcall('webpush_on', { sub
 export async function pushInfo() {
   if (!enabled() || !navigator.onLine || (await db.get('kv', 'remindOk').catch(() => null))) return;
   if (Date.now() - ((await db.get('kv', 'remindAt').catch(() => null)) || 0) < 6 * 36e5) return;
-  const j = await (await fetch(SYNC_URL + '?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
+  const j = await (await ask('?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
   if (j.push_key && j.remind) { await db.put('kv', j.push_key, 'pushKey'); await db.put('kv', true, 'remindOk'); }
 }
 export const remindSet = (r) => gcall('remind_set', r);
