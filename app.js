@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '97';
+export const APP_VERSION = '99';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1695,6 +1695,25 @@ function bindHow(s, draw, errEl) {
   $('#sheet-body [data-howoff]')?.addEventListener('click', () => { s.howImg = ''; draw(); });
 }
 const howParts = () => ({ esc, mic: voice.micBtn() });
+// A shared photo also goes into the chat of each group it was shared with. kv 'photoChat' remembers which message is
+// which photo ({ photo: { group: message } }), so deleting the photo deletes it from the chats too.
+const photoLinks = async () => (await db.get('kv', 'photoChat').catch(() => null)) || {};
+let toChats = Promise.resolve(); // one photo after another; deleting waits for it
+const photoToChats = (photo, groups, img, text, quiet) => (toChats = toChats.then(async () => {
+  const done = {}, missed = []; let why = '';
+  await Promise.all(groups.map((g) => sync.chatSend(g, text, img).then((j) => { done[g] = j.key; }, (er) => { missed.push(g); why = er.message; })));
+  const all = await photoLinks(); all[photo] = { ...all[photo], ...done };
+  await db.put('kv', Object.fromEntries(Object.entries(all).slice(-40)), 'photoChat').catch(() => {}); // photos only live a few days
+  if (missed.length) {
+    const tags = await groupTags(), names = (await myGroups()).filter((g) => missed.includes(g.id)).map((g) => tags[g.id] || g.name).join(', ');
+    toast(`Your photo is in What's new, but not in the chat${names ? ' of ' + names : ''}: ${why}`, [['Try again', () => photoToChats(photo, missed, img, text)]]);
+  } else if (!quiet) toast('📸 Your photo is in the chat and in What\'s new.');
+}).catch(() => {}));
+async function photoGone(photo) {
+  await toChats; const all = await photoLinks(), l = all[photo]; if (!l) return;
+  for (const [g, key] of Object.entries(l)) { await sync.chatDelete(g, key).catch((er) => { if (!/only delete your own/.test(er.message)) throw er; }); delete l[g]; await db.put('kv', all, 'photoChat'); } // "only your own" = already gone
+  delete all[photo]; await db.put('kv', all, 'photoChat');
+}
 async function photoSheet(only, start = {}) {
   const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = start.img || '', cap = start.cap || '', shown = false, sent = false, picked = start.picked || groups.map((g) => g.id).filter((id) => !only || id === only);
   const keep = () => { const f = $('#phf'); if (!f) return; cap = f.cap?.value ?? cap; if (f.dish) s.dish = f.dish.value; if (f.how) s.how = f.how.value; picked = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value); };
@@ -1711,7 +1730,7 @@ async function photoSheet(only, start = {}) {
       <label class="check"><input type="checkbox" id="ph-save" ${s.save ? 'checked' : ''}> <span><b>📖 Save it in Our recipes too</b></span></label>${s.save ? rcp.howHtml(s, howParts()) : ''}`
     : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
       <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
-      <p class="kv small">Only the groups you tick see it, inside the app. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
+      <p class="kv small">Only the groups you tick see it, in their chat and in What's new. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
       <div class="q-go"><p class="err" id="ph-err" role="alert"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></div></form>`);
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
     $('#sheet-body').querySelectorAll('[data-meal]').forEach((x) => x.addEventListener('click', () => { keep(); s.meal = !!x.dataset.meal; draw(); }));
@@ -1730,6 +1749,7 @@ async function photoSheet(only, start = {}) {
       try {
         const extra = s.meal ? { meal: true, ...(s.save ? { recipe: { title: dish, how: s.how.trim(), how_image: s.howImg, thumb: await thumbOf(img) } } : {}) } : {};
         const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti();
+        photoToChats(res.photo, picked, img, s.meal ? `🍲 ${dish || 'My meal'}` : cap.trim(), !!extra.recipe);
         if (extra.recipe) toast(res.full ? 'Posted. Our recipes is full, so it wasn\'t saved there.' : '📖 Posted, and saved in Our recipes.');
         if (state.tab === 'friends') renderFriends();
       } catch (er) { sent = false; if (!btn.isConnected || !$('#sheet').open) return lost(); bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
@@ -2093,7 +2113,7 @@ async function chatSheet(g, onDone) {
     }));
     list.querySelectorAll('[data-cdel]').forEach((x) => x.addEventListener('click', async () => {
       const k = x.dataset.cdel; msgs = msgs.filter((m) => m.key !== k); paint();
-      try { await sync.chatDelete(g.id, k); } catch (er) { err = er.message; refresh(); }
+      try { await sync.chatDelete(g.id, k); if (Object.values(await photoLinks()).some((l) => l[g.id] === k)) { err = 'Deleted from this chat. To remove it everywhere, open it in What\'s new and tap Delete photo.'; paint(); } } catch (er) { err = er.message; refresh(); }
     }));
   };
   const refresh = async () => {
@@ -2252,7 +2272,11 @@ async function viewPhoto(key, mine, caption, name, group) {
       if (!caption) return nameMeal(g);
       saveMeal(g, caption, e.target);
     });
-    $('#ph-del')?.addEventListener('click', async () => { try { await sync.photoDelete(key); closeSheet(); } catch (er) { toast(er.message); } });
+    $('#ph-del')?.addEventListener('click', async (e) => {
+      const b = e.target; b.disabled = true; b.textContent = 'Deleting…';
+      // the chats first: if that fails, the photo is still here to try again
+      try { await photoGone(key); await sync.photoDelete(key); closeSheet(); toast('Photo deleted.'); } catch (er) { if (b.isConnected) { b.disabled = false; b.textContent = `Didn't work, try again (${er.message})`; } }
+    });
   };
   async function saveMeal(g, title, btn) {
     const was = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
@@ -3997,7 +4021,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
