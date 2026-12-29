@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds } from './plan.js';
+import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds, gearOf, tapPlace } from './plan.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
@@ -37,7 +37,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '75';
+export const APP_VERSION = '77';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -52,7 +52,9 @@ const noPlan = () => !!state.profile?.lite;
 const NO_PLAN = { name: 'No plan yet', days: {}, schedule: {}, targets: null };
 const ownCoach = () => !!state.settings?.ownCoach || noPlan();
 const homeToday = () => state.settings?.homeDay === ymd() && !['bodyweight', 'bands'].includes(state.profile?.place) && state.profile?.exp !== 'starting';
-const makePlan = (p) => p.lite ? NO_PLAN : buildPlan(homeToday() ? { ...p, place: 'bodyweight' } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
+// What gym people have at home is remembered; people who train at home use this switch for a day without their gear
+const homePlace = () => (state.profile?.place === 'gym' && state.settings?.homeGear) || 'bodyweight';
+const makePlan = (p) => p.lite ? NO_PLAN : buildPlan(homeToday() ? { ...p, place: homePlace() } : p, { block: blockInfo().block, week: blockInfo().weeks || 0 });
 function blockChanges(from, to) {
   const out = [];
   for (const k of Object.keys(to.days)) to.days[k].items.forEach((it, i) => { const was = from.days[k]?.items[i]?.id; if (was && was !== it.id) out.push([k, was, it.id]); });
@@ -232,7 +234,7 @@ async function drawToday(run, at) {
   } else if (doneToday() || Object.keys(PROGRAM.days).every((k) => state.locked[k])) body = lockedHtml();
   else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
-    : `<button class="home-t ${homeToday() ? 'on' : ''}" id="home-t" aria-pressed="${homeToday()}"><span>🏠</span><span><b>${homeToday() ? 'Home workout today' : 'Training at home today?'}</b><small>${homeToday() ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to no-equipment moves.'}</small></span></button>`;
+    : homeSwitchHtml();
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
@@ -252,6 +254,10 @@ async function drawToday(run, at) {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
   });
+  view.querySelectorAll('.home-g [data-gear]').forEach((b) => b.addEventListener('click', async () => {
+    state.settings = { ...state.settings, homeGear: tapPlace(homePlace(), b.dataset.gear) }; await db.put('kv', state.settings, 'settings');
+    PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
+  }));
   view.querySelectorAll('[data-swap]').forEach((b) => b.addEventListener('click', () => swapSheet(planItem(b.dataset.swap))));
   $('#hero-go')?.addEventListener('click', () => {
     const k = $('#hero-go').dataset.go; const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
@@ -478,17 +484,17 @@ function quickHtml(q) {
 }
 function quickSheet() {
   const q = state.quickDone ? null : state.quick, p = state.profile, picked = new Set(q?.areas || []);
-  let mins = (q?.mins > 10 && q.mins) || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? 'bodyweight' : p.place);
+  let mins = (q?.mins > 10 && q.mins) || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? homePlace() : p.place) || 'gym';
   sheet(`<div class="sheet-head"><h2>Pick your areas</h2><button class="btn small" data-close>Close</button></div>
     <div id="bmp" class="q-pick"></div>
     <p class="lbl">How long?</p><div class="q-mins">${[30, 45, 60].map((m) => `<button type="button" data-qm="${m}"><b>${m === 60 ? '1' : m}</b>${m === 60 ? 'hour' : 'min'}</button>`).join('')}</div>
-    <p class="lbl">What do you have today?</p><div class="q-place bm-chips">${QUICK_PLACE.map(([k, l]) => `<button type="button" class="chip" data-qp="${k}">${l}</button>`).join('')}</div>
+    <p class="lbl">What do you have today? <small>pick all you have</small></p><div class="q-place bm-chips">${QUICK_PLACE.map(([k, l]) => `<button type="button" class="chip" data-qp="${k}">${l}</button>`).join('')}</div>
     <div class="q-go"><button class="btn primary wide big" id="q-build"></button></div>`);
   const mark = (sel, key, v) => document.querySelectorAll(sel).forEach((b) => { const on = b.dataset[key] === String(v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  const paint = () => { mark('[data-qm]', 'qm', mins); mark('[data-qp]', 'qp', place); const b = $('#q-build'); b.disabled = !picked.size; b.textContent = picked.size ? 'Build my workout' : 'Pick an area first'; };
+  const paint = () => { mark('[data-qm]', 'qm', mins); document.querySelectorAll('[data-qp]').forEach((b) => { const on = placeOn(place, b.dataset.qp); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); const b = $('#q-build'); b.disabled = !picked.size; b.textContent = picked.size ? 'Build my workout' : 'Pick an area first'; };
   bindPicker($('#bmp'), picked, paint);
   document.querySelectorAll('[data-qm]').forEach((b) => b.addEventListener('click', () => { mins = +b.dataset.qm; paint(); }));
-  document.querySelectorAll('[data-qp]').forEach((b) => b.addEventListener('click', () => { place = b.dataset.qp; paint(); }));
+  document.querySelectorAll('[data-qp]').forEach((b) => b.addEventListener('click', () => { place = tapPlace(place, b.dataset.qp); paint(); }));
   $('#q-build').addEventListener('click', async () => {
     $('#q-build').disabled = true; await makeQuick({ areas: [...picked], mins, place, seed: q?.seed || new Date().getDate() }); closeSheet(true);
     $('#q-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3157,13 +3163,35 @@ const STEPS = [
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
     { k: 'days', label: 'Days a week', type: 'pick', req: true, opts: [[2, '2'], [3, '3'], [4, '4'], [5, '5']] },
     { k: 'minutes', label: 'Minutes per session', type: 'pick', req: true, opts: [[30, '30'], [45, '45'], [60, '60']] },
-    { k: 'place', label: 'Where you train', type: 'pick', req: true, opts: [['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']] },
+    { k: 'place', label: 'Where you train', type: 'place', req: true },
   ] },
   { title: 'Health and safety', sub: 'So the plan goes easy where it needs to.', fields: [
     { k: 'injuries', label: 'Any pain or injury in these areas? Tick all that apply.', type: 'multi', opts: [['back', 'Lower back'], ['knee', 'Knees'], ['shoulder', 'Shoulders']] },
     { k: 'conditions', label: 'Do you have a heart condition, high blood pressure, diabetes, are pregnant, or take regular medication?', type: 'pick', req: true, opts: [[false, 'No'], [true, 'Yes']] },
   ] },
 ];
+/* Gym or home; at home, any mix of gear. 'home' on its own means they haven't said what they have yet. */
+const HOME_OPTS = [['dumbbells', 'Dumbbells'], ['bands', 'Resistance bands'], ['bodyweight', 'Nothing']];
+const placeOn = (place, v) => place === v || gearOf(place).includes(v);
+const gearChips = (place) => HOME_OPTS.map(([k, l]) => `<button type="button" class="chip ${placeOn(place, k) ? 'on' : ''}" data-gear="${k}" aria-pressed="${placeOn(place, k)}">${l}</button>`).join('');
+function placeHtml(place) {
+  const home = !!place && place !== 'gym', chip = (k, l, on) => `<button type="button" class="chip ${on ? 'on' : ''}" data-where="${k}" aria-pressed="${on}">${l}</button>`;
+  return `<fieldset class="pick"><legend>Where do you train?</legend><div class="row">${chip('gym', 'Gym', place === 'gym')}${chip('home', 'Home', home)}</div></fieldset>
+    ${home ? `<fieldset class="pick"><legend>What do you have at home? Pick all you have.</legend><div class="row">${gearChips(place)}</div></fieldset>` : ''}`;
+}
+// none: the place when "Home" is tapped or the last piece of gear is taken off
+function bindPlace(root, get, set, none) {
+  root.querySelectorAll('[data-where]').forEach((b) => b.addEventListener('click', () => { const gym = b.dataset.where === 'gym', was = get(); if (gym ? was !== 'gym' : !was || was === 'gym') set(gym ? 'gym' : none); }));
+  root.querySelectorAll('[data-gear]').forEach((b) => b.addEventListener('click', () => { const v = tapPlace(get(), b.dataset.gear, none); if (v !== get()) set(v); }));
+}
+// Home screen: a gym person at home today says what they have there; a home person can go without their gear
+function homeSwitchHtml() {
+  const on = homeToday(), gym = state.profile.place === 'gym', kit = gearOf(homePlace()).length;
+  const [title, small] = gym ? [on ? 'Home workout today' : 'Training at home today?', on ? 'Tap to switch back to the gym.' : `Tap to swap the whole session to ${kit ? 'moves for what you have at home' : 'home moves'}.`]
+    : [on ? 'No equipment today' : 'No equipment today?', on ? 'Bodyweight moves only. Tap to switch back.' : 'Tap to swap the whole session to bodyweight moves.'];
+  return `<button class="home-t ${on ? 'on' : ''}" id="home-t" aria-pressed="${on}"><span>🏠</span><span><b>${title}</b><small>${small}</small></span></button>
+    ${on && gym ? `<div class="home-g"><p class="lbl">What do you have at home? <small>pick all you have</small></p><div class="row">${gearChips(homePlace())}</div></div>` : ''}`;
+}
 let draft = null, stepI = 0, goalF = null; // goalF: the goals step while it is being filled in
 function renderSetup(redo) {
   if (!redo && !state.profile && state.pendingJoin && account.enabled()) return renderQuickJoin(state.pendingJoin);
@@ -3189,6 +3217,7 @@ function drawStep() {
       ${st.fields.map((f) => {
         if (f.type === 'num') return (f.unit === 'kg' ? weightField : numField)({ name: f.k, label: f.label, val: draft[f.k], unit: f.unit, min: f.min, max: f.max, step: f.step || 1, lo: f.lo, hi: f.hi, start: f.start, cls: 'row1' });
         if (f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" autocomplete="given-name" maxlength="24" value="${esc(draft[f.k] ?? '')}"></span></label>`;
+        if (f.type === 'place') return placeHtml(draft.place);
         const multi = f.type === 'multi';
         return `<fieldset class="pick"><legend>${esc(f.label)}</legend><div class="row">${f.opts.map(([v, l]) => {
           const on = multi ? (draft[f.k] || []).includes(v) : draft[f.k] === v;
@@ -3212,6 +3241,7 @@ function drawStep() {
     else draft[k] = v;
     readInputs(); drawStep();
   }));
+  bindPlace(view, () => draft.place, (v) => { draft.place = v; readInputs(); drawStep(); }, 'home');
   if (st.custom === 'focus') {
     const picked = new Set(draft.focus || []);
     bindPicker($('#bmp'), picked, () => { draft.focus = [...picked]; $('#stepf .btn.primary').textContent = picked.size ? 'Next' : 'No preference, next'; });
@@ -3223,6 +3253,7 @@ function drawStep() {
   $('#stepf').addEventListener('submit', (e) => {
     e.preventDefault(); readInputs();
     const miss = st.fields.find((f) => f.req && (draft[f.k] == null || draft[f.k] === '' || (f.type === 'num' && !(draft[f.k] >= f.min && draft[f.k] <= f.max))));
+    if (!miss && st.fields.some((f) => f.type === 'place') && draft.place === 'home') { $('#err').textContent = 'Pick what you have at home, or "Nothing".'; return; }
     if (miss) { $('#err').textContent = miss.type === 'num' ? `Slide to set: ${miss.label.toLowerCase()}.` : `Please check: ${miss.label}.`; return; }
     if (st.custom === 'goal') {
       const r = readGoals(goalF, goalsOf(state.profile), draft.weight);
@@ -3359,7 +3390,7 @@ function openSettings() {
     ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
     ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal${goalKinds(state.profile).length > 1 ? 's' : ''}: ${esc(goalKinds(state.profile).map((k) => goalLabel(k).toLowerCase()).join(' + '))}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
     ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label><p class="kv small set-ok" id="own-st" role="status"></p>
-      <label>Where you train<select id="set-place" style="width:100%;margin:6px 0 4px">${[['gym', 'Full gym'], ['dumbbells', 'Home with dumbbells'], ['bands', 'Home with resistance bands'], ['bodyweight', 'Bodyweight only']].map(([k, l]) => `<option value="${k}" ${state.profile.place === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div id="set-place" class="set-place"></div>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p><p class="kv small set-ok" id="place-st" role="status"></p>` : ''}
     ${state.profile && !noPlan() ? `<h2>Your goals</h2><p class="kv">${goalsOf(state.profile).length ? `🎯 ${goalsOf(state.profile).map((g) => esc(goalText(g))).join('<br>🎯 ')}<br>by ${esc(fmtDate(goalsOf(state.profile)[0].date))}` : 'No goals set yet.'}</p><button class="btn wide" id="set-goal">${goalsOf(state.profile).length ? 'Change my goals' : 'Set my goals'}</button>` : ''}
     ${state.profile && !noPlan() ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
@@ -3406,12 +3437,18 @@ function openSettings() {
     const on = e.target.checked; await setOwnCoach(on, true); if (state.tab === 'today') renderToday();
     if ($('#own-st')) $('#own-st').textContent = on ? "✓ Saved. Home now shows only your own workouts." : "✓ Saved. The app's workouts are back on Home.";
   });
-  $('#set-place')?.addEventListener('change', async (e) => {
-    state.profile = { ...state.profile, place: e.target.value, swaps: {} }; await db.put('kv', state.profile, 'profile');
-    PROGRAM = state.plan = makePlan(state.profile); sync.setProfile?.(state.profile); sync.person(state.profile);
-    state.open = null; if (state.tab === 'today') renderToday();
-    if ($('#set-plan')) { $('#set-plan').textContent = planLabel(); $('#place-st').textContent = `✓ Saved. Your plan is now: ${planLabel()}.`; }
-  });
+  const drawPlace = () => {
+    const box = $('#set-place'); if (!box) return;
+    box.innerHTML = placeHtml(state.profile.place);
+    bindPlace(box, () => state.profile.place, async (place) => {
+      state.profile = { ...state.profile, place, swaps: {} }; drawPlace(); await db.put('kv', state.profile, 'profile');
+      if (state.settings.homeDay) { state.settings = { ...state.settings, homeDay: null }; await db.put('kv', state.settings, 'settings'); } // a new choice starts from the full plan
+      PROGRAM = state.plan = makePlan(state.profile); sync.setProfile?.(state.profile); sync.person(state.profile);
+      state.open = null; if (state.tab === 'today') renderToday();
+      if ($('#set-plan')) { $('#set-plan').textContent = planLabel(); $('#place-st').textContent = `✓ Saved. Your plan is now: ${planLabel()}.`; }
+    }, 'bodyweight');
+  };
+  drawPlace();
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
     st.textContent = acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';

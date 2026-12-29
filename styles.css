@@ -699,3 +699,5 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .rc-none{text-align:center;padding:18px 10px}.rc-none span{font-size:3rem}.rc-none p{margin:4px 0}
 .rc-t{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.0625rem}.rc-off{display:block;width:100%;min-height:48px;text-align:center}
 #rc-edit,#rc-made,#ph-rc{margin-top:12px}#rc-back{white-space:nowrap;flex:none}.sheet-head h2{overflow-wrap:anywhere}
+/* Gym or home, and what you have at home */
+.home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}
