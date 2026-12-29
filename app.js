@@ -22,7 +22,7 @@ import * as voice from './voice.js';
 import { gearHtml } from './gear.js';
 import { recoveryHtml, RECOVERY_SAY } from './recovery.js';
 import * as cha from './challenge.js';
-import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit } from './units.js';
+import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit, tallUnit, setTallUnit, guessTall, shownTall, height, shownWaist, waist, waistUnit, toCm, keep } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
 const detect = (pl, v) => pl.detectForVideo(v, (mpTs = Math.max(mpTs + 1, performance.now())));
@@ -40,8 +40,14 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   const s = (kg) => (kg == null || kg === '' ? undefined : shown(kg));
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
+// Height the same way: give it cm, read it back with toCm. The limits round inwards, so the ends of the slider are always accepted.
+function heightField({ val, min, max, lo, hi, start, ...rest }) {
+  const ft = tallUnit() === 'ft', s = (cm, f) => (ft ? f(cm / 2.54) : cm);
+  return numField({ ...rest, unit: tallUnit(), step: 1, val: shownTall(val), min: s(min, Math.ceil), max: s(max, Math.floor), lo: s(lo, Math.ceil), hi: s(hi, Math.floor), start: s(start, Math.round) });
+}
+const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '85';
+export const APP_VERSION = '86';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -70,7 +76,7 @@ async function boot() {
   try { state.settings = (await db.get('kv', 'settings')) || {}; } catch { state.settings = {}; }
   // kg or pounds: from where the phone is the first time, then whatever the person picks
   if (!state.settings.unit) { state.settings.unit = guessUnit(); db.put('kv', state.settings, 'settings').catch(() => {}); }
-  setUnit(state.settings.unit); cha.setFarUnit(state.settings.far || cha.guessFar());
+  setUnit(state.settings.unit); setTallUnit(state.settings.tall || guessTall()); cha.setFarUnit(state.settings.far || cha.guessFar());
   try { state.profile = (await db.get('kv', 'profile')) || null; } catch { state.profile = null; }
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   const syncReady = sync.init(state.profile);
@@ -826,7 +832,7 @@ async function openCheckin() {
     <div class="stats">
       <div class="stat"><div class="l">${ownCoach() ? 'Active days' : 'Sessions'}</div><div class="v">${c.done}/${c.planned}</div><div class="d">${c.adherence != null ? pct(c.adherence) + ' done' : ''}</div></div>
       <div class="stat"><div class="l">Weight this week</div><div class="v">${c.wkChange != null ? (c.wkChange > 0 ? '+' : '') + r1(c.wkChange) + '%' : '–'}</div><div class="d">target −0.5 to −1%</div></div>
-      <div class="stat"><div class="l">Waist (4 wks)</div><div class="v">${c.waistChange != null ? (c.waistChange > 0 ? '+' : '') + r1(c.waistChange) + ' cm' : '–'}</div><div class="d">measure weekly</div></div>
+      <div class="stat"><div class="l">Waist (4 wks)</div><div class="v">${c.waistChange != null ? (c.waistChange > 0 ? '+' : '') + shownWaist(c.waistChange) + ' ' + waistUnit() : '–'}</div><div class="d">measure weekly</div></div>
       <div class="stat"><div class="l">Form score</div><div class="v">${c.form ?? '–'}</div><div class="d">${c.lifts ? esc(c.lifts) : 'log weights to track lifts'}</div></div>
     </div>
     <h3 class="h3">Suggestions</h3>
@@ -970,15 +976,16 @@ async function weighSheet(after) {
   const rows = (await db.all('body').catch(() => [])).sort((a, b) => a.date.localeCompare(b.date)), d = ymd(), today = rows.find((x) => x.date === d) || {};
   const last = (k) => rows.filter((x) => x[k] != null && x.date < d).at(-1)?.[k], lw = last('weight'), lc = last('waist');
   const w = today.weight ?? lw ?? num(state.profile?.weight), c = today.waist ?? lc;
-  const waist = () => numField({ name: 'waist', label: 'Waist', note: 'at the belly button, relaxed', val: today.waist ?? lc, unit: 'cm', min: 40, max: 200, step: 0.5, lo: c ? c - 8 : 60, hi: c ? c + 8 : 140, base: lc });
+  const u = shownWaist, inch = tallUnit() === 'ft';
+  const waistF = () => numField({ name: 'waist', label: 'Waist', note: 'at the belly button, relaxed', val: u(today.waist ?? lc), unit: waistUnit(), min: inch ? 16 : 40, max: inch ? 78 : 200, step: 0.5, lo: u(c ? c - 8 : 60), hi: u(c ? c + 8 : 140), start: inch && !c ? 39 : undefined, base: lc == null ? undefined : u(lc) });
   sheet(`<div class="sheet-head"><h2>Weigh in</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="wf"><p class="kv" style="margin:0">Slide, or tap − and +. Hold to go faster.</p>
       ${weightField({ name: 'weight', label: 'Weight', val: w, min: 30, max: 350, step: 0.1, by: bodyStep(), lo: w ? w - 4 : 40, hi: w ? w + 4 : 160, base: lw })}
-      <div id="wst">${today.waist != null ? waist() : '<button type="button" class="btn wide" id="wadd">＋ Add my waist (once a week)</button>'}</div>
+      <div id="wst">${today.waist != null ? waistF() : '<button type="button" class="btn wide" id="wadd">＋ Add my waist (once a week)</button>'}</div>
       <p class="err" id="w-err"></p><button class="btn primary wide">Save</button><p class="kv small" style="margin:0;text-align:center">Your groups never see your weight.</p></form>`);
-  $('#wadd')?.addEventListener('click', () => { $('#wst').innerHTML = waist(); });
+  $('#wadd')?.addEventListener('click', () => { $('#wst').innerHTML = waistF(); });
   $('#wf').addEventListener('submit', async (e) => {
-    e.preventDefault(); const f = e.target, weight = toKg(f.weight.value), wst = num(f.waist?.value);
+    e.preventDefault(); const f = e.target, weight = toKg(f.weight.value), wst = f.waist ? keep(f.waist.value, c, shownWaist, toCm) : null;
     if (weight == null && wst == null) { $('#w-err').textContent = 'Slide to set your weight first.'; return; }
     const rec = { date: d, weight, waist: wst }; await db.put('body', rec); sync.body(rec);
     closeSheet(true); toast('Saved'); after?.();
@@ -999,13 +1006,13 @@ async function renderProgress() {
   const waistNow = wa.at(-1)?.waist, waistFirst = wa[0]?.waist;
   const ci = await checkinCard();
   view.innerHTML = `${await yearCard()}${ci}${allBestsHtml(sessions)}${await badgesHtml()}
-    <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(wt(today.weight)) : '', today.waist != null ? 'waist ' + esc(today.waist) + ' cm' : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
+    <div class="note weighcard"><div><b>${today.weight != null || today.waist != null ? 'Logged today' : 'Morning weigh-in'}</b><p class="kv">${today.weight != null || today.waist != null ? [today.weight != null ? esc(wt(today.weight)) : '', today.waist != null ? 'waist ' + esc(waist(today.waist)) : ''].filter(Boolean).join(' · ') : 'After the toilet, before food.'}</p></div>
       <button class="btn ${today.weight != null ? '' : 'primary'}" id="weigh">${today.weight != null || today.waist != null ? 'Change' : 'Log it'}</button></div>
     <div class="stats">
       <div class="stat"><div class="l">7-day average</div><div class="v">${avg7 ? wt(avg7) : '–'}</div>
         <div class="d ${lost > 0 ? 'down' : lost < 0 ? 'up' : ''}">${lost != null ? (lost >= 0 ? '−' : '+') + wt(Math.abs(lost)) + ' since start' : 'Log a few mornings'}</div></div>
-      <div class="stat"><div class="l">Waist</div><div class="v">${waistNow ? r1(waistNow) + ' cm' : '–'}</div>
-        <div class="d ${waistFirst - waistNow > 0 ? 'down' : ''}">${waistNow && waistFirst !== waistNow ? (waistFirst - waistNow >= 0 ? '−' : '+') + r1(Math.abs(waistFirst - waistNow)) + ' cm since first' : 'Weekly'}</div></div>
+      <div class="stat"><div class="l">Waist</div><div class="v">${waistNow ? waist(waistNow) : '–'}</div>
+        <div class="d ${waistFirst - waistNow > 0 ? 'down' : ''}">${waistNow && waistFirst !== waistNow ? (waistFirst - waistNow >= 0 ? '−' : '+') + waist(Math.abs(waistFirst - waistNow)) + ' since first' : 'Weekly'}</div></div>
     </div>
     ${start ? `<div class="note"><b>${pct != null ? r1(Math.max(0, pct)) : 0}% lost</b> of ${wt(start)} start
       <div class="bar"><i style="width:${Math.min(100, Math.max(0, (pct || 0) / 15 * 100))}%"></i></div>
@@ -1015,8 +1022,8 @@ async function renderProgress() {
     <div class="chart" id="chart" aria-label="Weight chart"></div>
     <h2>Weekly averages</h2>${weekTable(ws, wa, sessions)}
     <h2>Entries</h2>
-    ${rows.length ? `<table><thead><tr><th>Date</th><th class="num">${unit()}</th><th class="num">cm</th><th></th></tr></thead><tbody>
-      ${rows.slice().reverse().slice(0, 60).map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${shown(r.weight)}</td><td class="num">${r.waist ?? ''}</td>
+    ${rows.length ? `<table><thead><tr><th>Date</th><th class="num">${unit()}</th><th class="num">Waist (${waistUnit()})</th><th></th></tr></thead><tbody>
+      ${rows.slice().reverse().slice(0, 60).map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${shown(r.weight)}</td><td class="num">${shownWaist(r.waist)}</td>
       <td class="num"><button class="btn small" data-del="${esc(r.date)}" aria-label="Delete ${esc(r.date)}">Delete</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No entries yet.</p>'}`;
   $('#go-set')?.addEventListener('click', openSettings);
@@ -1035,9 +1042,9 @@ function weekTable(ws, wa, sessions) {
   sessions.filter(sessionDone).forEach((s) => at(weekKey(s.date)).n++);
   const keys = Object.keys(w).sort().reverse();
   if (!keys.length) return '<p class="empty">Your weekly trend shows here.</p>';
-  return `<table><thead><tr><th>Week of</th><th class="num">Avg ${unit()}</th><th class="num">Waist</th><th class="num">Sessions</th></tr></thead><tbody>
+  return `<table><thead><tr><th>Week of</th><th class="num">Avg ${unit()}</th><th class="num">Waist (${waistUnit()})</th><th class="num">Sessions</th></tr></thead><tbody>
     ${keys.map((k) => { const x = w[k]; const a = x.wt.length ? shown(x.wt.reduce((t, v) => t + v, 0) / x.wt.length) : '';
-      return `<tr><td>${esc(fmtDate(k))}</td><td class="num">${a}</td><td class="num">${x.waist ?? ''}</td><td class="num">${x.n}</td></tr>`; }).join('')}</tbody></table>`;
+      return `<tr><td>${esc(fmtDate(k))}</td><td class="num">${a}</td><td class="num">${shownWaist(x.waist)}</td><td class="num">${x.n}</td></tr>`; }).join('')}</tbody></table>`;
 }
 let chartRO;
 function drawChart(el, inKg, g1kg, g2) {
@@ -1130,7 +1137,7 @@ async function renderDay(d, x) {
       <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}`).join('')}
     ${sess}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts ? ` · ${esc(x.hw.workouts)} workout${x.hw.workouts > 1 ? 's' : ''}` : ''}</p>` : ''}
-    ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(wt(x.b.weight)) : ''}${x.b.waist != null ? ' · waist ' + esc(x.b.waist) + ' cm' : ''}</p>` : ''}
+    ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(wt(x.b.weight)) : ''}${x.b.waist != null ? ' · waist ' + esc(waist(x.b.waist)) : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
     <h3 class="h3">Add a walk or sport</h3>
     <p class="kv" style="margin:0 0 8px">Tap what you did.</p><div class="tchips">${ACTIVITIES.map((a) => `<button type="button" class="chip" data-addact="${esc(a)}">${esc(a)}</button>`).join('')}</div>
@@ -1163,6 +1170,7 @@ function calHtml(a) {
 }
 // what they wore, or a quiet way to add it later
 const wornSlot = (w, attr) => wornCard(w, attr) || (state.settings.wornAsk === false ? '' : `<button class="linkish wn-add" ${attr}>＋ Add weights I wore</button>`);
+async function setTallTo(u) { setTallUnit(u); state.settings = { ...state.settings, tall: u }; await db.put('kv', state.settings, 'settings'); }
 async function setUnitTo(u) { setUnit(u); state.settings = { ...state.settings, unit: u }; await db.put('kv', state.settings, 'settings'); }
 async function rememberWorn(w) { if (w.items) { state.settings = { ...state.settings, wornLast: w }; await db.put('kv', state.settings, 'settings'); } }
 async function saveSessionWorn(id, w) {
@@ -3500,7 +3508,7 @@ function drawStep() {
       ${st.custom === 'goal' ? goalFields(goalF ||= goalForm(draft), draft.weight) : ''}
       ${st.custom === 'focus' ? '<div id="bmp"></div>' : ''}
       ${st.fields.map((f) => {
-        if (f.type === 'num') return (f.unit === 'kg' ? weightField : numField)({ name: f.k, label: f.label, val: draft[f.k], unit: f.unit, min: f.min, max: f.max, step: f.step || 1, lo: f.lo, hi: f.hi, start: f.start, cls: 'row1' });
+        if (f.type === 'num') return (f.unit === 'kg' ? weightField : f.unit === 'cm' ? heightField : numField)({ units: f.unit === 'kg' ? { of: 'weight', on: unit(), opts: KG_LB } : f.unit === 'cm' ? { of: 'height', on: tallUnit(), opts: CM_FT } : null, name: f.k, label: f.label, val: draft[f.k], unit: f.unit, min: f.min, max: f.max, step: f.step || 1, lo: f.lo, hi: f.hi, start: f.start, cls: 'row1' });
         if (f.type === 'text') return `<label>${esc(f.label)}<span class="field"><input name="${f.k}" autocomplete="given-name" maxlength="24" value="${esc(draft[f.k] ?? '')}"></span></label>`;
         if (f.type === 'place') return placeHtml(draft.place);
         const multi = f.type === 'multi';
@@ -3525,6 +3533,10 @@ function drawStep() {
     if (b.dataset.multi === 'true') { const a = new Set(draft[k] || []); a.has(v) ? a.delete(v) : a.add(v); draft[k] = [...a]; }
     else draft[k] = v;
     readInputs(); drawStep();
+  }));
+  view.querySelectorAll('[data-setu]').forEach((b) => b.addEventListener('click', () => {
+    const { setu, u } = b.dataset; if (u === (setu === 'height' ? tallUnit() : unit())) return;
+    readInputs(); (setu === 'height' ? setTallTo : setUnitTo)(u).catch(() => {}); drawStep(); view.querySelector(`[data-setu=${setu}][data-u=${u}]`)?.focus({ preventScroll: true });
   }));
   bindPlace(view, () => draft.place, (v) => { draft.place = v; readInputs(); drawStep(); }, 'home');
   if (st.custom === 'focus') {
@@ -3552,7 +3564,7 @@ function readInputs() {
   if (STEPS[stepI]?.custom === 'goal' && goalF) keepGoalInputs($('#stepf'), goalF);
   view.querySelectorAll('#stepf input[name]').forEach((i) => {
     if (!i.name || /^g(w|date|why|text-)/.test(i.name)) return;
-    draft[i.name] = i.name === 'weight' ? toKg(i.value) : 'num' in i.dataset ? num(i.value) : i.value.trim();
+    draft[i.name] = i.name === 'weight' ? keep(i.value, draft.weight, shown, toKg) : i.name === 'height' ? keep(i.value, draft.height, shownTall, toCm) : 'num' in i.dataset ? num(i.value) : i.value.trim();
   });
 }
 function reviewMapHtml(p, plan) {
@@ -3673,7 +3685,7 @@ function openSettings() {
     ${state.profile ? `<h2>Taking a break</h2><p class="kv">${br.current(state.settings.breaks) ? 'You\'re on a break. Your streak waits for you.' : 'Holiday, sick, or need a rest? Your streak waits for you.'}</p><button class="btn wide" id="set-break">${br.current(state.settings.breaks) ? 'I\'m back' : '☕ Take a break'}</button>` : ''}
     <h2>Your plan</h2>
     ${noPlan() ? '<p class="kv">You don\'t have a workout plan yet.</p>' : ''}
-    ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(state.profile.height)} cm · goal${goalKinds(state.profile).length > 1 ? 's' : ''}: ${esc(goalKinds(state.profile).map((k) => goalLabel(k).toLowerCase()).join(' + '))}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
+    ${state.profile && !noPlan() ? `<p class="kv"><span id="set-plan">${esc(planLabel())}</span> · age ${esc(state.profile.age)} · ${esc(height(state.profile.height))} · goal${goalKinds(state.profile).length > 1 ? 's' : ''}: ${esc(goalKinds(state.profile).map((k) => goalLabel(k).toLowerCase()).join(' + '))}${state.profile.injuries?.length ? ' · easy on ' + esc(state.profile.injuries.join(', ')) : ''}</p>` : ''}
     ${state.profile && !noPlan() ? `<h2>Your training</h2><label class="check"><input type="checkbox" id="set-own" ${ownCoach() ? 'checked' : ''}> <span>I do my own workouts, or have my own trainer<br><small class="kv">Hides the app's workouts. Log your own workouts and activities, and keep your streak, goal, check-ins and groups.</small></span></label><p class="kv small set-ok" id="own-st" role="status"></p>
       <div id="set-place" class="set-place"></div>
       <p class="kv small">Changing this rebuilds your plan with moves for that equipment. Your history stays.</p><p class="kv small set-ok" id="place-st" role="status"></p>` : ''}
@@ -3687,6 +3699,8 @@ function openSettings() {
     <h2>Weights</h2>
     <div class="seg" role="radiogroup" aria-label="Show weights in">${[['kg', 'Kilograms (kg)'], ['lb', 'Pounds (lb)']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${unit() === k}" class="${unit() === k ? 'on' : ''}" data-unit="${k}">${l}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" id="set-worn" ${s.wornAsk === false ? '' : 'checked'}> <span>Ask if I wore weights<br><small class="kv">Wrist, arm, leg or vest weights, after a workout or activity.</small></span></label>
+    <h2>Height and waist</h2>
+    <div class="seg" role="radiogroup" aria-label="Show height and waist in">${[['cm', 'Centimetres (cm)'], ['ft', 'Feet and inches']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${tallUnit() === k}" class="${tallUnit() === k ? 'on' : ''}" data-settall="${k}">${l}</button>`).join('')}</div>
     <h2>Distances</h2>
     <div class="seg" role="radiogroup" aria-label="Show distances in">${[['km', 'Kilometres (km)'], ['mi', 'Miles']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${cha.farUnit() === k}" class="${cha.farUnit() === k ? 'on' : ''}" data-setfar="${k}">${l}</button>`).join('')}</div>
     <h2>Rest between sets</h2><p class="kv">A countdown starts when you finish a set, and beeps when it's time to go again. Suggested gives big moves a little longer.</p>
@@ -3714,6 +3728,10 @@ function openSettings() {
   $('#sheet-body').querySelectorAll('[data-setfar]').forEach((b) => b.addEventListener('click', async () => {
     await setFarTo(b.dataset.setfar); $('#sheet-body').querySelectorAll('[data-setfar]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
     if (state.tab === 'friends') renderFriends();
+  }));
+  $('#sheet-body').querySelectorAll('[data-settall]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.settall === tallUnit()) return;
+    const at = $('#sheet-body').scrollTop; await setTallTo(b.dataset.settall); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
   }));
   $('#set-rest').addEventListener('change', async (e) => { state.settings = { ...state.settings, rest: e.target.value }; await db.put('kv', state.settings, 'settings'); if (e.target.value === 'off') rest.stop(); });
   $('#set-worn').addEventListener('change', async (e) => { state.settings = { ...state.settings, wornAsk: e.target.checked }; await db.put('kv', state.settings, 'settings'); if (state.tab === 'today') renderToday(); });
