@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildPlan, buildQuick, quickFits, quickDose, swapOptions, worked, isTough, TOUGHER, KIND, META, EXERCISES } from '../plan.js';
+import { makeFav, repeatFav } from '../favs.js';
 import { withLevel, levelCap, levelKg, levelChanges } from '../levels.js';
 const base = { age: 38, sex: 'female', height: 165, weight: 68, goal: 'fitness', conditions: false };
 const total = (d) => d.items.reduce((t, x) => t + x.sets * x.reps, 0), ids = (d) => d.items.map((x) => x.id);
 let n = 0, noExtra = 0, stepped = 0;
-for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'regular']) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60])
+for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'steady', 'regular']) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60])
   for (const injuries of [[], ['back'], ['knee'], ['shoulder'], ['back', 'knee', 'shoulder']]) for (const focus of [[], ['arms', 'calves']]) for (const block of [0, 1, 2]) for (const kg of [false, true]) {
     const p = { ...base, place, exp, days, minutes, injuries, focus }, hasKg = (id) => kg && !['Bodyweight'].includes(id) && /db-|press|row|leg|goblet/.test(id), cap = levelCap(p).max;
     for (const day of Object.values(buildPlan(p, { block, week: block * 4 }).days)) {
@@ -53,6 +54,9 @@ for (let seed = 0; seed < 60; seed++) assert.ok(!buildQuick({ ...p, place: 'body
 // started on the tougher move: it stays when going back to the plan, and the easier one doesn't come back beside it
 const bw = { ...p, place: 'bodyweight' }, bd = buildPlan(bw).days.A, h1 = withLevel(bd, bw, 1, { ready: () => true }), t1 = h1.items.find((x) => x.easier);
 const back = withLevel(bd, bw, 0, { hold: { [t1.id]: t1 } }); assert.equal(back.items.length, bd.items.length); assert.ok(ids(back).includes(t1.id) && !ids(back).includes(t1.easier));
+// a favourite with a tougher move, repeated by someone who now has a sore shoulder or a health condition
+for (const o of [{ injuries: ['shoulder'] }, { conditions: true }]) { const r = repeatFav({ ...bw, ...o }, makeFav({ items: h1.items, level: 1, place: 'bodyweight' })); assert.ok(r.items.length && !r.items.some((x) => (o.conditions ? isTough(x.id) : x.id === 'push-up')), JSON.stringify(ids(r))); }
+assert.ok(ids(repeatFav(bw, makeFav({ items: h1.items, level: 1, place: 'bodyweight' }))).includes(t1.id));
 // limits
 assert.equal(levelCap(p, { pain: 5 }).max, 0); assert.equal(levelCap({ ...p, deloadUntil: '2027-01-05' }, { today: '2026-12-29' }).max, 0);
 assert.equal(levelCap({ ...p, injuries: ['back'] }).max, 1); assert.equal(levelCap({ ...p, conditions: true }).max, 1); assert.equal(levelCap({ ...p, exp: 'starting' }).max, 1); assert.equal(levelCap(p).max, 2);

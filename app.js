@@ -1,16 +1,19 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, moveMinutes, restSecs, needsDoctor, STEP, META, isTough, swapOptions, worked, areasOf, goalsOf, goalKinds, gearOf, tapPlace } from './plan.js';
+import { EXERCISES, buildPlan, canAddSet, buildQuick, quickFits, quickDose, moveMinutes, restSecs, SHORT_REST, needsDoctor, STEP, META, isTough, swapOptions, worked, areasOf, goalsOf, goalKinds, gearOf, tapPlace } from './plan.js';
 import { withLevel, levelCap, levelKg, levelChanges, LEVEL_NAME } from './levels.js';
+import { sig, nameFor, makeFav, itemsFromLog, repeatFav, byUse } from './favs.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
 import * as db from './db.js';
-import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, areasIn, level, shift } from './yearmap.js';
+import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, areasIn, level, shift, SORE } from './yearmap.js';
+import { restMap, restingIn, lastDay } from './resting.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
 import * as push from './push.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
+import { guideSteps, guideMins, play } from './guide.js';
 import * as rem from './remind.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
@@ -204,6 +207,7 @@ function toughReady(it, id) {
 const levelLimit = () => levelCap(state.profile, { pain: (pastCache?.ss || []).find((s) => s.pain != null && s.date > daysAgo(14))?.pain || 0, today: ymd() });
 const usualLevel = (k) => (k === 'quick' && state.quick?.mins <= 10 ? 0 : Math.min(state.profile?.level || 0, levelLimit().max));
 const quickId = () => ymd() + '-quick';
+const isEasy = (q) => q.easy ?? q.title === 'Easy 10 minutes'; // the easy way back after a break (older ones carry no flag)
 async function loadSession(day) {
   const id = ymd() + '-' + day;
   state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
@@ -248,31 +252,35 @@ async function drawToday(run, at) {
   await loadSession(day);
   // on a day with no planned workout the big button offers the quick workout, so the small one isn't needed
   const mood = await homeMood(), heroOffers = !PROGRAM.days[autoDay()] && !mood.st.today && !mood.back;
-  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
-    .map(([k, l]) => state.locked[k] ? `<button class="chip locked" data-locked="${esc(l)}" aria-disabled="true" aria-label="${esc(l)}, done. Opens again on ${esc(RESET)}">✓ ${l} <span aria-hidden="true">🔒</span></button>` : `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('');
+  const chips = (state.quick || heroOffers ? '' : '<button class="chip ghost" data-quick>⚡ Quick</button>') + [...(state.quick ? [['quick', state.quick.name ? `♥ ${esc(state.quick.name)}` : '⚡ Quick workout']] : []), ...Object.entries(PROGRAM.days).map(([k, d]) => [k, d.title])]
+    .map(([k, l]) => state.locked[k] ? `<button class="chip locked" data-locked="${esc(l)}" aria-disabled="true" aria-label="${esc(l)}, done. Opens again on ${esc(RESET)}">✓ ${l} <span aria-hidden="true">🔒</span></button>` : `<button class="chip ${k === day ? 'on' : ''}" data-day="${k}">${l}${k === autoDay() ? ' · today' : ''}</button>`).join('')
+    // the favourites used last, one tap away; one quick workout or favourite a day
+    + (state.quickDone ? '' : byUse(favs()).filter((f) => f.id !== state.quick?.fav).slice(0, 3).map((f) => `<button class="chip" data-fav="${esc(f.id)}">♥ ${esc(f.name)}</button>`).join(''));
   const d = dayOf(day);
   let body;
   if (day === 'quick' && d) body = quickHtml(d);
   else if (d) {
-    body = `<p class="lead">${esc(d.title)}</p>
+    body = `<div class="lead-row"><p class="lead">${esc(d.title)}</p>${heartHtml()}</div>
       <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}${PROGRAM.beginner ? '' : ` · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4`}</p>
       ${dayMapHtml(d)}
       ${levelHtml()}
       ${await blockNote()}
-      <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
+      ${guideCard('warm', d)}
       ${d.items.map(exCard).join('')}
-      ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
+      ${d.finisher ? `<div class="note"><b>Then:</b> ${esc(d.finisher)}</div>` : ''}
+      ${guideCard('cool', d)}
       <div class="note">${esc(PROGRAM.note)}</div>
       <button class="btn primary wide" id="finish">Finish session</button>`;
   } else if (doneToday() || Object.keys(PROGRAM.days).every((k) => state.locked[k])) body = lockedHtml();
   else body = `<p class="lead">Rest day</p><p class="sub">${esc(PROGRAM.restDay)}</p>`;
   const homeBtn = PROGRAM.beginner || ['bodyweight', 'bands'].includes(state.profile.place) || !PROGRAM.days[state.day] ? ''
     : homeSwitchHtml();
+  const restCard = mood.brk || mood.back || PROGRAM.days[day] || day === 'quick' ? '' : await restCardHtml();
   const plan = noPlan() ? await starterHtml() : ownCoach() ? `<div class="note own"><p><b>🏋️ You do your own workouts.</b> Log each one here so it counts for your week, your streak and your groups.</p>
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   const buddies = mood.brk ? '' : await buddyNotes(['live'], mood.st.days), buddyNews = mood.brk ? '' : await buddyNotes(['invite', 'result'], mood.st.days);
-  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${await remindNote(mood)}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body}`;
+  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${await remindNote(mood)}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan + restCard : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body + restCard}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -294,7 +302,8 @@ async function drawToday(run, at) {
   view.querySelectorAll('[data-swap]').forEach((b) => b.addEventListener('click', () => swapSheet(planItem(b.dataset.swap))));
   $('#hero-go')?.addEventListener('click', () => startDay($('#hero-go').dataset.go));
   view.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => quickSheet()));
-  $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, seed: (state.quick.seed || 0) + 1 }));
+  bindFavs(view); $('#heart')?.addEventListener('click', () => heartTap(state.session));
+  $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, easy: isEasy(state.quick), seed: (state.quick.seed || 0) + 1 }));
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
   $('#hero-rec')?.addEventListener('click', () => recoverySheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
@@ -322,6 +331,8 @@ async function drawToday(run, at) {
   view.querySelectorAll('[data-easier]').forEach((b) => b.addEventListener('click', () => useEasier(planItem(b.dataset.easier))));
   $('#lvl-keep')?.addEventListener('click', keepLevel);
   $('#daymap')?.addEventListener('click', () => daySheet(dayOf(state.day)));
+  view.querySelectorAll('[data-guide]').forEach((b) => b.addEventListener('click', () => guideSheet(b.dataset.guide)));
+  $('#restmap')?.addEventListener('click', restSheet);
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
@@ -329,7 +340,8 @@ async function drawToday(run, at) {
 // Opens a day's first move that isn't done yet
 function startDay(k) {
   const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
-  state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  // the warm-up first, unless it's done or they're already going
+  state.open = it?.id || null; renderToday().then(() => (document.querySelector(state.session.guide?.warm || sessionDone(state.session) ? '.ex-head[aria-expanded="true"]' : '.gd-card') || document.querySelector('.ex-head[aria-expanded="true"]'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 // The workout for a date: the planned one, or the next open one on a day without a plan (people pick their own reminder days)
 const nextDay = (d) => planDay(d) || Object.keys(PROGRAM.days).find((k) => !state.locked[k]);
@@ -439,7 +451,7 @@ function startRest(id, done) {
   const same = left(it), next = same >= 0 ? it : items.find((x) => left(x) >= 0);
   // no rest after the last set of the workout, after a walk, or when changing a workout that is already saved
   if (!done || how === 'off' || !next || it.unit === 'min' || state.session.pain != null) return rest.stop();
-  rest.start(how === 'auto' ? restSecs(id, state.profile) : +how, next === it ? `Next: set ${same + 1}` : `Next: ${EXERCISES[next.id].name}`);
+  rest.start(how === 'auto' ? (state.day === 'quick' && state.quick?.mins <= 10 && !isEasy(state.quick) ? SHORT_REST : restSecs(id, state.profile)) : +how, next === it ? `Next: set ${same + 1}` : `Next: ${EXERCISES[next.id].name}`);
 }
 const repsCount = (id) => !['brisk-walk', 'cat-cow'].includes(id) && ['Bodyweight', 'Resistance band'].includes(META[id]?.equip);
 const bestTxt = (b) => { if (b.kind === 'kg') return wt(b.v); const { unit: u, each } = quickDose(b.id); return `${b.v} ${u === 's' ? 'seconds' : u === 'm' ? 'metres' : 'reps'}${each ? ' each side' : ''}`; };
@@ -522,6 +534,36 @@ async function keepLevel() {
   const n = state.session.level || 0; state.profile = { ...state.profile, level: n }; await db.put('kv', state.profile, 'profile');
   await saveSession(); toast(n ? `Done. Every workout is now ${LEVEL_NAME[n].toLowerCase()}. Change it here any time.` : 'Done. Every workout is back to your plan.'); renderToday();
 }
+/* ---------- Guided warm-up and cool-down ---------- */
+const GUIDE = { warm: ['Warm up', 'Warm-up done'], cool: ['Cool down', 'Cool-down done'] };
+const guideFor = (kind, d) => guideSteps(kind, d.items, { place: d.place || (homeToday() ? homePlace() : state.profile.place), injuries: state.profile.injuries, short: !!PROGRAM.beginner || d.mins <= 10, cardio: !!d.cardio });
+function guideCard(kind, d) {
+  const steps = guideFor(kind, d), done = state.session.guide?.[kind];
+  return `<section class="gd-card ${done ? 'done' : ''}" aria-label="${GUIDE[kind][0]}"><span class="ex-thumb">${demoImg(steps[kind === 'warm' ? 1 : 0].id)}</span>
+    <div><b class="gd-name">${done ? '✓ ' + GUIDE[kind][1] : GUIDE[kind][0]}</b><p class="kv">${guideMins(steps)} min · ${esc(steps.map((x) => x.name).join(', '))}</p></div>
+    <button type="button" class="btn ${done ? '' : 'primary'}" data-guide="${kind}" aria-label="${done ? 'Do it again' : 'Start'}: ${GUIDE[kind][0].toLowerCase()}">${done ? 'Again' : 'Start'}</button></section>`;
+}
+// s, d: the workout and its day. back: returns to the screen it was opened from (the finish screen)
+function guideSheet(kind, { s = state.session, d = dayOf(state.day), back } = {}) {
+  const first = d.items.find((x) => !(s.log[x.id] || []).some((t) => t.done)), name = first && EXERCISES[first.id].name; let stop = null;
+  rest.stop();
+  sheet(`<div class="sheet-head"><h2>${GUIDE[kind][0]}</h2><button class="btn small" ${back ? 'id="gd-back"' : 'data-close'}>${back ? 'Back' : 'Close'}</button></div><div id="gd-box"></div>`, () => stop?.());
+  $('#gd-back')?.addEventListener('click', () => { stop?.(); back(); });
+  stop = play($('#gd-box'), guideFor(kind, d), { img: demoImg, end: async () => {
+    (s.guide ??= {})[kind] = 1;
+    const warm = kind === 'warm', open = warm && first, fin = !warm && !back && s.pain == null;
+    $('#gd-box').innerHTML = `<div class="celebrate"><div class="big-emoji">${warm ? '🔥' : '🌿'}</div><h2>${warm ? 'You\'re warm' : 'Nicely done'}</h2>
+      <p>${!warm ? 'That\'s your cool-down done.' : !first ? 'Off you go.' : first.id === 'brisk-walk' ? 'Next is your walk. Take the first 2 minutes slowly.' : bwOnly(first.id) || META[first.id]?.equip === 'Bodyweight' ? `Next: ${esc(name)}. Take the first few slowly.` : `Next: ${esc(name)}. Do one light, slow set before your first real one.`}</p>
+      <button class="btn primary wide" id="gd-ok">${open ? 'Go to my first move' : fin ? 'Finish session' : back ? 'Back' : 'Done'}</button></div>`;
+    $('#gd-ok').addEventListener('click', async () => {
+      if (back) return back();
+      if (fin) return openFinish();
+      closeSheet(true); if (!open) return;
+      state.open = first.id; await renderToday(); setTimeout(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 250); // after settleBars
+    });
+    if (s === state.session) { await saveSession(); renderToday({ keep: true }); } else await db.put('sessions', s).catch(() => {});
+  } });
+}
 /* ---------- Body map: what a workout or a move works ---------- */
 function dayMapHtml(d) {
   const [m, h] = areasOf(d.items.map((x) => x.id));
@@ -536,8 +578,46 @@ function daySheet(d) {
   sheet(`<div class="sheet-head"><h2>${esc(d.title)}: what you work</h2><button class="btn small" data-close>Close</button></div>
     ${bodyMap(m, h)}<p class="bm-key"><span><i class="k1"></i>Main work</span>${h.length ? '<span><i class="k2"></i>Also helping</span>' : ''}</p>
     <div class="bm-list">${m.map((a) => `<p><b>${AREAS[a]}</b><span>${ids.filter((id) => worked(id)[0].includes(a)).map((id) => esc(EXERCISES[id].name)).join(', ')}</span></p>`).join('')}</div>
-    <button class="btn wide" id="ds-focus" style="margin-top:12px">Want more for one area? Choose it</button>`);
+    <button class="btn wide" id="ds-rest" style="margin-top:12px">See which muscles are still resting</button>
+    <button class="btn wide" id="ds-focus" style="margin-top:8px">Want more for one area? Choose it</button>`);
+  $('#ds-rest').addEventListener('click', restSheet);
   $('#ds-focus').addEventListener('click', focusSheet);
+}
+/* ---------- Which muscles are still resting ---------- */
+async function restNow({ skip } = {}) {
+  const [ss, kv] = await Promise.all([db.all('sessions'), db.all('kv')].map((x) => x.catch(() => [])));
+  return restMap(ss.filter((s) => s.id !== skip), kv.filter((x) => x?.kind === 'day'), ymd());
+}
+function restFigure(m, opt) { // resting areas in the sleepy colour, the others as ready
+  const t = document.createElement('div'), tired = restingIn(m); t.innerHTML = bodyMap(Object.keys(m).filter((a) => !m[a].resting), [], opt);
+  t.querySelectorAll('[data-area]').forEach((g) => g.classList.toggle('rs', m[g.dataset.area].resting));
+  t.firstElementChild.setAttribute('aria-label', tired.length ? `Still resting: ${areaNames(tired)}` : 'All muscles are ready');
+  return t.innerHTML;
+}
+// On Home when no workout is open. Someone who hasn't trained for 2 weeks doesn't need it.
+async function restCardHtml() {
+  const m = await restNow(), tired = restingIn(m), last = lastDay(m); if (!last || last < daysAgo(13)) return '';
+  const all = tired.length === Object.keys(AREAS).length;
+  return `<button class="daymap" id="restmap">${restFigure(m, { labels: false })}<span><small>${tired.length ? 'Still resting' : 'Ready to train'}</small><b>${all || !tired.length ? 'Your whole body' : esc(areaNames(tired))}</b><em>${tired.length ? 'See when ready ›' : 'See your muscles ›'}</em></span></button>`;
+}
+async function restSheet() {
+  const m = await restNow(), tired = restingIn(m).sort((a, b) => m[a].ready.localeCompare(m[b].ready)), ready = Object.keys(m).filter((a) => !m[a].resting);
+  const sore = new Set((state.profile.injuries || []).flatMap((i) => SORE[i] || [])), tomorrow = shift(ymd(), 1);
+  const when = (d) => (d === tomorrow ? 'tomorrow' : `on ${parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' })}`);
+  const row = (a, say) => `<p><b>${AREAS[a]}</b><span>${say}${sore.has(a) ? '. Go easy, you told us it hurts there' : ''}</span></p>`;
+  sheet(`<div class="sheet-head"><h2>Resting or ready</h2><button class="btn small" data-close>Close</button></div>
+    ${restFigure(m)}<p class="bm-key"><span><i class="k1 ks"></i>Still resting</span><span><i class="k1"></i>Ready to train</span></p>
+    ${tired.length ? `<h3>Still resting</h3><div class="bm-list">${tired.map((a) => row(a, `Ready ${esc(when(m[a].ready))}`)).join('')}</div>` : ''}
+    ${ready.length ? `<h3>Ready to train</h3><div class="bm-list">${ready.map((a) => row(a, m[a].last ? `Last worked ${esc(fmtDate(m[a].last))}` : 'Not worked yet')).join('')}</div>` : ''}
+    <p class="kv">Muscles need about 2 days after a workout. This is a guide: if something still feels sore, give it longer. Walks and sport aren't counted.</p>
+    ${noPlan() || state.quickDone || !ready.length || lastDay(m) === ymd() ? '' : '<button class="btn wide" id="rs-quick">⚡ Build a quick workout</button>'}`);
+  $('#rs-quick')?.addEventListener('click', () => quickSheet());
+}
+// In the quick workout: show what is resting. It can still be picked, and then gets fewer sets.
+async function markResting(root) {
+  const tired = restingIn(await restNow({ skip: quickId() })); if (!tired.length || !root?.isConnected) return;
+  root.querySelectorAll('[data-area],[data-a]').forEach((x) => x.classList.toggle('rs', tired.includes(x.dataset.area || x.dataset.a)));
+  root.querySelector('.bm').insertAdjacentHTML('afterend', '<p class="bm-key rs-key"><span><i class="k1 ks"></i>Still resting, so fewer sets</span></p>');
 }
 // Pick areas by tapping the figure, the names or a shortcut: all three stay in step. picked is a Set of area ids.
 function bindPicker(root, picked, onChange = () => {}) {
@@ -590,17 +670,16 @@ async function nearbyWork() {
     const ticked = Object.keys(s.log || {}).filter((id) => s.log[id].some((t) => t.done || t.kg || t.reps));
     near.push(...(ticked.length ? ticked : s.plan || []));
   }
-  const recent = new Set(areasOf(near)[0]);
-  for (const d of [yday, ymd()]) ((await db.get('kv', dayKey(d)).catch(() => null))?.extra || []).forEach((e) => areasIn(e).forEach((a) => recent.add(a)));
+  const recent = restingIn(await restNow({ skip: quickId() })); // the same areas the body map shows as resting
   const t = new Date(); t.setDate(t.getDate() + 1);
   const next = ownCoach() ? null : PROGRAM.days[planDay(t)], nextIds = (next?.items || []).map((x) => x.id);
-  return { recent: [...recent], next, nextAreas: areasOf(nextIds)[0], moves: [...near, ...nextIds] };
+  return { recent, next, nextAreas: areasOf(nextIds)[0], moves: [...near, ...nextIds] };
 }
 // A new build keeps the moves that already have ticked sets
-async function makeQuick({ areas, mins, place, seed = 0 }) {
+async function makeQuick({ areas, mins, place, seed = 0, easy = false }) {
   const s = (await db.get('sessions', quickId()).catch(() => null)) || { id: quickId(), date: ymd(), day: 'quick', log: {}, pain: null, notes: '' };
-  const near = mins <= 10 ? { recent: [], nextAreas: [], moves: [] } : await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = ((state.day === 'quick' && s.quick && dayOf('quick')?.items) || s.quick?.items || []).filter(begun).map(({ extra, ...x }) => x);
-  const q = buildQuick(state.profile, areas, mins, { place, seed, keep, light: [...new Set([...near.recent, ...near.nextAreas])], avoid: near.moves });
+  const near = easy ? { recent: [], nextAreas: [], moves: [] } : await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = ((state.day === 'quick' && s.quick && dayOf('quick')?.items) || s.quick?.items || []).filter(begun).map(({ extra, easier, ...x }) => x);
+  const q = buildQuick(state.profile, areas, mins, { place, seed, keep, easy, light: [...new Set([...near.recent, ...near.nextAreas])], avoid: near.moves });
   const was = q.light.filter((a) => near.recent.includes(a)), soon = q.light.filter((a) => near.nextAreas.includes(a) && !was.includes(a));
   const why = [was.length && `you just worked your ${areaNames(was).toLowerCase()}`, soon.length && `${near.next.title} is tomorrow`].filter(Boolean).join(', and ');
   q.why = why ? `Fewer sets today because ${why}.` : '';
@@ -608,33 +687,92 @@ async function makeQuick({ areas, mins, place, seed = 0 }) {
   s.quick = q; for (const id of Object.keys(s.log)) if (!q.items.some((x) => x.id === id) && !begun({ id })) delete s.log[id];
   await db.put('sessions', s); state.day = 'quick'; state.open = null; await renderToday();
 }
-const levelMins = (q) => Math.max(5, Math.round((q.est + [...dayOf('quick').items.map(moveMinutes), ...state.quick.items.map((x) => -moveMinutes(x))].reduce((a, b) => a + b, 0)) / 5) * 5);
+const levelMins = (q) => Math.max(5, Math.round((q.est + [...dayOf('quick').items.map((x) => moveMinutes(x, q.mins <= 10)), ...state.quick.items.map((x) => -moveMinutes(x, q.mins <= 10))].reduce((a, b) => a + b, 0)) / 5) * 5);
 function quickHtml(q) {
   const begun = q.items.some((x) => (state.session.log[x.id] || []).some((t) => t.done)), done = state.session.pain != null;
-  return `<p class="lead" id="q-top">${esc(q.title)}</p><p class="sub">${esc(areaNames(q.areas))} · about ${levelMins(q)} min</p>
+  return `<div class="lead-row" id="q-top"><p class="lead ${q.name ? 'named' : ''}">${esc(q.name || q.title)}</p>${heartHtml()}</div><p class="sub">${esc(areaNames(q.areas))} · about ${levelMins(q)} min</p>
     ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Give me another workout'}</button></div>`}
     ${dayMapHtml(q)}
     ${levelHtml()}
     ${q.why ? `<div class="note">${esc(q.why)}</div>` : ''}
-    ${q.mins > 10 && q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
-    ${q.mins > 10 && q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
-    ${q.est <= q.mins - 10 ? `<div class="note">This is shorter than ${q.mins} min on purpose. It's enough for these areas in one day. Add another area to train longer.</div>` : ''}
-    <div class="note"><b>Warm up:</b> ${esc(q.warmup)}</div>
+    ${!isEasy(q) && q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
+    ${!isEasy(q) && q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
+    ${!q.fav && q.est <= q.mins - 10 ? `<div class="note">This is shorter than ${q.mins} min on purpose. It's enough for these areas in one day. Add another area to train longer.</div>` : ''}
+    ${guideCard('warm', q)}
     ${q.items.map(exCard).join('')}
-    <div class="note"><b>Finish:</b> ${esc(q.finisher)}</div><div class="note">${esc(q.note)}</div>
+    ${q.finisher ? `<div class="note"><b>Then:</b> ${esc(q.finisher)}</div>` : ''}
+    ${guideCard('cool', q)}
+    <div class="note">${esc(q.note)}</div>
     <button class="btn primary wide" id="finish">${done ? 'Session saved · edit' : 'Finish session'}</button>`;
+}
+/* ---------- Favourites: save any workout, do it again with one tap ---------- */
+const favs = () => state.settings?.favs || []; // in settings, so they move to a new phone with the backup
+async function saveFavs(l) { state.settings = { ...state.settings, favs: l }; await db.put('kv', state.settings, 'settings'); }
+// What a workout would be saved as; null when there is nothing to repeat
+function favSource(s) {
+  const level = s.level || 0, today = s.date === ymd() && s.pain == null && !s.quick ? baseDay(s.day) : null;
+  if (s.quick) return { ...s.quick, level };
+  const b = s.base || (today && { items: today.items, finisher: today.finisher, place: homeToday() ? homePlace() : state.profile.place });
+  if (b) return b.items?.length ? { ...b, level } : null;
+  const items = sessionDone(s) ? itemsFromLog(s) : []; // finished before v78: the level is already in the sets
+  return items.length ? { items, level: 0, place: state.profile.place } : null;
+}
+function favOf(s) {
+  const x = favSource(s); if (!x) return null; const now = sig(x.items, x.level);
+  return favs().find((f) => f.sig === now || (x.fav === f.id && x.sig === now)) || null; // x.sig: a favourite that was adjusted for today is still that favourite
+}
+async function addFav(s) { const f = makeFav(favSource(s), favs()); await saveFavs([...favs(), f]); fun.buzz(); return f; }
+const heartHtml = () => { const s = state.session, f = favOf(s); return favSource(s) ? `<button class="btn small heart ${f ? 'on' : ''}" id="heart">${f ? '♥ Saved' : '♡ Save'}</button>` : ''; };
+const redrawFavs = () => (state.tab === 'today' ? renderToday() : state.tab === 'history' ? renderHistory() : null);
+async function heartTap(s) {
+  const had = favOf(s); if (had) return favSheet(had);
+  const f = await addFav(s); await redrawFavs(); toast(`♥ Saved as "${f.name}"`, [['Rename', () => favSheet(f)]]);
+}
+const FAV_NAMES = ['Short on time', 'Holiday workout', 'Morning workout', 'Feel-good workout'];
+function favSheet(f) {
+  const own = nameFor(f.areas, favs().filter((x) => x.id !== f.id).map((x) => x.name));
+  sheet(`<div class="sheet-head"><h2>Your favourite</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="favf"><p class="lbl">What do you want to call it?</p>${pickField({ name: 'n', label: 'Name', val: f.name, opts: [...new Set([own, ...FAV_NAMES])], own: 'My own name', max: 28 })}
+    <button class="btn primary wide">Save name</button><button type="button" class="btn wide" id="fav-del">Remove from favourites</button></form>`);
+  $('#favf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const name = e.target.n.value.trim() || f.name; await saveFavs(favs().map((x) => (x.id === f.id ? { ...x, name } : x)));
+    const s = await db.get('sessions', quickId()).catch(() => null); if (s?.quick?.fav === f.id) { s.quick.name = name; await db.put('sessions', s); }
+    closeSheet(true); redrawFavs();
+  });
+  $('#fav-del').addEventListener('click', async () => { const was = favs(); await saveFavs(was.filter((x) => x.id !== f.id)); closeSheet(true); await redrawFavs(); toast('Removed from favourites', [['Undo', async () => { await saveFavs(was); redrawFavs(); }]]); });
+}
+function favListHtml() {
+  const l = byUse(favs()); if (!l.length || state.quickDone) return '';
+  return `<p class="lbl">Do a favourite again</p><div class="fav-list">${l.map((f) => `<button type="button" class="chip" data-fav="${esc(f.id)}">♥ ${esc(f.name)} <small>${f.est} min</small></button>`).join('')}</div><p class="lbl">Or build a new one</p>`;
+}
+const bindFavs = (root) => root.querySelectorAll('[data-fav]').forEach((b) => b.addEventListener('click', () => startFav(b.dataset.fav)));
+async function startFav(id, sure = false) {
+  const f = favs().find((x) => x.id === id), old = await db.get('sessions', quickId()).catch(() => null); if (!f) return;
+  if (old?.pain != null) return toast('You\'ve done a quick workout today. Your favourite is ready again tomorrow.');
+  if (!sure && old?.quick && old.pain == null && Object.values(old.log || {}).some((l) => l.some((t) => t.done))) {
+    toastSheet('You\'ve already started one', `Your ${esc(old.quick.name || 'quick workout')} has sets ticked today. Starting ${esc(f.name)} clears them.`, '<button class="btn primary wide" data-close id="fav-keep">Keep going with that one</button><button class="btn wide" id="fav-sure" style="margin-top:8px">Start this one instead</button>');
+    $('#fav-keep').addEventListener('click', () => { closeSheet(true); state.day = 'quick'; state.open = null; renderToday(); }); $('#fav-sure').addEventListener('click', () => startFav(id, true)); return;
+  }
+  const near = f.easy ? { recent: [], nextAreas: [] } : await nearbyWork();
+  const q = repeatFav(state.profile, f, { today: ymd(), recent: near.recent, soon: near.nextAreas, next: near.next?.title }), level = Math.min(f.level, levelLimit().max);
+  if (!q.items.length) return toast('None of these moves suit you right now. Build a new quick workout instead.');
+  q.sig = sig(q.items, level); // no q.rest: it would hold back the level it was saved at. The note about sore areas says it instead
+  await db.put('sessions', { id: quickId(), date: ymd(), day: 'quick', log: {}, pain: null, notes: '', level, quick: q });
+  await saveFavs(favs().map((x) => (x.id === id ? { ...x, used: Date.now() } : x)));
+  if ($('#sheet').open) closeSheet(true);
+  rest.stop(); state.day = 'quick'; state.open = null; state.setAt = null; await renderToday(); $('#q-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function quickSheet() {
   const q = state.quickDone ? null : state.quick, p = state.profile, picked = new Set(q?.areas || []);
-  let mins = (q?.mins > 10 && q.mins) || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? homePlace() : p.place) || 'gym';
-  sheet(`<div class="sheet-head"><h2>Pick your areas</h2><button class="btn small" data-close>Close</button></div>
-    <div id="bmp" class="q-pick"></div>
-    <p class="lbl">How long?</p><div class="q-mins">${[30, 45, 60].map((m) => `<button type="button" data-qm="${m}"><b>${m === 60 ? '1' : m}</b>${m === 60 ? 'hour' : 'min'}</button>`).join('')}</div>
+  let mins = (q && !isEasy(q) && [10, 30, 45, 60].includes(q.mins) && q.mins) || ([30, 45, 60].includes(+p.minutes) ? +p.minutes : 30), place = q?.place || (homeToday() ? homePlace() : p.place) || 'gym';
+  sheet(`<div class="sheet-head"><h2>${favListHtml() ? 'Quick workout' : 'Pick your areas'}</h2><button class="btn small" data-close>Close</button></div>
+    ${favListHtml()}<div id="bmp" class="q-pick"></div>
+    <p class="lbl">How long?</p><div class="q-mins">${[10, 30, 45, 60].map((m) => `<button type="button" data-qm="${m}"><b>${m === 60 ? '1' : m}</b>${m === 60 ? 'hour' : 'min'}</button>`).join('')}</div>
     <p class="lbl">What do you have today? <small>pick all you have</small></p><div class="q-place bm-chips">${QUICK_PLACE.map(([k, l]) => `<button type="button" class="chip" data-qp="${k}">${l}</button>`).join('')}</div>
     <div class="q-go"><button class="btn primary wide big" id="q-build"></button></div>`);
   const mark = (sel, key, v) => document.querySelectorAll(sel).forEach((b) => { const on = b.dataset[key] === String(v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const paint = () => { mark('[data-qm]', 'qm', mins); document.querySelectorAll('[data-qp]').forEach((b) => { const on = placeOn(place, b.dataset.qp); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); const b = $('#q-build'); b.disabled = !picked.size; b.textContent = picked.size ? 'Build my workout' : 'Pick an area first'; };
-  bindPicker($('#bmp'), picked, paint);
+  bindPicker($('#bmp'), picked, paint); bindFavs($('#sheet-body')); markResting($('#bmp'));
   document.querySelectorAll('[data-qm]').forEach((b) => b.addEventListener('click', () => { mins = +b.dataset.qm; paint(); }));
   document.querySelectorAll('[data-qp]').forEach((b) => b.addEventListener('click', () => { place = tapPlace(place, b.dataset.qp); paint(); }));
   $('#q-build').addEventListener('click', async () => {
@@ -683,7 +821,7 @@ function exCard(it) {
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
       ${setsHtml(it, sets, sg, unitLabel)}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
-      <button class="btn" data-addset="${it.id}">+ Set</button>${it.extra && state.day === 'quick' || state.day !== 'quick' && (PROGRAM.beginner || !PROGRAM.days[state.day]) ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
+      <button class="btn" data-addset="${it.id}">+ Set</button>${it.id === 'brisk-walk' || it.extra && state.day === 'quick' || state.day !== 'quick' && (PROGRAM.beginner || !PROGRAM.days[state.day]) ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
       ${it.easier ? `<div class="easier"><p class="kv">Tougher version of ${esc(EXERCISES[it.easier].name)}.</p><button class="btn small" data-easier="${it.id}">Too hard? Use the easier move</button></div>` : ''}
       ${it.swapped ? `<p class="kv">Swapped in for ${esc(EXERCISES[it.swapped]?.name || '')}.</p>` : ''}
       <details class="notes exn" ${state.session.exNotes?.[it.id] ? 'open' : ''}><summary>📝 Note for next time <small>tap to add</small></summary>${noteField({ val: state.session.exNotes?.[it.id], groups: NOTE.exercise, attrs: `data-exnote="${it.id}"`, ph: 'e.g. seat height 4', mic: voice.micBtn(), label: 'Exercise note' })}</details>
@@ -702,8 +840,9 @@ function openFinish() {
     </form>`);
   const f = $('#fin'); f.querySelector('.tpick').classList.add('pain');
   f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
+    const b = baseDay(s.day); if (b && !s.quick) s.base = { items: b.items, finisher: b.finisher || '', place: homeToday() ? homePlace() : state.profile.place }; // so it can be saved as a favourite later
     s.plan = dayOf(s.day)?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
-    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(s); });
+    const day = dayOf(s.day); await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(s, day); });
 }
 
 async function blockNote() {
@@ -827,8 +966,7 @@ function checkinAdvice(c) {
       else if (c.wkChange < -1) out.push({ id: 'kcal+', t: `You're losing fast (${r1(c.wkChange)}% this week). Add about 150 kcal a day to protect muscle and energy.`, apply: set({ kcalAdj: (+p.kcalAdj || 0) + 150 }), label: 'Raise my calories' });
       else out.push({ id: 'ok', t: `Weight is moving at ${r1(Math.abs(c.wkChange))}% a week, right in the 0.5 to 1% target. Keep everything the same.` });
     } else if (p.goal === 'fat') out.push({ id: 'weigh', t: `Only ${c.weighIns} weigh-in${c.weighIns === 1 ? '' : 's'} this week. Weigh most mornings so the check-in can read your trend.` });
-    const careful = buildPlan({ ...p, extraSet: 0 }).days[Object.keys(PROGRAM.days)[0]].items[0]?.sets === 2;
-    if (careful && !p.extraSet && c.weeks >= 2 && (c.pain == null || c.pain <= 3)) out.push({ id: 'sets', t: 'Sessions are on track and pain is low. Time to add a 3rd set to each exercise.', apply: set({ extraSet: 1 }), label: 'Add the 3rd set' });
+    if (canAddSet(p) && c.weeks >= 2 && (c.pain == null || c.pain <= 3)) out.push({ id: 'sets', t: 'Sessions are on track and pain is low. Time for 3 sets of every exercise.', apply: set({ extraSet: 1 }), label: 'Add the 3rd set' });
   }
   if (c.form != null && c.form < 70) out.push({ id: 'form', t: `Average form score was ${c.form}. Keep the same weights for 2 weeks and film a set of each lift to clean them up.` });
   if (c.weeks >= 5 && (!p.lastDeload || (Date.now() - parseYmd(p.lastDeload)) / 864e5 > 35)) out.push({ id: 'deload', t: `${c.weeks} weeks of steady training. Take a lighter week: 2 sets at about 60% of your weights, then back to normal.`,
@@ -1151,8 +1289,8 @@ async function renderDay(d, x) {
       if (!done.length && !note) return '';
       return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(wt(t.kg || 0))} × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
-    return `<div class="note"><b>${esc((s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Daily routine', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
-      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}`;
+    return `<div class="note"><b>${esc(s.quick?.name || (s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Daily routine', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
+      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}${favSource(s) ? `<button class="linkish fav-h" data-hfav="${esc(s.id)}">${favOf(s) ? '♥ In your favourites' : '♡ Save to do again'}</button>` : ''}`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
@@ -1179,6 +1317,7 @@ async function renderDay(d, x) {
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
   view.querySelectorAll('[data-wx]').forEach((b) => b.addEventListener('click', () => wornSheet(dayRec.extra[+b.dataset.wx].worn, async (w) => { dayRec.extra[+b.dataset.wx].worn = w; await saveDay(); })));
+  view.querySelectorAll('[data-hfav]').forEach((b) => b.addEventListener('click', () => heartTap(x.s.find((s) => s.id === b.dataset.hfav))));
   view.querySelectorAll('[data-wsess]').forEach((b) => b.addEventListener('click', () => wornSheet(x.s.find((s) => s.id === b.dataset.wsess).worn, (w) => saveSessionWorn(b.dataset.wsess, w))));
 }
 
@@ -1384,7 +1523,7 @@ function bindBreak() {
   $('#brk-keep')?.addEventListener('click', async () => { const { last } = await myStats(); await saveBreaks(br.add(state.settings.breaks, br.shift(last, 1), daysAgo(1))); fun.buzz(); await renderToday(); toast('🔥 Your streak is safe'); });
   $('#hero-ten')?.addEventListener('click', async (e) => {
     e.currentTarget.disabled = true;
-    await makeQuick({ areas: ['legs', 'chest', 'core', 'glutes'], mins: 10, place: 'bodyweight', seed: new Date().getDate() });
+    await makeQuick({ areas: ['legs', 'chest', 'core', 'glutes'], mins: 10, easy: true, place: 'bodyweight', seed: new Date().getDate() });
     state.open = state.quick?.items[0]?.id || null; await renderToday(); $('#q-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   $('#hero-walk')?.addEventListener('click', () => quickLog(QUICK.findIndex((q) => q[1] === 'Walk'), 10));
@@ -1399,7 +1538,7 @@ async function heroHtml(mood, goalCard = '') {
     : back && !going ? '<button class="btn primary wide big" id="hero-ten">Start 10 easy minutes ▸</button>'
     : doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
     : ownCoach() && !(back && going) ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
-    : going ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start quick workout ▸</button>'
+    : going ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start ' + esc(state.quick.name || 'quick workout') + ' ▸</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
   const recover = doneToday ? '<button class="btn wide rc-btn" id="hero-rec">🧊 Find recovery near me</button>' : '';
   return `${brk ? breakHero(mood) : back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
@@ -1457,7 +1596,7 @@ function toast(text, actions = []) {
   t.querySelectorAll('[data-ta]').forEach((b) => b.addEventListener('click', () => { t.classList.remove('on'); actions[b.dataset.ta][1](); }));
   t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 6000);
 }
-async function celebrate(s) {
+async function celebrate(s, day) {
   fun.confetti(); fun.buzz([20, 40, 20]);
   const st = await myStats(), { fresh } = await fun.checkBadges(st);
   const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags();
@@ -1468,10 +1607,14 @@ async function celebrate(s) {
     ${bestsHtml(bests, groups, tags)}
     <div id="wornq"></div>
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
+    ${day && !s.guide?.cool && !(s.pain > 3) ? `<button class="btn wide rc-btn" id="cel-cool">🌿 Cool down · ${guideMins(guideFor('cool', day))} min</button>` : ''}
     <button class="btn wide rc-btn" id="cel-rec">🧊 Find recovery near me</button>
+    ${!favSource(s) || favOf(s) ? '' : '<button class="btn wide" id="cel-fav" style="margin-top:8px">♡ Save to do again</button>'}
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
+  $('#cel-fav')?.addEventListener('click', async (e) => { const b = e.currentTarget; b.disabled = true; await addFav(s); b.textContent = '♥ Saved to your favourites'; if (state.tab === 'today') renderToday(); });
   bindBests(bests, groups);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
+  $('#cel-cool')?.addEventListener('click', () => { const back = sheetBack(); guideSheet('cool', { s, d: day, back: () => { back(); if (s.guide?.cool) $('#cel-cool')?.remove(); } }); });
   $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
   wornAsk($('#wornq'), { what: 'session', mins: planMins(s) }, (w) => saveSessionWorn(s.id, w)); // not state.session: a finished day is locked and Home has moved on
 }
@@ -3474,7 +3617,7 @@ const STEPS = [
     { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300, step: 0.5, lo: 40, hi: 160, start: 75 },
   ] },
   { title: 'Your goals', sub: 'A clear target and a date keep you going. Your goals stay on your phone.', custom: 'goal', fields: [
-    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
+    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['steady', 'In between: I train 2 or 3 times a week'], ['regular', 'Experienced: a year or more of training']] },
   ] },
   { title: 'Where do you want to focus?', sub: 'Tap the body. We add more work there and still train your whole body.', custom: 'focus', fields: [] },
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [
@@ -3906,7 +4049,7 @@ function settleBars() {
     }, 120);
   };
   document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); } });
-  document.addEventListener('focusout', settle);
+  document.addEventListener('focusout', (e) => { if (typing(e.target)) settle(); }); // not for buttons: the nudge would stop a scroll that Start has just begun
   window.visualViewport?.addEventListener('resize', () => { if (!typing(document.activeElement)) settle(); });
 }
 

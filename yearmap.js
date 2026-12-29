@@ -46,7 +46,7 @@ export const AIM = 2; // times a week for each area (WHO: muscle work for the ma
 export const level = (w) => (w >= AIM * 0.85 ? 3 : w >= 1 ? 2 : w > 0 ? 1 : 0);
 
 // sore spots from setup: never suggest extra work there
-const SORE = { back: ['back'], knee: ['legs', 'calves'], shoulder: ['shoulders'] };
+export const SORE = { back: ['back'], knee: ['legs', 'calves'], shoulder: ['shoulders'] };
 
 export function yearSummary({ sessions, dayRecords, injuries = [], today }) {
   const days = trainingDays(sessions, dayRecords), dates = Object.keys(days).filter((d) => d <= today).sort();
