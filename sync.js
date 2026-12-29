@@ -134,10 +134,19 @@ export async function chatUnread(groups) {
   if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
+  if (!!j.remind !== !!(await db.get('kv', 'remindOk').catch(() => null))) await db.put('kv', !!j.remind, 'remindOk');
   await db.put('kv', { at: Date.now(), groups: out }, 'unread'); return out;
 }
 // Phone notifications (push.js)
-export const pushOn = (sub, tz, quiet, hello) => gcall('webpush_on', { sub, tz, quiet, hello });
+export const pushOn = (sub, tz, quiet, hello, msgs) => gcall('webpush_on', { sub, tz, quiet, hello, msgs });
+// Can the script send notifications and reminders? For people without a group (groups hear it from chat_unread). Says nothing about who asks.
+export async function pushInfo() {
+  if (!enabled() || !navigator.onLine || (await db.get('kv', 'remindOk').catch(() => null))) return;
+  if (Date.now() - ((await db.get('kv', 'remindAt').catch(() => null)) || 0) < 6 * 36e5) return;
+  const j = await (await fetch(SYNC_URL + '?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
+  if (j.push_key && j.remind) { await db.put('kv', j.push_key, 'pushKey'); await db.put('kv', true, 'remindOk'); }
+}
+export const remindSet = (r) => gcall('remind_set', r);
 export const pushOff = (endpoint) => gcall('webpush_off', { endpoint });
 export async function groupInbox() { const j = await gcall('group_inbox'), v = { at: Date.now(), items: j.items || [], asks: j.asks || [], buddies: j.buddies || [] }; await db.put('kv', v, 'inbox'); return v; }
 // Answer to "Sam might like a hello from you"

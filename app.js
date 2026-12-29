@@ -11,6 +11,7 @@ import * as push from './push.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
+import * as rem from './remind.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
 import * as rcp from './recipes.js';
@@ -38,7 +39,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '77';
+export const APP_VERSION = '80';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -72,13 +73,14 @@ async function boot() {
   if (state.profile) PROGRAM = state.plan = makePlan(state.profile);
   const syncReady = sync.init(state.profile);
   db.get('kv', 'unread').then((u) => { if (u?.groups && !unreadAt) { unread = u.groups; paintUnread(); push.showUnread(unread); } }).catch(() => {}); syncReady.then(() => refreshUnread(true)).then(() => push.keepFresh()).catch(() => {});
+  syncReady.then(() => rem.send(state.settings)).catch(() => {});
   // being in a group shares active days (fixes phones where the old sharing flag was lost); share past days once
   syncReady.then(async () => {
     if (!state.profile || !(await myGroups()).length) return;
     sync.setInGroups(true);
     if (!(await db.get('kv', 'daysShared26').catch(() => null))) { await shareActiveDays(); await db.put('kv', 1, 'daysShared26'); }
   }).catch(() => {});
-  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked', 'breaksSent', 'inbox']);
+  const quiet = new Set(['syncq', 'lastSync', 'lastBackup', 'board', 'blockSeen', 'health', 'account', 'device', 'push', 'pushKey', 'pushAsked', 'breaksSent', 'inbox', 'remindOk', 'remindAt', 'remindSent', 'remindInfo', 'remindAsked']);
   db.onWrite((store, key) => { if (store !== 'videos' && !quiet.has(key) && !/^(gboard|recipes?|dayShared|chat|chatSeen):|^unread$/.test(String(key))) account.scheduleBackup(); });
   account.backup().catch(() => {});
   db.persist();
@@ -114,15 +116,16 @@ async function boot() {
   try { if (state.pendingJoin) localStorage.setItem('pendingJoin', state.pendingJoin); else state.pendingJoin = localStorage.getItem('pendingJoin') || null; } catch { /* none */ }
   if (!state.profile) return renderSetup();
   if (state.pendingJoin) return go('friends');
-  if (/^#(chat|group)=/.test(location.hash)) return openFromNotification(location.hash.slice(1));
+  if (/^#((chat|group)=|workout$)/.test(location.hash)) return openFromNotification(location.hash.slice(1));
   go(location.hash.slice(1) || 'today');
 }
-// A tapped notification: "chat=<group>", "group=<group>" or "today"
+// A tapped notification: "chat=<group>", "group=<group>", "workout" (a reminder) or "today"
 async function openFromNotification(to) {
   if (!state.profile || document.body.classList.contains('setup')) return;
   const [what, id] = String(to).split('='), g = id && (await myGroups()).find((x) => x.id === id);
   if (rec.stream) return; // never interrupt a recording
   if ($('#sheet').open) closeSheet(true);
+  if (what === 'workout') return openWorkout();
   if (!g) return go('today');
   Object.assign(fr, { group: g.id, list: false, news: false, ppl: false }); go('friends');
   if (what === 'chat') chatSheet(g, () => { if (state.tab === 'friends') renderFriends(); });
@@ -252,7 +255,7 @@ async function drawToday(run, at) {
       <div class="row"><button class="btn primary small" data-pt>Log a workout</button><button class="btn small" data-quick>⚡ Build me one</button><button class="btn small" id="own-off">Show the app's workouts</button></div></div>${day === 'quick' ? body : ''}`
     : `<div class="day-pick">${chips}</div>${homeBtn}`;
   const buddies = mood.brk ? '' : await buddyNotes(['live'], mood.st.days), buddyNews = mood.brk ? '' : await buddyNotes(['invite', 'result'], mood.st.days);
-  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body}`;
+  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${await remindNote(mood)}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -261,7 +264,7 @@ async function drawToday(run, at) {
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   $('#mkplan')?.addEventListener('click', () => renderSetup(true));
   $('#mkacc')?.addEventListener('click', () => drawCreateAccount(false));
-  bindGoalCard(view); bindRenameNote(); bindBreak();
+  bindGoalCard(view); bindRenameNote(); bindBreak(); bindRemindNote(); keepReminder().catch(() => {});
   if (!mood.brk && !mood.back && !noPlan() && !goalsOf(state.profile).length && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
@@ -272,10 +275,7 @@ async function drawToday(run, at) {
     PROGRAM = state.plan = makePlan(state.profile); state.open = null; renderToday();
   }));
   view.querySelectorAll('[data-swap]').forEach((b) => b.addEventListener('click', () => swapSheet(planItem(b.dataset.swap))));
-  $('#hero-go')?.addEventListener('click', () => {
-    const k = $('#hero-go').dataset.go; const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
-    state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  });
+  $('#hero-go')?.addEventListener('click', () => startDay($('#hero-go').dataset.go));
   view.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => quickSheet()));
   $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, seed: (state.quick.seed || 0) + 1 }));
   $('#hero-photo')?.addEventListener('click', () => photoSheet());
@@ -307,6 +307,65 @@ async function drawToday(run, at) {
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
+}
+// Opens a day's first move that isn't done yet
+function startDay(k) {
+  const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
+  state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+// The workout for a date: the planned one, or the next open one on a day without a plan (people pick their own reminder days)
+const nextDay = (d) => planDay(d) || Object.keys(PROGRAM.days).find((k) => !state.locked[k]);
+async function openWorkout() {
+  state.day = null; go('today'); await todayDone;
+  if (state.day === 'quick') return startDay('quick');
+  const k = doneToday() || ownCoach() || br.current(state.settings.breaks) ? null : nextDay(new Date()); if (k) startDay(k);
+}
+/* ---------- Workout reminders (remind.js): one offer on Home, and a place in Settings ---------- */
+async function keepReminder(sendIt = true) {
+  if (sendIt && !state.settings.remind?.on) return;
+  const days = {}, week = weekKey(ymd());
+  if (!ownCoach()) for (let i = 0; i < 14; i++) { const d = new Date(); d.setDate(d.getDate() + i); const same = weekKey(ymd(d)) === week, k = same ? nextDay(d) : planDay(d);
+    if (k) days[ymd(d)] = `${PROGRAM.days[k].title} is ready. Tap to start.`; else if (same) days[ymd(d)] = 'You\'ve done all your workouts this week. A walk is a bonus.'; }
+  await rem.keepInfo(days, noPlan() ? 'Even a 10-minute walk counts.' : ownCoach() ? 'Tap to log it when you\'re done.' : 'Your workout is ready. Tap to start.');
+  if (sendIt) await rem.send(state.settings);
+}
+async function remindNote(mood) {
+  if (state.settings.remind || mood.brk || mood.back || !mood.st.last || !(await rem.ready()) || push.blocked() || (await db.get('kv', 'remindAsked').catch(() => null))) return '';
+  return `<div class="note remind"><p><b>⏰ Want a reminder on workout days?</b></p><p class="kv">Pick your days and a time. It pops up on your phone.</p>
+    <div class="row"><button class="btn small primary" id="rm-yes">Pick days and time</button><button class="btn small" id="rm-no">Not now</button></div></div>`;
+}
+function bindRemindNote() {
+  $('#rm-yes')?.addEventListener('click', () => remindSheet());
+  $('#rm-no')?.addEventListener('click', async () => { await db.put('kv', 1, 'remindAsked'); $('.note.remind')?.remove(); toast('OK. You can set one any time in Settings.'); });
+}
+async function remindSheet(after) {
+  const was = state.settings.remind, on = await rem.isOn(state.settings), plan = Object.keys(PROGRAM.schedule).map(Number);
+  let days = [...(was?.days || (plan.length && !ownCoach() ? plan : [1, 3, 5]))];
+  sheet(`<div class="sheet-head"><h2>Workout reminders</h2><button class="btn small" data-close>Close</button></div>
+    <p>A reminder pops up on your phone, even when FitBurrow is closed. Tap it to open your workout.</p>
+    <form class="form" id="rmf"><div><p class="lbl">Which days?</p><div class="rm-d" role="group" aria-label="Which days">${rem.WEEK.map((d) => `<button type="button" class="chip" data-wd="${d}" aria-label="${esc(rem.dayName(d, 'long'))}">${esc(rem.dayName(d))}</button>`).join('')}</div></div>
+    <div><p class="lbl">What time?</p>${timeField(was?.time || '18:00')}</div>
+    <p class="rm-s" id="rm-s" role="status"></p><p class="kv">No reminder if you've already trained that day, or while you're on a break.</p>
+    <p class="err" id="rm-err" role="alert"></p><button class="btn primary big wide">${on ? 'Save' : 'Remind me'}</button>${on ? '<button type="button" class="btn wide" id="rm-off">Turn off reminders</button>' : ''}</form>`);
+  const f = $('#rmf'), t = f.time, go = f.querySelector('.big'), err = $('#rm-err');
+  const paint = () => { f.querySelectorAll('[data-wd]').forEach((b) => { const x = days.includes(+b.dataset.wd); b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
+    $('#rm-s').textContent = !days.length ? 'Pick at least one day.' : t.value ? `⏰ ${rem.text({ days, time: t.value })}` : 'Pick a time.'; go.disabled = !days.length || !t.value; };
+  f.querySelectorAll('[data-wd]').forEach((b) => b.addEventListener('click', () => { const d = +b.dataset.wd; days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort(); paint(); }));
+  bindTime(f, paint); t.addEventListener('input', paint); paint();
+  // saved on the phone only once the script has it, so the app never promises a reminder that won't come
+  const save = async (r, btn, busy, done) => {
+    const label = btn.textContent, turning = r.on; f.querySelectorAll('.btn').forEach((b) => { b.disabled = true; }); btn.textContent = busy; err.textContent = '';
+    try {
+      if (turning) { await push.allow(); await keepReminder(false); }
+      await rem.send({ ...state.settings, remind: r }, true);
+      state.settings = { ...state.settings, remind: r }; await db.put('kv', state.settings, 'settings'); await db.put('kv', 1, 'remindAsked');
+      if (!turning && !(await push.isOn())) await push.turnOff().catch(() => {}); // nothing else needs this phone's address
+      if (after) after(); else closeSheet(true);
+      if (state.tab === 'today') renderToday(); toast(done);
+    } catch (er) { f.querySelectorAll('.btn').forEach((b) => { b.disabled = false; }); btn.textContent = label; err.textContent = er.message.replace(/\.?$/, '.'); }
+  };
+  f.addEventListener('submit', (e) => { e.preventDefault(); const r = { on: true, days, time: t.value }; save(r, go, 'Saving…', `⏰ Reminder set: ${rem.text(r)}`); });
+  $('#rm-off')?.addEventListener('click', (e) => save({ on: false, days, time: t.value || '18:00' }, e.currentTarget, 'Turning off…', 'Reminders are off'));
 }
 // Shown once today's plan workout is finished, or every plan day of the week is
 function lockedHtml() {
@@ -1988,7 +2047,7 @@ function paintUnread() {
 async function refreshUnread(force) {
   if (unreadBusy || document.hidden || !sync.enabled() || !navigator.onLine) return;
   if (!force && Date.now() - unreadAt < 10000) return;
-  const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); push.showUnread(unread); return; }
+  const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); push.showUnread(unread); await sync.pushInfo().catch(() => {}); return; }
   unreadBusy = true; unreadAt = Date.now();
   try {
     const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread(); push.showUnread(unread);
@@ -2017,20 +2076,22 @@ function bindPushNote() {
 }
 async function drawPushSettings() {
   const box = $('#set-push'); if (!box) return;
-  const on = await push.isOn(), quiet = await push.quiet(), ready = await push.ready();
+  const on = await push.isOn(), quiet = await push.quiet(), ready = await push.ready(), canRemind = await rem.ready(), reminding = await rem.isOn(state.settings);
   if (!push.supported()) { box.innerHTML = IOS && !STANDALONE ? '<h2>Notifications</h2><p class="kv">Add FitBurrow to your Home Screen first (see Install below), then turn on notifications there.</p>' : ''; return; }
   if (!ready && !on) { box.innerHTML = ''; return; }
   box.innerHTML = `<h2>Notifications</h2>
     ${push.blocked() ? `<p class="kv">Notifications are blocked for FitBurrow. ${IOS ? 'On your iPhone, open Settings → Notifications → FitBurrow and allow them' : ANDROID ? 'Press and hold the FitBurrow icon, tap App info → Notifications and allow them' : 'Allow them in your browser\'s settings for this site'}, then come back here.</p>`
     : `<label class="check"><input type="checkbox" id="push-on" ${on ? 'checked' : ''}> <span>Tell me about new messages<br><small class="kv">Also high-fives and hellos from your groups. Shows on your phone even when FitBurrow is closed.</small></span></label>
-      ${on ? `<label class="check"><input type="checkbox" id="push-quiet" ${quiet ? 'checked' : ''}> <span>Quiet at night<br><small class="kv">Nothing from 10 pm to 7 am. You get one summary in the morning.</small></span></label>` : ''}`}
-    <p class="kv" id="push-st" role="status"></p>`;
+      ${on ? `<label class="check"><input type="checkbox" id="push-quiet" ${quiet ? 'checked' : ''}> <span>Quiet at night<br><small class="kv">No messages from 10 pm to 7 am. You get one summary in the morning.</small></span></label>` : ''}
+      <p class="kv" id="push-st" role="status"></p>
+      ${canRemind ? `<h2>Workout reminders</h2><p class="kv">${reminding ? '⏰ ' + esc(rem.text(state.settings.remind)) : 'Get a reminder on your workout days, at the time you pick.'}</p><button type="button" class="btn wide" id="set-remind">${reminding ? 'Change or turn off' : '⏰ Set a reminder'}</button>` : ''}`}`;
+  $('#set-remind')?.addEventListener('click', () => remindSheet(async () => { openSettings(); await drawPushSettings(); $('#set-remind')?.scrollIntoView({ block: 'center' }); }));
   const change = (id, busy, fn) => $(id)?.addEventListener('change', async (e) => {
     const v = e.target.checked; e.target.disabled = true; $('#push-st').textContent = busy; let msg;
     try { msg = await fn(v); } catch (er) { msg = er.message + '.'; }
     await drawPushSettings(); if ($('#push-st')) $('#push-st').textContent = msg;
   });
-  change('#push-on', 'One moment…', async (v) => { if (v) { await push.turnOn(); return 'Notifications are on.'; } await push.turnOff(); return 'Notifications are off.'; });
+  change('#push-on', 'One moment…', async (v) => { if (v) { await push.turnOn(); return 'Notifications are on.'; } await push.turnOff(reminding); return reminding ? 'No more messages. Your workout reminders stay on.' : 'Notifications are off.'; });
   change('#push-quiet', 'Saving…', async (v) => { await push.setQuiet(v); return v ? 'Quiet from 10 pm to 7 am.' : 'Notifications can come at any time.'; });
 }
 async function chatNote() {
@@ -2417,12 +2478,18 @@ function plansSheet(g, get, draw) {
   };
   show();
 }
+// A time to tap: half an hour earlier or later, or the phone's own clock
+const timeField = (v) => `<div class="tg-t"><button type="button" class="btn" data-m="-30" aria-label="30 minutes earlier">−</button><input type="time" name="time" value="${v}" required aria-label="Time"><button type="button" class="btn" data-m="30" aria-label="30 minutes later">＋</button></div>`;
+function bindTime(f, then) {
+  const t = f.time;
+  f.querySelectorAll('[data-m]').forEach((x) => x.addEventListener('click', () => { const [h, m] = (t.value || '08:00').split(':').map(Number), n = (h * 60 + m + +x.dataset.m + 1440) % 1440; t.value = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; then?.(); }));
+}
 function planSheet(g, get, draw) {
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return [ymd(d), i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short' })]; });
   sheet(`<div class="sheet-head"><h2>Plan something</h2><button class="btn small" data-close>Close</button></div><form class="form" id="plf">
     <div><p class="lbl">What?</p>${pickField({ name: 'what', label: 'What', val: 'walk', opts: Object.entries(tog.WHAT).map(([k, v]) => [k, v.join(' ')]), own: '✏️ Something else', max: 40, ph: 'Such as bowling' })}</div>
     <div><p class="lbl">Which day?</p>${pickField({ name: 'day', label: 'Which day', val: days[1][0], opts: days, own: '' })}</div>
-    <div><p class="lbl">What time?</p><div class="tg-t"><button type="button" class="btn" data-m="-30" aria-label="30 minutes earlier">−</button><input type="time" name="time" value="08:00" required aria-label="Time"><button type="button" class="btn" data-m="30" aria-label="30 minutes later">＋</button></div></div>
+    <div><p class="lbl">What time?</p>${timeField('08:00')}</div>
     <div><p class="lbl">Where?</p>${pickField({ name: 'place', label: 'Where', val: 'park', opts: Object.entries(tog.WHERE).map(([k, v]) => [k, v[0]]), own: '' })}
       <span class="field"><input id="pl-where" maxlength="60" placeholder="Or type any place…" aria-label="Or type any place" autocomplete="off" enterkeyhint="done"></span></div>
     <p class="err" id="pl-err" role="alert"></p><button class="btn primary big wide">Ask the group</button></form>`);
@@ -2431,7 +2498,7 @@ function planSheet(g, get, draw) {
   own.addEventListener('input', () => { const v = own.value.trim(), k = v ? '' : 'park'; f.place.value = v || k; spots.forEach((x) => { const on = x.dataset.v === k; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); });
   f.place.addEventListener('change', () => { own.value = ''; });
   own.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); own.blur(); } }); // Done closes the keyboard, it doesn't send
-  f.querySelectorAll('[data-m]').forEach((x) => x.addEventListener('click', () => { const [h, m] = (t.value || '08:00').split(':').map(Number), n = (h * 60 + m + +x.dataset.m + 1440) % 1440; t.value = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; }));
+  bindTime(f);
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); const go = f.querySelector('.big'), bad = (m) => { $('#pl-err').textContent = m; }, what = f.what.value.trim(), place = f.place.value.trim(); bad('');
     if (!what) return bad('Say what you want to do.'); if (!t.value) return bad('Pick a time.');
@@ -3580,7 +3647,7 @@ function openPrivacy() {
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
-    <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
+    <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
     <h3>Recovery near me</h3><p>FitBurrow doesn't ask for your location or record what you tap. Each button opens a search in Google Maps, which may use your location to find places close to you. Google's own privacy rules apply there.</p>
@@ -3593,7 +3660,7 @@ async function deleteEverything() {
     <p class="err" id="del-err"></p><button type="button" class="btn danger wide hold" id="del-go">Press and hold for 3 seconds to delete everything</button>`);
   bindHold($('#del-go'), 3000, async () => {
     const btn = $('#del-go'); btn.disabled = true; btn.textContent = 'Deleting…';
-    const shared = sync.enabled() && (state.profile?.consentSync || state.profile?.community || (await account.get()) || (await myGroups()).length);
+    const shared = sync.enabled() && (state.settings.remind || state.profile?.consentSync || state.profile?.community || (await account.get()) || (await myGroups()).length);
     if (shared) {
       try { await sync.deleteMe(); }
       catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Press and hold for 3 seconds to delete everything'; return; }

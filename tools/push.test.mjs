@@ -53,7 +53,7 @@ assert.equal(call({ action: 'webpush_on', person_id: priya, sub: phone().sub }).
 assert(call({ action: 'chat_send', person_id: maya, group: g, text: 'hi' }).ok); assert.equal(take().length, 0);
 
 // 3. switched on
-ctx.authorise(); const pub = props.PUSH_PUBLIC; ctx.authorise(); assert.equal(props.PUSH_PUBLIC, pub); assert.equal(triggers.length, 1);
+ctx.authorise(); const pub = props.PUSH_PUBLIC; ctx.authorise(); assert.equal(props.PUSH_PUBLIC, pub); assert.deepEqual(triggers.map((t) => t.getHandlerFunction()), ['pushMorning', 'pushReminders']);
 const key = call({ action: 'chat_unread', person_id: maya, seen: {} }).push_key; assert.equal(key, pub);
 clock = Date.parse('2027-01-05T12:00:00Z');
 const P = phone(), J = phone(), M = phone(), Z = phone(), on = (person_id, ph, o = {}) => call({ action: 'webpush_on', person_id, sub: ph.sub, tz: 'Europe/London', ...o });

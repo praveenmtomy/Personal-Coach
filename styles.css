@@ -706,3 +706,6 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 @container (max-width:19em){.lvl-row{grid-template-columns:1fr 1fr}.lvl-row b{grid-row:1;grid-column:1/-1}}
 /* Gym or home, and what you have at home */
 .home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}
+/* Workout reminders */
+.rm-d{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:6px}.rm-d .chip{padding:0;min-height:50px;border-radius:14px;font-size:.875rem;overflow:hidden}
+.rm-s{margin:4px 0 0;font-weight:800;font-size:1.0625rem}.note.remind p{margin:0 0 6px}.note.remind .row{flex-wrap:wrap}

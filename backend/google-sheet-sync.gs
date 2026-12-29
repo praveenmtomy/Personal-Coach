@@ -33,7 +33,10 @@ const TABS = {
   // Group chat: text, plus an optional photo or 10-second video (kept PHOTO_DAYS in "blobs"). Text is deleted after 30 days.
   chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
   // Phones that turned notifications on: where to send, the phone's time zone, "quiet at night", and what is waiting for the morning
-  web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated'],
+  web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated', 'msgs'], // msgs: 'no' = only workout reminders
+  // Workout reminders: days = "d135" (0 = Sunday), at = minutes after midnight on their clock, done = last day they trained,
+  // sent = the last day a reminder went out. The "d" in front keeps the Sheet from turning these into numbers or dates.
+  reminders: ['id', 'person_id', 'days', 'at', 'tz', 'done', 'sent', 'updated'],
   // Breaks people take (holiday, sick days): only the dates, never why. "list" is [{from, until}], until '' = until they're back
   breaks: ['id', 'person_id', 'list', 'updated'],
   // Someone went quiet and one friend (from_id) was asked to say hi to them (to_id). status: '' waiting, 'hi' said hi, 'no' not now
@@ -53,7 +56,7 @@ const TABS = {
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'remind_set', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -147,6 +150,7 @@ function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
   if (e && e.parameter && e.parameter.action === 'stats') return out(publicStats());
   if (e && e.parameter && e.parameter.action === 'health' && e.parameter.person) return out(healthFor(e.parameter.person));
+  if (e && e.parameter && e.parameter.action === 'push') return out({ ok: true, push_key: pushKey(), remind: true }); // can this script send reminders?
   return out({ ok: true, app: 'personal-coach-sync' });
 }
 
@@ -438,6 +442,7 @@ function groupAction(b) {
   if (b.action === 'delete_me') return deleteMe(me);
   if (b.action === 'webpush_on') return webpushOn(b, me);
   if (b.action === 'webpush_off') return webpushOff(b, me);
+  if (b.action === 'remind_set') return remindSet(b, me);
   if (b.action === 'chat_unread') {
     // new chat messages from others in each of my groups, since I last opened that chat (never opened: last 3 days)
     const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}, mineIds = {};
@@ -450,7 +455,7 @@ function groupAction(b) {
     });
     pushSeen(me); // they have the app open, so nothing needs to wait for the morning
     const saved = Array.isArray(b.breaks) ? (saveBreaks(me, b.breaks), true) : undefined;
-    return { ok: true, groups: out, push_key: pushKey(), breaks_ok: saved };
+    return { ok: true, groups: out, push_key: pushKey(), breaks_ok: saved, remind: true };
   }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
@@ -596,7 +601,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'recipes') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'recipes') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -701,6 +706,7 @@ function authorise() {
     props.setProperties({ PUSH_PRIVATE: b64u(big32(d)), PUSH_PUBLIC: b64u(ecBytes(ecMul(d, EC.G))) });
   }
   if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushMorning')) ScriptApp.newTrigger('pushMorning').timeBased().everyMinutes(30).create();
+  remindTimer();
   return 'OK';
 }
 
@@ -723,7 +729,7 @@ function webpushOn(b, me) {
   const sh = groupSheet('web_push');
   // keep the newest few phones per person
   rowsOf('web_push').filter((r) => String(r.person_id) === me && String(r.id) !== id).slice(0, -4).reverse().forEach((r) => sh.deleteRow(r._row));
-  const row = [id, me, ep, 'k:' + p, 'k:' + a, tz, b.quiet === false ? 'no' : 'yes', '', '', new Date()];
+  const row = [id, me, ep, 'k:' + p, 'k:' + a, tz, b.quiet === false ? 'no' : 'yes', '', '', new Date(), b.msgs === false ? 'no' : ''];
   upsertRaw('web_push', row);
   if (b.hello) PUSH_QUEUE.push({ sub: pushSub(row), msg: { title: 'Notifications are on 🎉', body: 'You\'ll see new messages here, even when FitBurrow is closed.', tag: 'hello', kind: 'hello' } });
   return { ok: true };
@@ -744,7 +750,7 @@ function pushTo(ids, msg, hold) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('web_push'); if (!sh) return;
     const col = TABS.web_push.indexOf('held') + 1;
     rowsOf('web_push').forEach((r) => {
-      if (!ids[String(r.person_id)]) return;
+      if (!ids[String(r.person_id)] || String(r.msgs) === 'no') return;
       if (String(r.quiet) !== 'no' && isQuiet(r.tz)) {
         const held = parseHeld(r.held); hold(held); sh.getRange(r._row, col).setValue(JSON.stringify(held));
         PropertiesService.getScriptProperties().setProperty('PUSH_HELD', '1');
@@ -772,6 +778,7 @@ function pushSeen(me) {
 // The 30-minute timer (made by authorise)
 function pushMorning() {
   morningSummary();
+  try { remindTimer(); remindDue(); } catch (e) { console.error('reminders: ' + e); }
   try { missYou(); } catch (e) { console.error('say hi: ' + e); }
   try { buddyResults(); } catch (e) { console.error('buddy week: ' + e); }
   try { togetherClean(); } catch (e) { console.error('together: ' + e); }
@@ -793,6 +800,50 @@ function morningSummary() {
       if (n || h.hi) PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), msg: { title: one ? h.chat[gids[0]].name : 'FitBurrow', body: [chat, hi].filter(Boolean).join(' and '), tag: one ? 'chat:' + gids[0] : 'morning', kind: n ? 'chat' : 'hi', group: one ? gids[0] : '', add } });
     });
     if (!left) props.deleteProperty('PUSH_HELD');
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- Workout reminders ----------
+   People choose their days and a time. A timer looks every 5 minutes; the 30-minute timer makes that one by itself and
+   also looks, so an updated script needs no extra step. Quiet nights don't hold these back: the person picked the time. */
+const REMIND_LATE = 60; // minutes after which a missed reminder is no longer sent
+function remindTimer() {
+  if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushReminders')) ScriptApp.newTrigger('pushReminders').timeBased().everyMinutes(5).create();
+}
+function pushReminders() { remindDue(); pushFlush(); }
+function remindSet(b, me) {
+  const sh = groupSheet('reminders'), old = rowsOf('reminders').filter((r) => String(r.person_id) === me)[0];
+  if (b.off) { if (old) sh.deleteRow(old._row); return { ok: true }; }
+  const days = [0, 1, 2, 3, 4, 5, 6].filter((d) => Array.isArray(b.days) && b.days.indexOf(d) >= 0), at = Number(b.at);
+  if (!pushKey()) return { ok: false, error: 'Notifications aren\'t switched on yet' };
+  if (!days.length || at !== Math.floor(at) || at < 0 || at > 1439) return { ok: false, error: 'Pick at least one day and a time' };
+  const tz = /^[A-Za-z0-9_+\/-]{1,50}$/.test(String(b.tz || '')) ? String(b.tz) : 'GMT', d = 'd' + days.join('');
+  // a new time that has just gone by is for next time, not for right now
+  const same = old && String(old.days) === d && Number(old.at) === at && String(old.tz) === tz, sent = same ? String(old.sent) : 'd' + remindDay(at, tz);
+  upsertRaw('reminders', [me, me, d, at, tz, /^\d{4}-\d{2}-\d{2}$/.test(String(b.done || '')) ? 'd' + b.done : '', sent, new Date()]);
+  if (Array.isArray(b.breaks)) saveBreaks(me, b.breaks);
+  return { ok: true };
+}
+// The person's date if their time came within the last hour, otherwise ''
+function remindDay(at, tz) {
+  const now = new Date(), p = Utilities.formatDate(now, tz, 'HH:mm').split(':'), late = (Number(p[0]) * 60 + Number(p[1]) - at + 1440) % 1440;
+  return late < REMIND_LATE ? Utilities.formatDate(new Date(now.getTime() - late * 60e3), tz, 'yyyy-MM-dd') : '';
+}
+function remindDue() {
+  if (!pushKey()) return;
+  const due = () => rowsOf('reminders').map((r) => ({ r, day: remindDay(Number(r.at), String(r.tz)) }))
+    .filter((x) => x.day && String(x.r.sent) !== 'd' + x.day && String(x.r.days).slice(1).indexOf(String(new Date(x.day + 'T12:00:00Z').getUTCDay())) >= 0);
+  if (!due().length) return; // most of the time there is nothing to do, and nobody has to wait for the lock
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const sh = groupSheet('reminders'), col = TABS.reminders.indexOf('sent') + 1, breaks = breaksOf(), ids = {};
+    due().forEach(({ r, day }) => {
+      sh.getRange(r._row, col).setValue('d' + day); const id = String(r.person_id);
+      const off = (breaks[id] || []).some((x) => x.from <= day && (!x.until || x.until >= day));
+      if (!off && String(r.done) !== 'd' + day) ids[id] = true;
+    });
+    // the phone itself adds which workout it is
+    rowsOf('web_push').forEach((r) => { if (ids[String(r.person_id)]) PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), ttl: 7200, msg: { title: '💪 Time for your workout', body: 'Tap to see what\'s on today.', tag: 'remind', kind: 'remind', group: '' } }); });
   } finally { lock.releaseLock(); }
 }
 
@@ -1185,7 +1236,7 @@ function buddyResults() {
 function pushFlush() {
   const q = PUSH_QUEUE; PUSH_QUEUE = []; if (!q.length) return;
   try {
-    const send = (list, empty) => UrlFetchApp.fetchAll(list.map((x) => pushRequest(x.sub, empty ? null : JSON.stringify(x.msg)))).map((r) => r.getResponseCode());
+    const send = (list, empty) => UrlFetchApp.fetchAll(list.map((x) => pushRequest(x.sub, empty ? null : JSON.stringify(x.msg), x.ttl))).map((r) => r.getResponseCode());
     const codes = send(q, false);
     // if a service refuses the encrypted text, still tell the phone that something is waiting
     const again = q.filter((x, i) => [400, 413, 415].indexOf(codes[i]) >= 0), status = {};
@@ -1205,8 +1256,8 @@ function pushResults(status) {
     });
   } finally { lock.releaseLock(); }
 }
-function pushRequest(sub, text) {
-  const req = { url: sub.endpoint, method: 'post', muteHttpExceptions: true, headers: { TTL: '86400', Urgency: 'high', Authorization: 'vapid t=' + vapidToken(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]) + ', k=' + pushKey() } };
+function pushRequest(sub, text, ttl) {
+  const req = { url: sub.endpoint, method: 'post', muteHttpExceptions: true, headers: { TTL: String(ttl || 86400), Urgency: 'high', Authorization: 'vapid t=' + vapidToken(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]) + ', k=' + pushKey() } };
   if (text !== null) { req.headers['Content-Encoding'] = 'aes128gcm'; req.contentType = 'application/octet-stream'; req.payload = signed(pushEncrypt(sub, utf8(text))); }
   return req;
 }
