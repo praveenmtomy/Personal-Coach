@@ -3,7 +3,8 @@
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const root = new URL('../../', import.meta.url).pathname, out = path.resolve(process.argv[2] || ''), HOST = 'dqengrfthwaatfsvstpy.supabase.co', KEY = 'sb_publishable_o46PMTXCio2oa0Fx6dZBjg_LBzF25T9'; // both are public by design
 if (!process.argv[2] || (fs.existsSync(out) && fs.readdirSync(out).length)) throw new Error('Give an empty folder');
-const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter((f) => !/^(native|tools|supabase|backend|\.github)\/|^\.|^README/.test(f));
+// vendor/ (the camera check, one file of 14 MB) is left out: simple hosts can choke on files over 10 MB
+const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter((f) => !/^(native|tools|supabase|backend|vendor|\.github)\/|^\.|^README/.test(f));
 for (const f of files) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.copyFileSync(path.join(root, f), path.join(out, f)); }
 const edit = (f, ...subs) => { const p = path.join(out, f); let t = fs.readFileSync(p, 'utf8'); for (const [a, b] of subs) { if (t.split(a).length < 2) throw new Error(`${f}: "${a}" not found`); t = t.replaceAll(a, b); } fs.writeFileSync(p, t); };
 fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cloud/build-test.mjs\nexport const SYNC_URL = 'https://${HOST}/functions/v1/api';\nexport const LIVE = { url: 'wss://${HOST}/realtime/v1/websocket', key: '${KEY}' };\n`);
