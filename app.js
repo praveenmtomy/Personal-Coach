@@ -36,7 +36,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '71';
+export const APP_VERSION = '72';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2191,16 +2191,21 @@ function plansSheet(g, get, draw) {
 function planSheet(g, get, draw) {
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return [ymd(d), i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short' })]; });
   sheet(`<div class="sheet-head"><h2>Plan something</h2><button class="btn small" data-close>Close</button></div><form class="form" id="plf">
-    <div><p class="lbl">What?</p>${pickField({ name: 'what', label: 'What', val: 'walk', opts: Object.entries(tog.WHAT).map(([k, v]) => [k, v.join(' ')]), own: 'Something else', max: 40, ph: 'Such as bowling' })}</div>
+    <div><p class="lbl">What?</p>${pickField({ name: 'what', label: 'What', val: 'walk', opts: Object.entries(tog.WHAT).map(([k, v]) => [k, v.join(' ')]), own: '✏️ Something else', max: 40, ph: 'Such as bowling' })}</div>
     <div><p class="lbl">Which day?</p>${pickField({ name: 'day', label: 'Which day', val: days[1][0], opts: days, own: '' })}</div>
     <div><p class="lbl">What time?</p><div class="tg-t"><button type="button" class="btn" data-m="-30" aria-label="30 minutes earlier">−</button><input type="time" name="time" value="08:00" required aria-label="Time"><button type="button" class="btn" data-m="30" aria-label="30 minutes later">＋</button></div></div>
-    <div><p class="lbl">Where?</p>${pickField({ name: 'place', label: 'Where', val: 'park', opts: Object.entries(tog.WHERE).map(([k, v]) => [k, v[0]]), own: 'Somewhere else', max: 60, ph: 'Such as the pool' })}</div>
+    <div><p class="lbl">Where?</p>${pickField({ name: 'place', label: 'Where', val: 'park', opts: Object.entries(tog.WHERE).map(([k, v]) => [k, v[0]]), own: '' })}
+      <span class="field"><input id="pl-where" maxlength="60" placeholder="Or type any place…" aria-label="Or type any place" autocomplete="off" enterkeyhint="done"></span></div>
     <p class="err" id="pl-err" role="alert"></p><button class="btn primary big wide">Ask the group</button></form>`);
-  const f = $('#plf'), t = f.time;
+  const f = $('#plf'), t = f.time, own = $('#pl-where'), spots = [...own.closest('div').querySelectorAll('.chip')];
+  // a typed place takes over from the buttons, and the other way round
+  own.addEventListener('input', () => { const v = own.value.trim(), k = v ? '' : 'park'; f.place.value = v || k; spots.forEach((x) => { const on = x.dataset.v === k; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); });
+  f.place.addEventListener('change', () => { own.value = ''; });
+  own.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); own.blur(); } }); // Done closes the keyboard, it doesn't send
   f.querySelectorAll('[data-m]').forEach((x) => x.addEventListener('click', () => { const [h, m] = (t.value || '08:00').split(':').map(Number), n = (h * 60 + m + +x.dataset.m + 1440) % 1440; t.value = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; }));
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); const go = f.querySelector('.big'), bad = (m) => { $('#pl-err').textContent = m; }, what = f.what.value.trim(), place = f.place.value.trim(); bad('');
-    if (!what) return bad('Say what you want to do.'); if (!place) return bad('Say where, or tap "Decide in chat".'); if (!t.value) return bad('Pick a time.');
+    if (!what) return bad('Say what you want to do.'); if (!t.value) return bad('Pick a time.');
     const at = new Date(`${f.day.value}T${t.value}`); if (at < Date.now()) return bad('That time has already gone. Pick a later one.');
     const plan = { what, place, at: +at, off: -at.getTimezoneOffset() }, b = get(), by = b.people.find((x) => x.me)?.name || '';
     go.disabled = true; go.textContent = 'Sending…';

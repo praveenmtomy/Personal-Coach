@@ -689,3 +689,4 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .tg-t{display:flex;align-items:center;gap:12px}.tg-t .btn{flex:none;width:60px;margin:0;font-size:1.4rem}
 .tg-t input{flex:1;min-height:52px;text-align:center;font-size:1.4rem;font-weight:800;border:1.5px solid var(--line);border-radius:14px;background:var(--card);-webkit-appearance:none;appearance:none}
 .tg-t input::-webkit-date-and-time-value{text-align:center}
+#plf .tpick+.field{margin-top:10px;min-height:48px}
