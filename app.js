@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '97';
+export const APP_VERSION = '98';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -376,7 +376,7 @@ async function remindSheet(after) {
     <p class="err" id="rm-err" role="alert"></p><button class="btn primary big wide">${on ? 'Save' : 'Remind me'}</button>${on ? '<button type="button" class="btn wide" id="rm-off">Turn off reminders</button>' : ''}</form>`);
   const f = $('#rmf'), t = f.time, go = f.querySelector('.big'), err = $('#rm-err');
   const paint = () => { f.querySelectorAll('[data-wd]').forEach((b) => { const x = days.includes(+b.dataset.wd); b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
-    $('#rm-s').textContent = !days.length ? 'Pick at least one day.' : t.value ? `⏰ ${rem.text({ days, time: t.value })}` : 'Pick a time.'; go.disabled = !days.length || !t.value; };
+    $('#rm-s').textContent = !days.length ? 'Pick at least one day.' : t.value ? `⏰ ${rem.text({ days, time: t.value })}. Next one: ${rem.next({ days, time: t.value })}.` : 'Pick a time.'; go.disabled = !days.length || !t.value; };
   f.querySelectorAll('[data-wd]').forEach((b) => b.addEventListener('click', () => { const d = +b.dataset.wd; days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort(); paint(); }));
   bindTime(f, paint); t.addEventListener('input', paint); paint();
   // saved on the phone only once the script has it, so the app never promises a reminder that won't come
