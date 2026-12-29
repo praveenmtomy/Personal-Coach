@@ -706,3 +706,19 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 @container (max-width:19em){.lvl-row{grid-template-columns:1fr 1fr}.lvl-row b{grid-row:1;grid-column:1/-1}}
 /* Gym or home, and what you have at home */
 .home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}
+
+/* make your own challenge */
+.co{gap:18px}.co .lbl{margin:0 0 6px}.co-far{display:grid;gap:8px;margin-top:10px}.co-far .seg{margin:0}#co-much>.tnum{margin-top:10px}.co-per .tchips{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.co-per .chip{padding:0;border-radius:14px}
+.co-sum{background:color-mix(in srgb,var(--amber) 14%,var(--card));border-radius:22px;padding:14px 16px;display:grid;gap:2px;text-align:center}.co-sum b{font:600 1.375rem/1.2 var(--head)}.co-sum small{color:var(--mute);font-size:.9375rem}
+.cd-rule{margin:0 0 10px;font-weight:800}#cv-log{margin:12px 0 0}
+/* Workout reminders */
+.rm-d{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:6px}.rm-d .chip{padding:0;min-height:50px;border-radius:14px;font-size:.875rem;overflow:hidden}
+.rm-s{margin:4px 0 0;font-weight:800;font-size:1.0625rem}.note.remind p{margin:0 0 6px}.note.remind .row{flex-wrap:wrap}
+/* report and block */
+.sf-link{display:block;width:100%;min-height:48px;margin-top:10px;text-align:center}.cm-more{min-height:32px;padding:4px 6px;font-size:.8125rem}
+.sf-q{margin:0 0 14px;padding:10px 14px;border-left:3px solid var(--line);color:var(--mute);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.sf-why{display:grid;gap:8px;margin:0 0 14px}.sf-why .chip{width:100%;min-height:48px;text-align:left}.sf-list{margin:0 0 16px;padding-left:20px}.sf-list li{margin:6px 0}
+.g-row>.av{flex:none}.sf-why+.check{margin-bottom:14px}#sf-send+.kv,#sf-go+.kv{margin-top:14px}
+/* small unit switch under a number's label (kg / lb, cm / ft) */
+.tnum-u{width:104px;margin:6px 0 0;padding:2px}.tnum-u button{min-height:36px;padding:0;font-size:.9375rem}
+@media (max-width:385px){.tnum.row1:has(.tnum-u){display:block}.tnum-l:has(.tnum-u){display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.tnum-l .tnum-u{margin:0}}

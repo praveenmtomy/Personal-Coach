@@ -6,30 +6,38 @@ import * as sync from './sync.js';
 const get = (k) => db.get('kv', k).catch(() => null);
 export const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 export const blocked = () => supported() && Notification.permission === 'denied';
-export const isOn = async () => supported() && Notification.permission === 'granted' && !!(await get('push'))?.on;
-export const quiet = async () => (await get('push'))?.quiet !== false;
+// isLive: this phone gets notifications at all. isOn: also for messages (someone may want only workout reminders)
+export const isLive = async () => supported() && Notification.permission === 'granted' && !!(await get('push'))?.on;
+export const isOn = async () => (await isLive()) && (await get('push'))?.msgs !== false;
+export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'GMT';
+// Off unless the person switched it on (until v88 it was on for everyone who hadn't chosen)
+export const quiet = async () => (await get('push'))?.quiet === true;
 // The server hands out its public key once notifications are set up there. Until then the app doesn't offer them.
 export const ready = async () => supported() && !!(await get('pushKey'));
 
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const same = (buf, key) => !!buf && String(new Uint8Array(buf)) === String(bytes(key));
 const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('Close FitBurrow, open it again and try once more')), 8000))]);
-async function register(hello) {
-  const reg = await swReady(), key = await get('pushKey'), was = (await get('push')) || {};
+async function register(hello, set = {}) {
+  const reg = await swReady(), key = await get('pushKey'), was = { ...(await get('push')), ...set };
   let sub = await reg.pushManager.getSubscription();
   if (sub && !same(sub.options?.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'GMT';
-  await sync.pushOn(sub.toJSON(), tz, was.quiet !== false, hello);
-  await db.put('kv', { ...was, on: true, endpoint: sub.endpoint, tz, key, person: sync.myId(), at: Date.now() }, 'push');
+  const tz = zone(), quiet = was.quiet === true;
+  await sync.pushOn(sub.toJSON(), tz, quiet, hello, was.msgs !== false);
+  await db.put('kv', { ...was, on: true, quietSent: quiet, endpoint: sub.endpoint, tz, key, person: sync.myId(), at: Date.now() }, 'push');
 }
 // Call straight from a tap: iPhone only shows its question then
-export async function turnOn() {
+async function ask() {
   const p = await Notification.requestPermission();
   if (p !== 'granted') throw new Error(p === 'denied' ? 'Notifications are blocked for FitBurrow. Turn them on in your phone\'s settings' : 'Notifications are still off');
-  await register(true);
 }
-export async function turnOff() {
+export async function turnOn() { await ask(); await register(true, { msgs: true }); }
+// For workout reminders: leaves messages as they are, or off if this phone had no notifications yet
+export async function allow() { const had = supported() && Notification.permission === 'granted'; await ask(); if (!had || !(await isLive())) await register(false, { msgs: false }); }
+// keep: workout reminders still need this phone's address, so only messages stop
+export async function turnOff(keep) {
+  if (keep) return register(false, { msgs: false });
   const was = (await get('push')) || {};
   if (was.endpoint) await sync.pushOff(was.endpoint);
   await db.put('kv', { ...was, on: false }, 'push');
@@ -41,9 +49,9 @@ export async function setQuiet(v) {
 }
 // When the app opens: phones sometimes change their notification address, and people travel or sign in as someone else
 export async function keepFresh() {
-  if (!(await isOn()) || !(await ready()) || !navigator.onLine) return;
+  if (!(await isLive()) || !(await ready()) || !navigator.onLine) return;
   const p = await get('push'), sub = await (await swReady()).pushManager.getSubscription();
-  if (sub?.endpoint === p.endpoint && p.key === (await get('pushKey')) && p.person === sync.myId() && p.tz === Intl.DateTimeFormat().resolvedOptions().timeZone && Date.now() - p.at < 7 * 864e5) return;
+  if (sub?.endpoint === p.endpoint && p.key === (await get('pushKey')) && p.person === sync.myId() && p.quietSent === (p.quiet === true) && p.tz === Intl.DateTimeFormat().resolvedOptions().timeZone && Date.now() - p.at < 7 * 864e5) return;
   await register(false);
 }
 // The app icon: a red badge with the number of unread messages (iPhone, computers). Android shows its own dot while a
