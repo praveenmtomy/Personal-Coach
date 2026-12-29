@@ -719,3 +719,6 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .sf-q{margin:0 0 14px;padding:10px 14px;border-left:3px solid var(--line);color:var(--mute);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .sf-why{display:grid;gap:8px;margin:0 0 14px}.sf-why .chip{width:100%;min-height:48px;text-align:left}.sf-list{margin:0 0 16px;padding-left:20px}.sf-list li{margin:6px 0}
 .g-row>.av{flex:none}.sf-why+.check{margin-bottom:14px}#sf-send+.kv,#sf-go+.kv{margin-top:14px}
+/* small unit switch under a number's label (kg / lb, cm / ft) */
+.tnum-u{width:104px;margin:6px 0 0;padding:2px}.tnum-u button{min-height:36px;padding:0;font-size:.9375rem}
+@media (max-width:385px){.tnum.row1:has(.tnum-u){display:block}.tnum-l:has(.tnum-u){display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.tnum-l .tnum-u{margin:0}}
