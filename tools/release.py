@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bump the app version and refresh the offline file list in sw.js.
 Usage: python3 tools/release.py 5"""
-import os, re, sys
+import hashlib, os, re, sys
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 v = sys.argv[1]
 skip = {'.git', 'tools', 'README.md', '.nojekyll', 'sw.js'}
@@ -16,6 +16,10 @@ files.sort()
 p = os.path.join(root, 'sw.js'); s = open(p).read()
 s = re.sub(r"const VERSION = '[^']*';", f"const VERSION = 'pc-{v}';", s)
 s = re.sub(r"const FILES = \[[^\]]*\];", "const FILES = " + repr(['./'] + files).replace("'", "'") + ";", s)
+h = hashlib.sha256()
+for f in files:
+    if f.startswith('vendor/'): h.update(f.encode() + open(os.path.join(root, f), 'rb').read())
+s = re.sub(r"const VENDOR = '[^']*';", f"const VENDOR = 'vendor-{h.hexdigest()[:8]}';", s)
 open(p, 'w').write(s)
 for f, pat, rep in [('app.js', r"APP_VERSION = '[^']*'", f"APP_VERSION = '{v}'"), ('index.html', r'\?v=\d+', f'?v={v}')]:
     fp = os.path.join(root, f); t = open(fp).read(); open(fp, 'w').write(re.sub(pat, rep, t))
