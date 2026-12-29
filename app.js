@@ -22,6 +22,7 @@ import * as voice from './voice.js';
 import { gearHtml } from './gear.js';
 import { recoveryHtml, RECOVERY_SAY } from './recovery.js';
 import * as cha from './challenge.js';
+import { onMyDay, dayName } from './today.js';
 import { unit, setUnit, wt, shown, toKg, liftStep, bodyStep, nextLift, guessUnit, tallUnit, setTallUnit, guessTall, shownTall, height, shownWaist, waist, waistUnit, toCm, keep } from './units.js';
 import { loadPose, Analyzer, drawPose, expandFrame, JOINTS } from './pose.js';
 let mpTs = 0; // MediaPipe needs ever-increasing timestamps
@@ -47,7 +48,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '86';
+export const APP_VERSION = '87';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2379,8 +2380,8 @@ function groupCard(g, tag, b) {
     <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span>${planLine(b)}${chalLine(b)}</span><i class="chev" aria-hidden="true">›</i>`;
 }
 async function renderGroupList(groups, tags, live) {
-  const here = () => live() && !fr.group, boards = {};
-  for (const g of groups) boards[g.id] = await myMarks(await db.get('kv', 'gboard:' + g.id).catch(() => null));
+  const here = () => live() && !fr.group, boards = {}, myDays = (await fun.activeDays(sessionDone)).days;
+  for (const g of groups) boards[g.id] = await myMarks(await db.get('kv', 'gboard:' + g.id).catch(() => null), myDays);
   const hello = (await buddyNotes(['invite', 'result'])) + (await inboxNote()) + (await pushNote());
   if (!here()) return;
   view.innerHTML = `${hello}<h2 class="gl-h">My groups</h2><p class="gl-p">Tap a group to see how everyone is going.</p>
@@ -2457,7 +2458,8 @@ async function myLog() {
 const customOf = (c) => (c?.kind === 'custom' && c.rule && c.cid ? c : null);
 const metDays = (c, log) => cha.daysMet(c.rule, log, c.start, [c.end, ymd()].sort()[0]);
 // my own row is right straight away, also offline
-async function myMarks(b) {
+async function myMarks(b, days) {
+  if (b) onMyDay(b, ymd(), days || (await fun.activeDays(sessionDone)).days);
   const c = customOf(b?.challenge), me = c && b.people?.find((x) => x.me);
   if (me) { me.done = metDays(c, await myLog()); me.progress = me.done.length; }
   return b;
@@ -2814,10 +2816,9 @@ async function fillPeople() {
 }
 function feedHtml(b) {
   const f = b?.feed || []; if (!f.length) return '';
-  const label = (d) => { const n = Math.round((parseYmd(b.today || ymd()) - parseYmd(d)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }); };
   let last = '', out = ''; const some = fr.news || f.length <= 5 ? f : f.slice(0, 4);
   for (const x of some) {
-    const l = label(x.date); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
+    const l = dayName(x.date, ymd()); if (l !== last) { out += `<p class="feed-d">${esc(l)}</p>`; last = l; }
     const av = (b.people || []).find((pp) => pp.id === x.who)?.avatar;
     out += x.kind === 'recipe' ? `<button class="feed-i photo" data-recipe="${esc(x.recipe)}">${avatarHtml(av, x.name, 'sm')}<span><b>${esc(x.name)}</b> added a recipe: “${esc(x.text)}”</span><em>See it</em></button>`
       : x.kind === 'photo'
@@ -3829,7 +3830,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
