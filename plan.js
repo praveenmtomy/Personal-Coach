@@ -306,14 +306,28 @@ function startPlan(p, week) {
 // Profiles saved before v75 had one goal, in profile.target.
 export const goalsOf = (p) => p?.goals || (p?.target?.kind ? [{ ...p.target, reached: p.goalReached || null }] : []);
 export const goalKinds = (p) => { const g = goalsOf(p); return g.length ? g.map((x) => x.kind) : p?.goal ? [p.goal === 'fat' ? 'weight' : p.goal] : []; };
-const wantsStrength = (p) => p?.exp === 'regular' && goalKinds(p).includes('strength');
+/* ---------- Experience: how much work a plan starts with ---------- */
+// profile.exp: 'starting' (own small plan), 'new' and 'returning' (gentle), 'steady' (in between, v89), 'regular' (full).
+// 45 or over, or a sore area, always starts gentle.
+const isCareful = (p) => !['steady', 'regular'].includes(p.exp) || p.age >= 45 || (p.injuries || []).length > 0;
+const isSteady = (p) => p.exp === 'steady' && !isCareful(p);
+// Sets per move: gentle 2, in between 3 on the big moves and 2 on the small ones, full 3. The check-in's extra set makes all of them 3.
+const setsOf = (p, id) => (p.extraSet ? 3 : isCareful(p) || (isSteady(p) && orderOf(id) > 1) ? 2 : 3);
+// Is there still a 3rd set for the check-in to add?
+export function canAddSet(p) {
+  const sets = (extraSet) => Object.values(buildPlan({ ...p, extraSet, deloadUntil: null }).days).flatMap((d) => d.items).reduce((t, x) => t + x.sets, 0);
+  return p.exp !== 'starting' && !p.extraSet && sets(1) > sets(0);
+}
+const wantsStrength = (p) => ['steady', 'regular'].includes(p?.exp) && goalKinds(p).includes('strength');
+// Strength means fewer, heavier reps; in between goes half as far
+const strongReps = (p, reps) => (p.exp === 'steady' ? Math.min(reps, Math.max(8, reps - 2)) : Math.max(6, reps - 4));
 
 export function buildPlan(p, opt = {}) {
   if (p.exp === 'starting') return startPlan(p, opt.week || 0);
   const block = opt.block || 0;
   const place = TEMPLATES[p.place] ? p.place : 'gym', T = TEMPLATES[place];
   const injuries = p.injuries || [];
-  const careful = p.exp !== 'regular' || p.age >= 45 || injuries.length > 0;
+  const careful = isCareful(p), steady = isSteady(p);
   const strength = wantsStrength(p);
   const deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
   const perDay = p.minutes <= 30 ? 4 : p.minutes <= 45 ? 5 : 6;
@@ -331,9 +345,9 @@ export function buildPlan(p, opt = {}) {
       }
       if (banned.includes(id) || out.some((o) => o.id === id)) { if (it.from && !banned.includes(it.from) && !out.some((o) => o.id === it.from)) { id = it.from; delete it.from; } else continue; }
       if (id !== (it.from || it.id) && DOSE[id]) { const [r, u = 'reps', e = false] = DOSE[id]; it = { ...it, reps: r, unit: u, each: e }; }
-      const reps = it.unit !== 'reps' ? it.reps : strength ? Math.max(6, it.reps - 4) : it.reps;
+      const reps = it.unit !== 'reps' ? it.reps : strength ? strongReps(p, it.reps) : it.reps;
       if (it.from === id) { it = { ...it }; delete it.from; }
-      out.push({ ...it, id, reps, sets: deload ? 2 : careful && !p.extraSet ? 2 : 3 });
+      out.push({ ...it, id, reps, sets: deload ? 2 : setsOf(p, id) });
     }
     return out.slice(0, perDay);
   };
@@ -360,7 +374,7 @@ export function buildPlan(p, opt = {}) {
         if (drop) out.splice(out.indexOf(drop), 1); else if (dayNo < lastDay || given.has(a) || out.length > perDay) continue;
       }
       const [reps, unit = 'reps', each = false] = DOSE[id] || [10];
-      out.push({ id, sets: deload || (careful && !p.extraSet) ? 2 : 3, reps: strength && unit === 'reps' ? Math.max(6, reps - 4) : reps, unit, each, ...(swapped ? { swapped } : {}) });
+      out.push({ id, sets: deload ? 2 : setsOf(p, id), reps: strength && unit === 'reps' ? strongReps(p, reps) : reps, unit, each, ...(swapped ? { swapped } : {}) });
     }
     out.forEach((x) => worked(x.id)[0].forEach((a) => given.add(a)));
     let extra = deload || out.length > perDay ? 0 : p.minutes <= 30 ? 1 : 2;
@@ -384,7 +398,8 @@ export function buildPlan(p, opt = {}) {
   if (GOAL_FIN) for (const k of keys) days[k].finisher = p.conditions === true && kind !== 'strength' ? 'Easy cardio, 10 min, at a pace where you can still talk' : GOAL_FIN;
   const order = Object.keys(days), schedule = {};
   DAY_SETS[n].forEach((wd, i) => { schedule[wd] = order[i]; });
-  const notes = [deload ? 'Lighter week: same moves, 2 sets, about 60% of your usual weights. Then back to normal.' : careful && !p.extraSet ? 'Weeks 1 to 2: 2 sets. Your check-in will add a 3rd set when you\'re ready.' : '3 sets per move.',
+  const notes = [deload ? 'Lighter week: same moves, 2 sets, about 60% of your usual weights. Then back to normal.' : careful && !p.extraSet ? 'Weeks 1 to 2: 2 sets. Your check-in will add a 3rd set when you\'re ready.'
+    : steady && Object.values(days).some((d) => d.items.some((x) => x.sets === 2)) ? '3 sets on the big moves, 2 on the smaller ones. Your check-in will add a 3rd set to those when you\'re ready.' : '3 sets per move.',
     strength ? 'Rest 2 min. Leave 2 to 3 reps in the tank.' : 'Rest 60 to 90 s. Leave 3 to 4 reps in the tank.'];
   if (focus.length) notes.push(`Extra work for your focus areas: ${areaNames(focus)}.`);
   if (injuries.length) notes.push(`Swapped moves to go easy on your ${injuries.join(', ')}. Up to 3/10 discomfort that settles by next morning is OK; sharper pain means stop that move.`);
@@ -422,7 +437,6 @@ export function moveMinutes(it) {
   const side = it.each ? 2 : 1, work = it.unit === 'min' ? it.reps * 60 : it.reps * side * (it.unit === 'reps' ? 4 : 1);
   return (it.sets * (work + (orderOf(it.id) === 1 ? 75 : 45)) + 60) / 60;
 }
-const isCareful = (p) => p.exp !== 'regular' || p.age >= 45 || (p.injuries || []).length > 0;
 // Does a move suit this person with the equipment they have today?
 export const quickFits = (id, p, place) => !!(META[id] && DOSE[id]) && PLACE_GEAR[place].includes(META[id].equip) && !(p.injuries || []).some((a) => SWAPS[a]?.[id])
   && (p.exp !== 'starting' || EASY_IDS.includes(id)) && !(id === 'pike-push-up' && (isCareful(p) || p.conditions));
@@ -433,13 +447,13 @@ export const quickDose = (id) => { const [reps, unit = 'reps', each = false] = D
 export function buildQuick(p, areas, minutes, opt = {}) {
   const picked = Object.keys(AREAS).filter((a) => areas.includes(a)), light = opt.light || [], avoid = opt.avoid || [], seed = opt.seed || 0;
   const place = PLACE_GEAR[opt.place || p.place] ? opt.place || p.place : 'gym', starting = p.exp === 'starting';
-  const careful = isCareful(p), deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
+  const careful = isCareful(p), steady = isSteady(p), deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
   const strength = wantsStrength(p);
   const easy = minutes <= 10, warm = easy ? 2 : WARM, cool = easy ? 1 : COOL;
   const ok = (id) => quickFits(id, p, place) && (!easy || (EASY_IDS.includes(id) && id !== 'step-up')); // no step needed
-  const baseSets = easy ? 1 : starting || deload || (careful && !p.extraSet) || (minutes <= 30 && picked.length >= 4) ? 2 : 3;
+  const baseSets = (id) => (easy ? 1 : starting || deload || (minutes <= 30 && picked.length >= 4) ? 2 : setsOf(p, id));
   // hard sets one area gets in a single workout: past this, more sets only add soreness
-  const cap = (a) => (light.includes(a) ? 4 : starting || deload ? 4 : careful ? 6 : 9);
+  const cap = (a) => (light.includes(a) ? 4 : starting || deload ? 4 : careful ? 6 : steady ? 8 : 9);
   const maxMoves = { 10: 3, 30: 4, 45: 6, 60: 7 }[minutes] || 5;
   const items = [...(opt.keep || [])], sets = Object.fromEntries(Object.keys(AREAS).map((a) => [a, 0]));
   const count = (it) => worked(it.id)[0].forEach((a) => { sets[a] += it.sets; });
@@ -448,7 +462,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
   const make = (id) => {
     const own = p.swaps?.[id], swapped = own && ok(own) && !items.some((x) => x.id === own) ? id : null; if (swapped) id = own;
     const [reps, unit = 'reps', each = false] = DOSE[id];
-    return { id, sets: worked(id)[0].some((a) => light.includes(a)) ? Math.min(2, baseSets) : baseSets, reps: unit !== 'reps' ? reps : starting || easy ? Math.min(reps, 10) : strength ? Math.max(6, reps - 4) : reps, unit, each, ...(swapped ? { swapped } : {}) };
+    return { id, sets: worked(id)[0].some((a) => light.includes(a)) ? Math.min(2, baseSets(id)) : baseSets(id), reps: unit !== 'reps' ? reps : starting || easy ? Math.min(reps, 10) : strength ? strongReps(p, reps) : reps, unit, each, ...(swapped ? { swapped } : {}) };
   };
   const shuffle = (id) => { let h = seed * 7919 + 17; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; return h / 9973; };
   const score = (id) => {
