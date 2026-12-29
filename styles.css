@@ -737,5 +737,10 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 /* small unit switch under a number's label (kg / lb, cm / ft) */
 .tnum-u{width:104px;margin:6px 0 0;padding:2px}.tnum-u button{min-height:36px;padding:0;font-size:.9375rem}
 @media (max-width:385px){.tnum.row1:has(.tnum-u){display:block}.tnum-l:has(.tnum-u){display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.tnum-l .tnum-u{margin:0}}
+/* resting or ready */
+:root{--rest:light-dark(#a797cf,#8b7bc0)}
+.bm-a.rs:not(.on){fill:var(--rest)}.k1.ks{background:var(--rest)}
+.bm-chips .chip.rs:not(.on){border-color:var(--rest);background:color-mix(in srgb,var(--rest) 22%,var(--card))}
+.rs-key{margin:2px 0 10px}#sheet-body #rs-quick{margin-top:10px}
 /* v95 sharing a photo: Post stays in sight, whatever the shape of the photo */
 #phf .q-go{z-index:1}#phf .q-go .err:empty{display:none}#sheet-body:has(#phf) .ph-prev{max-height:32vh;object-fit:contain;background:light-dark(#0000000d,#ffffff12)}
