@@ -706,3 +706,8 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 @container (max-width:19em){.lvl-row{grid-template-columns:1fr 1fr}.lvl-row b{grid-row:1;grid-column:1/-1}}
 /* Gym or home, and what you have at home */
 .home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}
+/* resting or ready */
+:root{--rest:light-dark(#a797cf,#8b7bc0)}
+.bm-a.rs:not(.on){fill:var(--rest)}.k1.ks{background:var(--rest)}
+.bm-chips .chip.rs:not(.on){border-color:var(--rest);background:color-mix(in srgb,var(--rest) 22%,var(--card))}
+.rs-key{margin:2px 0 10px}#sheet-body #rs-quick{margin-top:10px}
