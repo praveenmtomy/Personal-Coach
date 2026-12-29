@@ -7,7 +7,7 @@ const reps = (p) => buildPlan(p).days.A.items.map((i) => i.reps).join(), T = (p)
 const both = P('weight', 'strength');
 assert.equal(T(both).kcal, T(P('weight')).kcal); assert.equal(T(both).protein, 115); assert.equal(T(both).steps, 9000);
 assert.equal(reps(both), reps(P('strength'))); assert.notEqual(reps(both), reps(P('weight'))); assert.equal(restSecs('leg-press', both), 120);
-assert.match(fin(both), /Fat-burn/); assert.match(fin(P('strength', 'fitness')), /Conditioning/); assert.match(fin(P('strength', 'move')), /10 min easy walk/); assert.match(fin(P('strength')), /cool down/);
+assert.match(fin(both), /Fat-burn/); assert.match(fin(P('strength', 'fitness')), /Conditioning/); assert.match(fin(P('strength', 'move')), /10 min easy walk/); assert.match(fin(P('strength')), /Optional/);
 assert.equal(T(P('strength', 'move')).steps, 7000);
 // before v75
 const old = { ...base, goal: 'fat', target: { kind: 'weight', targetWeight: 72, date: '2027-01-01' }, goalReached: null };

@@ -18,8 +18,8 @@ export function nameFor(areas, taken = []) {
 /* A favourite from a workout. items: its moves before the level; short: a 10-minute one */
 export function makeFav({ items, level = 0, areas, place, mins, est, finisher = '', easy = false }, favs = []) {
   const keep = items.map(({ extra, lvl, ...x }) => x);
-  if (!est) { // a plan day carries no length: warm-up, moves, and the finish
-    const fin = /(\d+)(?: to (\d+))? min/.exec(finisher), sum = 7 + keep.reduce((t, x) => t + moveMinutes(x), 0) + (fin ? +(fin[2] || fin[1]) : 0);
+  if (!est) { // a plan day carries no length: warm-up and cool-down, moves, and the cardio
+    const fin = /(\d+)(?: to (\d+))? min/.exec(finisher), sum = 8 + keep.reduce((t, x) => t + moveMinutes(x), 0) + (fin ? +(fin[2] || fin[1]) : 0);
     est = mins = Math.max(15, Math.round(sum / 5) * 5);
   }
   const main = areas?.length ? areas : areasOf(keep.map((x) => x.id))[0];
@@ -56,12 +56,10 @@ export function repeatFav(p, f, { today = '', recent = [], soon = [], next = '' 
     deload && f.items.some((x) => x.sets > 2) ? 'It\'s your lighter week, so 2 sets a move.' : '',
     was.length ? `You just worked ${was.length > 3 ? 'the same areas' : `your ${areaNames(was).toLowerCase()}`}, so go gently if you're still sore.` : then.length ? `${next} is tomorrow and works ${then.length > 3 ? 'the same areas' : `your ${areaNames(then).toLowerCase()} too`}, so don't push too hard.` : '',
   ].filter(Boolean).join(' ');
-  const warm = short ? 2 : 5;
   return {
     title: 'Favourite workout', name: f.name, fav: f.id, areas: f.areas, mins: f.mins, place: f.place, seed: 0, items, noMove: [], noTime: [], light: [], why, ...(f.easy ? { easy: true } : {}),
     est: Math.max(5, Math.round((f.est + mins(items) - mins(f.items)) / 5) * 5),
-    warmup: short ? `${warm} min brisk walk or march on the spot. Make your first set light and slow.` : `${warm} min ${f.place === 'gym' ? 'easy bike or walk' : 'brisk walk or march on the spot'}, then one light, slow set of your first move.`,
-    finisher: f.finisher || `Stretch gently for ${short ? 1 : 2} min.`,
+    finisher: (f.finisher || '').replace(/ ?(Then stretch|Stretch gently) for \d+ min\./, ''), // saved in v90: the cool-down is guided now
     note: 'Stop each set while you could still do 3 or 4 more. Your usual plan stays the same.',
   };
 }

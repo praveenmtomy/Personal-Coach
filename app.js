@@ -12,6 +12,7 @@ import * as push from './push.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
+import { guideSteps, guideMins, play } from './guide.js';
 import * as rem from './remind.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
@@ -49,7 +50,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '90';
+export const APP_VERSION = '91';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -255,9 +256,10 @@ async function drawToday(run, at) {
       ${dayMapHtml(d)}
       ${levelHtml()}
       ${await blockNote()}
-      <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
+      ${guideCard('warm', d)}
       ${d.items.map(exCard).join('')}
-      ${d.finisher ? `<div class="note"><b>Finish:</b> ${esc(d.finisher)}</div>` : ''}
+      ${d.finisher ? `<div class="note"><b>Then:</b> ${esc(d.finisher)}</div>` : ''}
+      ${guideCard('cool', d)}
       <div class="note">${esc(PROGRAM.note)}</div>
       <button class="btn primary wide" id="finish">Finish session</button>`;
   } else if (doneToday() || Object.keys(PROGRAM.days).every((k) => state.locked[k])) body = lockedHtml();
@@ -318,6 +320,7 @@ async function drawToday(run, at) {
   view.querySelectorAll('[data-lvl]').forEach((b) => b.addEventListener('click', () => setLevel(+b.dataset.lvl)));
   $('#lvl-keep')?.addEventListener('click', keepLevel);
   $('#daymap')?.addEventListener('click', () => daySheet(dayOf(state.day)));
+  view.querySelectorAll('[data-guide]').forEach((b) => b.addEventListener('click', () => guideSheet(b.dataset.guide)));
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
   $('#blk-ok')?.addEventListener('click', async () => { await db.put('kv', blockInfo().block, 'blockSeen'); renderToday(); });
@@ -325,7 +328,8 @@ async function drawToday(run, at) {
 // Opens a day's first move that isn't done yet
 function startDay(k) {
   const log = k === state.day ? state.session.log : {}; state.day = k; const its = dayOf(k)?.items || [], it = its.find((x) => !(log[x.id] || []).some((t) => t.done)) || its[0];
-  state.open = it?.id || null; renderToday().then(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  // the warm-up first, unless it's done or they're already going
+  state.open = it?.id || null; renderToday().then(() => (document.querySelector(state.session.guide?.warm || sessionDone(state.session) ? '.ex-head[aria-expanded="true"]' : '.gd-card') || document.querySelector('.ex-head[aria-expanded="true"]'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 // The workout for a date: the planned one, or the next open one on a day without a plan (people pick their own reminder days)
 const nextDay = (d) => planDay(d) || Object.keys(PROGRAM.days).find((k) => !state.locked[k]);
@@ -505,6 +509,36 @@ async function keepLevel() {
   const n = state.session.level || 0; state.profile = { ...state.profile, level: n }; await db.put('kv', state.profile, 'profile');
   await saveSession(); toast(n ? `Done. Every workout is now ${LEVEL_NAME[n].toLowerCase()}. Change it here any time.` : 'Done. Every workout is back to your plan.'); renderToday();
 }
+/* ---------- Guided warm-up and cool-down ---------- */
+const GUIDE = { warm: ['Warm up', 'Warm-up done'], cool: ['Cool down', 'Cool-down done'] };
+const guideFor = (kind, d) => guideSteps(kind, d.items, { place: d.place || (homeToday() ? homePlace() : state.profile.place), injuries: state.profile.injuries, short: !!PROGRAM.beginner || d.mins <= 10, cardio: !!d.cardio });
+function guideCard(kind, d) {
+  const steps = guideFor(kind, d), done = state.session.guide?.[kind];
+  return `<section class="gd-card ${done ? 'done' : ''}" aria-label="${GUIDE[kind][0]}"><span class="ex-thumb">${demoImg(steps[kind === 'warm' ? 1 : 0].id)}</span>
+    <div><b class="gd-name">${done ? '✓ ' + GUIDE[kind][1] : GUIDE[kind][0]}</b><p class="kv">${guideMins(steps)} min · ${esc(steps.map((x) => x.name).join(', '))}</p></div>
+    <button type="button" class="btn ${done ? '' : 'primary'}" data-guide="${kind}" aria-label="${done ? 'Do it again' : 'Start'}: ${GUIDE[kind][0].toLowerCase()}">${done ? 'Again' : 'Start'}</button></section>`;
+}
+// s, d: the workout and its day. back: returns to the screen it was opened from (the finish screen)
+function guideSheet(kind, { s = state.session, d = dayOf(state.day), back } = {}) {
+  const first = d.items.find((x) => !(s.log[x.id] || []).some((t) => t.done)), name = first && EXERCISES[first.id].name; let stop = null;
+  rest.stop();
+  sheet(`<div class="sheet-head"><h2>${GUIDE[kind][0]}</h2><button class="btn small" ${back ? 'id="gd-back"' : 'data-close'}>${back ? 'Back' : 'Close'}</button></div><div id="gd-box"></div>`, () => stop?.());
+  $('#gd-back')?.addEventListener('click', () => { stop?.(); back(); });
+  stop = play($('#gd-box'), guideFor(kind, d), { img: demoImg, end: async () => {
+    (s.guide ??= {})[kind] = 1;
+    const warm = kind === 'warm', open = warm && first, fin = !warm && !back && s.pain == null;
+    $('#gd-box').innerHTML = `<div class="celebrate"><div class="big-emoji">${warm ? '🔥' : '🌿'}</div><h2>${warm ? 'You\'re warm' : 'Nicely done'}</h2>
+      <p>${!warm ? 'That\'s your cool-down done.' : !first ? 'Off you go.' : first.id === 'brisk-walk' ? 'Next is your walk. Take the first 2 minutes slowly.' : bwOnly(first.id) || META[first.id]?.equip === 'Bodyweight' ? `Next: ${esc(name)}. Take the first few slowly.` : `Next: ${esc(name)}. Do one light, slow set before your first real one.`}</p>
+      <button class="btn primary wide" id="gd-ok">${open ? 'Go to my first move' : fin ? 'Finish session' : back ? 'Back' : 'Done'}</button></div>`;
+    $('#gd-ok').addEventListener('click', async () => {
+      if (back) return back();
+      if (fin) return openFinish();
+      closeSheet(true); if (!open) return;
+      state.open = first.id; await renderToday(); setTimeout(() => document.querySelector('.ex-head[aria-expanded="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 250); // after settleBars
+    });
+    if (s === state.session) { await saveSession(); renderToday({ keep: true }); } else await db.put('sessions', s).catch(() => {});
+  } });
+}
 /* ---------- Body map: what a workout or a move works ---------- */
 function dayMapHtml(d) {
   const [m, h] = areasOf(d.items.map((x) => x.id));
@@ -602,9 +636,11 @@ function quickHtml(q) {
     ${!isEasy(q) && q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
     ${!isEasy(q) && q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
     ${!q.fav && q.est <= q.mins - 10 ? `<div class="note">This is shorter than ${q.mins} min on purpose. It's enough for these areas in one day. Add another area to train longer.</div>` : ''}
-    <div class="note"><b>Warm up:</b> ${esc(q.warmup)}</div>
+    ${guideCard('warm', q)}
     ${q.items.map(exCard).join('')}
-    <div class="note"><b>Finish:</b> ${esc(q.finisher)}</div><div class="note">${esc(q.note)}</div>
+    ${q.finisher ? `<div class="note"><b>Then:</b> ${esc(q.finisher)}</div>` : ''}
+    ${guideCard('cool', q)}
+    <div class="note">${esc(q.note)}</div>
     <button class="btn primary wide" id="finish">${done ? 'Session saved · edit' : 'Finish session'}</button>`;
 }
 /* ---------- Favourites: save any workout, do it again with one tap ---------- */
@@ -743,7 +779,7 @@ function openFinish() {
   f.addEventListener('submit', async (e) => { e.preventDefault(); const first = s.pain == null; s.pain = +f.pain.value; s.notes = f.notes.value;
     const b = baseDay(s.day); if (b && !s.quick) s.base = { items: b.items, finisher: b.finisher || '', place: homeToday() ? homePlace() : state.profile.place }; // so it can be saved as a favourite later
     s.plan = dayOf(s.day)?.items.map((x) => x.id) || []; // what was planned: the plan rotates, and people often finish without ticking sets
-    await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(s); });
+    const day = dayOf(s.day); await saveSession(); closeSheet(true); renderToday(); if (first) celebrate(s, day); });
 }
 
 async function blockNote() {
@@ -1497,7 +1533,7 @@ function toast(text, actions = []) {
   t.querySelectorAll('[data-ta]').forEach((b) => b.addEventListener('click', () => { t.classList.remove('on'); actions[b.dataset.ta][1](); }));
   t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 6000);
 }
-async function celebrate(s) {
+async function celebrate(s, day) {
   fun.confetti(); fun.buzz([20, 40, 20]);
   const st = await myStats(), { fresh } = await fun.checkBadges(st);
   const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags();
@@ -1508,12 +1544,14 @@ async function celebrate(s) {
     ${bestsHtml(bests, groups, tags)}
     <div id="wornq"></div>
     ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
+    ${day && !s.guide?.cool && !(s.pain > 3) ? `<button class="btn wide rc-btn" id="cel-cool">🌿 Cool down · ${guideMins(guideFor('cool', day))} min</button>` : ''}
     <button class="btn wide rc-btn" id="cel-rec">🧊 Find recovery near me</button>
     ${!favSource(s) || favOf(s) ? '' : '<button class="btn wide" id="cel-fav" style="margin-top:8px">♡ Save to do again</button>'}
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-fav')?.addEventListener('click', async (e) => { const b = e.currentTarget; b.disabled = true; await addFav(s); b.textContent = '♥ Saved to your favourites'; if (state.tab === 'today') renderToday(); });
   bindBests(bests, groups);
   $('#cel-photo')?.addEventListener('click', () => photoSheet());
+  $('#cel-cool')?.addEventListener('click', () => { const back = sheetBack(); guideSheet('cool', { s, d: day, back: () => { back(); if (s.guide?.cool) $('#cel-cool')?.remove(); } }); });
   $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
   wornAsk($('#wornq'), { what: 'session', mins: planMins(s) }, (w) => saveSessionWorn(s.id, w)); // not state.session: a finished day is locked and Home has moved on
 }
@@ -3948,7 +3986,7 @@ function settleBars() {
     }, 120);
   };
   document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); } });
-  document.addEventListener('focusout', settle);
+  document.addEventListener('focusout', (e) => { if (typing(e.target)) settle(); }); // not for buttons: the nudge would stop a scroll that Start has just begun
   window.visualViewport?.addEventListener('resize', () => { if (!typing(document.activeElement)) settle(); });
 }
 

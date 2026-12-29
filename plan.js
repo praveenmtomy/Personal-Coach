@@ -151,31 +151,31 @@ const TEMPLATES = {
     A: [s('goblet-box-squat', 2, 10), s('chest-press', 2, 10), s('chest-supported-row', 2, 12), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('lat-pulldown', 2, 10), s('db-incline-press', 2, 10), s('hip-hinge', 2, 8), s('pallof-press', 2, 10, 'reps', true)],
     C: [s('leg-press', 2, 12), s('seated-cable-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('hamstring-curl', 2, 12), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Bike: 10 min easy' }, warmup: '5 min bike or rower, then one light, slow set of your first move.',
+    finisher: { B: 'Bike: 10 min easy' },
   },
   dumbbells: {
     A: [s('goblet-box-squat', 2, 10), s('db-floor-press', 2, 10), s('db-row', 2, 10, 'reps', true), s('glute-bridge', 2, 12), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('db-row', 2, 12, 'reps', true), s('db-incline-press', 2, 10), s('db-rdl', 2, 8), s('plank', 2, 20, 's')],
     C: [s('reverse-lunge', 2, 8, 'reps', true), s('chest-supported-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('glute-bridge', 2, 15), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
+    finisher: { B: 'Brisk walk or bike: 10 min' },
   },
   bands: {
     A: [s('band-squat', 2, 12), s('band-chest-press', 2, 12), s('band-row', 2, 12), s('band-glute-bridge', 2, 15), s('band-pallof-press', 2, 10, 'reps', true), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('band-pulldown', 2, 12), s('band-shoulder-press', 2, 10), s('band-rdl', 2, 10), s('plank', 2, 20, 's')],
     C: [s('band-split-squat', 2, 8, 'reps', true), s('band-bent-row', 2, 12), s('band-chest-press', 2, 12), s('band-glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
+    finisher: { B: 'Brisk walk: 10 min' },
   },
   'dumbbells+bands': { // each does what it's best at: dumbbells load the squats and presses, bands add the pulldown, glute and core work
     A: [s('goblet-box-squat', 2, 10), s('db-floor-press', 2, 10), s('db-row', 2, 10, 'reps', true), s('band-glute-bridge', 2, 15), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 8, 'reps', true), s('band-pulldown', 2, 12), s('db-incline-press', 2, 10), s('db-rdl', 2, 8), s('band-pallof-press', 2, 10, 'reps', true)],
     C: [s('reverse-lunge', 2, 8, 'reps', true), s('band-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('band-glute-bridge', 2, 15), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
+    finisher: { B: 'Brisk walk or bike: 10 min' },
   },
   bodyweight: {
     A: [s('bw-box-squat', 2, 12), s('incline-push-up', 2, 10), s('inverted-row', 2, 8), s('glute-bridge', 2, 15), s('dead-bug', 2, 6, 'reps', true)],
     B: [s('step-up', 2, 10, 'reps', true), s('incline-push-up', 2, 12), s('inverted-row', 2, 10), s('hip-hinge', 2, 10), s('plank', 2, 20, 's')],
     C: [s('reverse-lunge', 2, 8, 'reps', true), s('inverted-row', 2, 8), s('incline-push-up', 2, 10), s('glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
-    finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
+    finisher: { B: 'Brisk walk: 10 min' },
   },
 };
 // Swaps when an area hurts. First match that isn't already in the day wins.
@@ -294,7 +294,6 @@ function startPlan(p, week) {
     block: 0, beginner: true, week,
     name: `Just starting · week ${week + 1}`,
     note: `Small wins build the habit. Any movement counts: a walk with a friend, gardening, a swim. Log it in History.${left ? ` Every 2 weeks it grows a little. In ${left} week${left > 1 ? 's' : ''} you'll be ready for a full plan.` : ' You\'re ready for a full plan: tap Settings, then Redo setup and pick "Coming back after a break".'}`,
-    warmup: 'Start the walk slowly for 2 minutes. That\'s your warm-up.',
     days, schedule,
     restDay: 'Rest, or a short easy walk if you feel like it. Any movement counts.',
     targets: targets(p),
@@ -385,15 +384,15 @@ export function buildPlan(p, opt = {}) {
   const days = {};
   keys.forEach((k, i) => { days[k] = { title: 'Day ' + k, items: withFocus(fix(T[k]), i), finisher: T.finisher[k] }; });
   if (n >= 4) days.D = { title: 'Day D', items: withFocus(fix([...T.A.slice(0, 3), ...T.C.slice(3)]), 3), finisher: 'Easy cardio: 15 min, can still talk' };
-  if (n >= 5) days.E = { title: 'Cardio', items: fix([s('dead-bug', 2, 6, 'reps', true), s('bird-dog', 2, 5, 'reps', true)]), finisher: 'Easy cardio 30 to 40 min: bike, swim or brisk walk' };
+  if (n >= 5) days.E = { title: 'Cardio', items: fix([s('dead-bug', 2, 6, 'reps', true), s('bird-dog', 2, 5, 'reps', true)]), finisher: 'Easy cardio 30 to 40 min: bike, swim or brisk walk', cardio: true };
   // the goals shape the end of each session; with several, the one that needs the most cardio decides
   const kinds = goalKinds(p), kind = ['weight', 'fitness', 'move', 'strength'].find((k) => kinds.includes(k));
   const long = p.minutes >= 45, walkFirst = place !== 'gym';
   const GOAL_FIN = {
     weight: long ? `Fat-burn finisher, 12 min: ${walkFirst ? 'brisk walk or march' : 'bike or incline walk'}, 1 min faster, 1 min easy` : `Fat-burn finisher, 8 min: ${walkFirst ? 'brisk walk' : 'bike'}, 1 min faster, 1 min easy`,
     fitness: long ? `Conditioning, 10 min: ${walkFirst ? 'brisk walk, step-ups or march' : 'bike or rower'}, 30 s hard, 30 s easy` : `Conditioning, 6 min: ${walkFirst ? 'brisk walk or march' : 'bike or rower'}, 30 s hard, 30 s easy`,
-    move: 'Finish with a 10 min easy walk',
-    strength: 'Optional: 5 min easy bike or walk to cool down',
+    move: 'A 10 min easy walk',
+    strength: 'Optional: 5 min easy bike or walk',
   }[kind];
   if (GOAL_FIN) for (const k of keys) days[k].finisher = p.conditions === true && kind !== 'strength' ? 'Easy cardio, 10 min, at a pace where you can still talk' : GOAL_FIN;
   const order = Object.keys(days), schedule = {};
@@ -406,7 +405,7 @@ export function buildPlan(p, opt = {}) {
   return {
     block,
     name: `${n}-day ${{ gym: 'gym', dumbbells: 'dumbbell', bands: 'resistance band', 'dumbbells+bands': 'dumbbell and band' }[place] || 'bodyweight'} plan`,
-    note: notes.join(' '), warmup: T.warmup,
+    note: notes.join(' '),
     days, schedule,
     restDay: 'Walk 30 to 40 min at a pace where you can still talk. Build toward 8,000 to 10,000 steps a day.',
     targets: targets(p),
@@ -431,7 +430,7 @@ const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slid
 const orderOf = (id) => (worked(id)[0][0] === 'core' ? 3 : SMALL.includes(id) ? 2 : 1); // big moves first, core last
 // Rest after a set, in line with the plan's own note: 2 min for strength, otherwise 60 to 90 s
 export const restSecs = (id, p) => (wantsStrength(p) ? 120 : orderOf(id) === 1 ? 90 : 60);
-const WARM = 5, COOL = 2;
+const WARM = 5, COOL = 3; // minutes, see guide.js
 export const SHORT_REST = 45; // a 10-minute workout keeps every rest short
 // Minutes one move takes: the sets, the rest between them and a minute to set up (half a minute in a 10-minute workout)
 export function moveMinutes(it, short = false) {
@@ -457,7 +456,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
   const place = PLACE_GEAR[opt.place || p.place] ? opt.place || p.place : 'gym', starting = p.exp === 'starting';
   const careful = isCareful(p), steady = isSteady(p), deload = p.deloadUntil && p.deloadUntil >= ymdLocal();
   const strength = wantsStrength(p);
-  const short = minutes <= 10, easy = short && !!opt.easy, warm = short ? 2 : WARM, cool = short ? 1 : COOL;
+  const short = minutes <= 10, easy = short && !!opt.easy, warm = short ? 2 : WARM, cool = short ? 1.5 : COOL;
   const ok = (id) => quickFits(id, p, place) && (!easy || (EASY_IDS.includes(id) && id !== 'step-up')); // no step needed
   const baseSets = (id) => (easy || (short && picked.length > 2) ? 1 : short || starting || deload || (minutes <= 30 && picked.length >= 4) ? 2 : setsOf(p, id));
   // hard sets one area gets in a single workout: past this, more sets only add soreness
@@ -508,8 +507,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
     title: easy ? 'Easy 10 minutes' : 'Quick workout', ...(easy ? { easy } : {}), areas: picked, mins: minutes, place, seed, est, items,
     noMove: left.filter((a) => !fits(a)), noTime: left.filter(fits),
     light: picked.filter((a) => light.includes(a)),
-    warmup: easy ? `March on the spot for ${warm} min.` : short ? `${warm} min brisk walk or march on the spot. Make your first set light and slow.` : `${warm} min ${place === 'gym' ? 'easy bike or walk' : 'brisk walk or march on the spot'}, then one light, slow set of your first move.`,
-    finisher: cardio ? `${cardio} min ${how}, at a pace where you can still talk. Then stretch for ${cool} min.` : `Stretch gently for ${cool} min.`,
+    finisher: cardio ? `${cardio} min ${how}, at a pace where you can still talk.` : '',
     note: `${starting || careful ? 'Stop each set while you could still do 3 or 4 more.' : 'Stop each set while you could still do 2 or 3 more.'} Your usual plan stays the same.`,
   };
 }
