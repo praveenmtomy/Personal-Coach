@@ -709,3 +709,8 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 /* Workout reminders */
 .rm-d{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:6px}.rm-d .chip{padding:0;min-height:50px;border-radius:14px;font-size:.875rem;overflow:hidden}
 .rm-s{margin:4px 0 0;font-weight:800;font-size:1.0625rem}.note.remind p{margin:0 0 6px}.note.remind .row{flex-wrap:wrap}
+/* report and block */
+.sf-link{display:block;width:100%;min-height:48px;margin-top:10px;text-align:center}.cm-more{min-height:32px;padding:4px 6px;font-size:.8125rem}
+.sf-q{margin:0 0 14px;padding:10px 14px;border-left:3px solid var(--line);color:var(--mute);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.sf-why{display:grid;gap:8px;margin:0 0 14px}.sf-why .chip{width:100%;min-height:48px;text-align:left}.sf-list{margin:0 0 16px;padding-left:20px}.sf-list li{margin:6px 0}
+.g-row>.av{flex:none}.sf-why+.check{margin-bottom:14px}#sf-send+.kv,#sf-go+.kv{margin-top:14px}
