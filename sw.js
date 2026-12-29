@@ -1,7 +1,7 @@
 // Offline support: every app file is saved on the phone at install, so the app works with no signal.
 // tools/release.py rewrites VERSION and FILES on each release.
-const VERSION = 'pc-82';
-const FILES = ['./', 'account.js', 'app.js', 'backend/google-sheet-sync.gs', 'bests.js', 'bodymap.js', 'breaks.js', 'buddy.js', 'calories.js', 'config.js', 'db.js', 'demos/band-bent-row.svg', 'demos/band-chest-press.svg', 'demos/band-curl.svg', 'demos/band-glute-bridge.svg', 'demos/band-pallof-press.svg', 'demos/band-pulldown.svg', 'demos/band-rdl.svg', 'demos/band-row.svg', 'demos/band-shoulder-press.svg', 'demos/band-split-squat.svg', 'demos/band-squat.svg', 'demos/bird-dog.svg', 'demos/brisk-walk.svg', 'demos/bw-box-squat.svg', 'demos/calf-raise.svg', 'demos/cat-cow.svg', 'demos/chest-press.svg', 'demos/chest-supported-row.svg', 'demos/close-push-up.svg', 'demos/curl-up.svg', 'demos/db-curl.svg', 'demos/db-floor-press.svg', 'demos/db-incline-press.svg', 'demos/db-rdl.svg', 'demos/db-row.svg', 'demos/dead-bug.svg', 'demos/farmer-carry.svg', 'demos/glute-bridge.svg', 'demos/goblet-box-squat.svg', 'demos/half-kneeling-press.svg', 'demos/hamstring-curl.svg', 'demos/hip-hinge.svg', 'demos/incline-push-up.svg', 'demos/inverted-row.svg', 'demos/lat-pulldown.svg', 'demos/leg-press.svg', 'demos/pallof-press.svg', 'demos/pike-push-up.svg', 'demos/plank.svg', 'demos/reverse-lunge.svg', 'demos/seated-cable-row.svg', 'demos/side-plank-knees.svg', 'demos/step-up.svg', 'demos/suitcase-carry.svg', 'demos/wall-slide.svg', 'fonts/barlow-condensed-800.woff2', 'fonts/fredoka.woff2', 'fonts/nunito.woff2', 'fun.js', 'gear.js', 'icons/favicon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon-maskable.svg', 'icons/icon.svg', 'index.html', 'levels.js', 'manifest.webmanifest', 'plan.js', 'pose.js', 'push.js', 'recipes.js', 'recovery.js', 'rest.js', 'resting.js', 'styles.css', 'sync.js', 'tap.js', 'together.js', 'units.js', 'vendor/mediapipe/pose_landmarker_lite.task', 'vendor/mediapipe/vision_bundle.mjs', 'vendor/mediapipe/wasm/vision_wasm_internal.js', 'vendor/mediapipe/wasm/vision_wasm_internal.wasm', 'voice.js', 'worn.js', 'yearmap.js'];
+const VERSION = 'pc-92';
+const FILES = ['./', 'account.js', 'app.js', 'backend/google-sheet-sync.gs', 'bests.js', 'bodymap.js', 'breaks.js', 'buddy.js', 'calories.js', 'challenge.js', 'config.js', 'db.js', 'demos/band-bent-row.svg', 'demos/band-chest-press.svg', 'demos/band-curl.svg', 'demos/band-glute-bridge.svg', 'demos/band-pallof-press.svg', 'demos/band-pulldown.svg', 'demos/band-rdl.svg', 'demos/band-row.svg', 'demos/band-shoulder-press.svg', 'demos/band-split-squat.svg', 'demos/band-squat.svg', 'demos/bird-dog.svg', 'demos/brisk-walk.svg', 'demos/bw-box-squat.svg', 'demos/calf-raise.svg', 'demos/cat-cow.svg', 'demos/chest-press.svg', 'demos/chest-supported-row.svg', 'demos/close-push-up.svg', 'demos/curl-up.svg', 'demos/db-curl.svg', 'demos/db-floor-press.svg', 'demos/db-incline-press.svg', 'demos/db-rdl.svg', 'demos/db-row.svg', 'demos/dead-bug.svg', 'demos/farmer-carry.svg', 'demos/glute-bridge.svg', 'demos/goblet-box-squat.svg', 'demos/half-kneeling-press.svg', 'demos/hamstring-curl.svg', 'demos/hip-hinge.svg', 'demos/incline-push-up.svg', 'demos/inverted-row.svg', 'demos/lat-pulldown.svg', 'demos/leg-press.svg', 'demos/pallof-press.svg', 'demos/pike-push-up.svg', 'demos/plank.svg', 'demos/reverse-lunge.svg', 'demos/seated-cable-row.svg', 'demos/side-plank-knees.svg', 'demos/step-up.svg', 'demos/suitcase-carry.svg', 'demos/wall-slide.svg', 'fonts/barlow-condensed-800.woff2', 'fonts/fredoka.woff2', 'fonts/nunito.woff2', 'fun.js', 'gear.js', 'icons/favicon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon-maskable.svg', 'icons/icon.svg', 'index.html', 'levels.js', 'manifest.webmanifest', 'plan.js', 'pose.js', 'push.js', 'recipes.js', 'recovery.js', 'remind.js', 'rest.js', 'resting.js', 'safety.js', 'styles.css', 'sync.js', 'tap.js', 'today.js', 'together.js', 'units.js', 'vendor/mediapipe/pose_landmarker_lite.task', 'vendor/mediapipe/vision_bundle.mjs', 'vendor/mediapipe/wasm/vision_wasm_internal.js', 'vendor/mediapipe/wasm/vision_wasm_internal.wasm', 'voice.js', 'worn.js', 'yearmap.js'];
 const FONT_CACHE = 'fonts-v1';
 
 /* ---------- Notifications: shown even when the app is closed ---------- */
@@ -26,10 +26,24 @@ function countUnread(add) {
     };
   });
 }
+// Something the app keeps on the phone, or null
+function kept(key) {
+  return new Promise((done) => {
+    const r = indexedDB.open('repcoach');
+    r.onupgradeneeded = () => r.transaction.abort(); r.onerror = () => done(null);
+    r.onsuccess = () => { const d = r.result; try { const q = d.transaction('kv').objectStore('kv').get(key); q.onsuccess = () => { d.close(); done(q.result ?? null); }; q.onerror = () => { d.close(); done(null); }; } catch { d.close(); done(null); } };
+  });
+}
+// A workout reminder: the phone itself knows which workout is next, the server doesn't
+async function remindText(m) {
+  const i = await kept('remindInfo'), d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!i) return;
+  if (i.done === day) Object.assign(m, { title: '✓ Today\'s workout is done', body: 'Nice work! Nothing more to do today.' });
+  else m.body = i.days?.[day] || i.other || m.body;
+}
 self.addEventListener('push', (e) => {
   let m = {}; try { m = e.data?.json() || {}; } catch { /* unreadable: show the plain note below */ }
   e.waitUntil((async () => {
-    const chat = !m.kind || m.kind === 'chat';
+    const chat = !m.kind || m.kind === 'chat'; if (m.kind === 'remind') await remindText(m);
     // iPhone turns notifications off for apps that stay silent, so always show one
     await self.registration.showNotification(m.title || 'FitBurrow', { body: m.body || 'You have a new message', tag: m.tag || 'new', renotify: true, icon: 'icons/icon-192.png', data: { group: m.group || '', kind: m.kind || 'chat' } });
     if (chat) { const n = await countUnread(m.add || {}); try { await self.navigator.setAppBadge?.(n || 1); } catch { /* not supported */ } }
@@ -38,7 +52,7 @@ self.addEventListener('push', (e) => {
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const { group, kind } = e.notification.data || {}, to = !group ? 'today' : (kind === 'chat' ? 'chat=' : 'group=') + group;
+  const { group, kind } = e.notification.data || {}, to = kind === 'remind' ? 'workout' : !group ? 'today' : (kind === 'chat' ? 'chat=' : 'group=') + group;
   e.waitUntil((async () => {
     const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))[0];
     if (open) { open.postMessage({ type: 'open', to }); try { await open.focus(); return; } catch { /* open a new one */ } }

@@ -14,6 +14,7 @@ const ctx = vm.createContext({
   CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, setProperties: (o) => Object.assign(props, o), deleteProperty: (k) => { delete props[k]; } }) },
   ScriptApp: { getProjectTriggers: () => triggers, newTrigger: (f) => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push({ getHandlerFunction: () => f }) }) }) }) },
+  MailApp: { getRemainingDailyQuota: () => 100 },
   UrlFetchApp: { getRequest() {}, fetchAll(l) { assert(!locked, 'sending must not hold the lock'); uses++; sent.push(...l); return l.map((r) => ({ getResponseCode: () => reply(r) })); } },
   Utilities: { DigestAlgorithm: { SHA_256: 1 }, getUuid: () => crypto.randomUUID(), newBlob: (s) => ({ getBytes: () => sig(Buffer.from(s)) }),
     base64Encode: (a) => (typeof a === 'string' ? Buffer.from(a) : buf(a)).toString('base64'), base64EncodeWebSafe: (a) => buf(a).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
@@ -53,7 +54,7 @@ assert.equal(call({ action: 'webpush_on', person_id: priya, sub: phone().sub }).
 assert(call({ action: 'chat_send', person_id: maya, group: g, text: 'hi' }).ok); assert.equal(take().length, 0);
 
 // 3. switched on
-ctx.authorise(); const pub = props.PUSH_PUBLIC; ctx.authorise(); assert.equal(props.PUSH_PUBLIC, pub); assert.equal(triggers.length, 1);
+ctx.authorise(); const pub = props.PUSH_PUBLIC; ctx.authorise(); assert.equal(props.PUSH_PUBLIC, pub); assert.deepEqual(triggers.map((t) => t.getHandlerFunction()), ['pushMorning', 'pushReminders']);
 const key = call({ action: 'chat_unread', person_id: maya, seen: {} }).push_key; assert.equal(key, pub);
 clock = Date.parse('2027-01-05T12:00:00Z');
 const P = phone(), J = phone(), M = phone(), Z = phone(), on = (person_id, ph, o = {}) => call({ action: 'webpush_on', person_id, sub: ph.sub, tz: 'Europe/London', ...o });

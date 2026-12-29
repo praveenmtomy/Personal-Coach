@@ -19,6 +19,8 @@ To release: `python3 tools/release.py <next number>` (bumps the version and refr
 ## Third-party
 `vendor/mediapipe/` holds MediaPipe Tasks Vision 1.2.3 and the Pose Landmarker lite model, Apache-2.0, © Google.
 
+Workout reminders: `remind.js` in the app, "Workout reminders" in the Google script. Test with `node tools/remind.test.mjs`.
+
 ## Coach backup to Google Sheets (optional)
 1. Create a Google Sheet, open Extensions → Apps Script, paste `backend/google-sheet-sync.gs`, save.
 2. Deploy → New deployment → type Web app, Execute as Me, Who has access Anyone. Copy the URL.
