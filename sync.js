@@ -47,7 +47,7 @@ export async function pending() { return Object.keys((await db.get('kv', 'syncq'
 
 export function person(p) {
   return enqueue('people', { id: device, name: p.name || '', age: p.age, sex: p.sex, height_cm: p.height, start_weight_kg: p.weight, goal: [...new Set(goalKinds(p).map((k) => ({ weight: 'fat', move: 'fitness' }[k] || k)))].join(', '), experience: p.exp,
-    days_per_week: p.days, minutes: p.minutes, trains_at: p.place, pain_areas: (p.injuries || []).join(', '), health_condition: p.conditions ? 'yes' : 'no',
+    days_per_week: p.days, minutes: p.minutes, trains_at: String(p.place || '').replace('+', ', '), pain_areas: (p.injuries || []).join(', '), health_condition: p.conditions ? 'yes' : 'no',
     doctor_check_needed: needsDoctor(p) ? 'yes' : 'no', consent_at: p.consentSync ? new Date(p.consentSync).toISOString() : '' });
 }
 export function session(s, title) {

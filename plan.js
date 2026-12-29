@@ -137,6 +137,14 @@ export const EXERCISES = {
 // Units: reps, or metres / seconds for carries and holds.
 const s = (id, sets, reps, unit = 'reps', each = false) => ({ id, sets, reps, unit, each });
 
+// profile.place: 'gym', 'bodyweight' (home with nothing), or the home gear joined with '+': 'dumbbells', 'bands', 'dumbbells+bands'.
+const HOME_GEAR = ['dumbbells', 'bands'];
+export const gearOf = (place) => HOME_GEAR.filter((g) => String(place || '').split('+').includes(g));
+// Tap a choice: gear adds up, anything else replaces it. none: what is left when the last piece of gear is taken off.
+export function tapPlace(place, v, none = 'bodyweight') {
+  if (!HOME_GEAR.includes(v)) return v;
+  const had = gearOf(place); return HOME_GEAR.filter((g) => (g === v ? !had.includes(g) : had.includes(g))).join('+') || none;
+}
 // Three full-body templates per training place. Gym is the back-friendly starter.
 const TEMPLATES = {
   gym: {
@@ -156,6 +164,12 @@ const TEMPLATES = {
     B: [s('step-up', 2, 8, 'reps', true), s('band-pulldown', 2, 12), s('band-shoulder-press', 2, 10), s('band-rdl', 2, 10), s('plank', 2, 20, 's')],
     C: [s('band-split-squat', 2, 8, 'reps', true), s('band-bent-row', 2, 12), s('band-chest-press', 2, 12), s('band-glute-bridge', 2, 15), s('side-plank-knees', 2, 15, 's', true), s('bird-dog', 2, 5, 'reps', true)],
     finisher: { B: 'Brisk walk: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
+  },
+  'dumbbells+bands': { // each does what it's best at: dumbbells load the squats and presses, bands add the pulldown, glute and core work
+    A: [s('goblet-box-squat', 2, 10), s('db-floor-press', 2, 10), s('db-row', 2, 10, 'reps', true), s('band-glute-bridge', 2, 15), s('farmer-carry', 2, 30, 'm'), s('dead-bug', 2, 6, 'reps', true)],
+    B: [s('step-up', 2, 8, 'reps', true), s('band-pulldown', 2, 12), s('db-incline-press', 2, 10), s('db-rdl', 2, 8), s('band-pallof-press', 2, 10, 'reps', true)],
+    C: [s('reverse-lunge', 2, 8, 'reps', true), s('band-row', 2, 12), s('half-kneeling-press', 2, 8, 'reps', true), s('band-glute-bridge', 2, 15), s('suitcase-carry', 2, 20, 'm', true), s('bird-dog', 2, 5, 'reps', true)],
+    finisher: { B: 'Brisk walk or bike: 10 min' }, warmup: '5 min brisk walk or marching on the spot, then one light, slow set of your first move.',
   },
   bodyweight: {
     A: [s('bw-box-squat', 2, 12), s('incline-push-up', 2, 10), s('inverted-row', 2, 8), s('glute-bridge', 2, 15), s('dead-bug', 2, 6, 'reps', true)],
@@ -180,7 +194,8 @@ const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', tr
   'pallof-press': [10, 'reps', true], 'farmer-carry': [30, 'm'], 'suitcase-carry': [20, 'm', true] };
 const BAND_IDS = ['band-squat', 'band-split-squat', 'band-chest-press', 'band-shoulder-press', 'band-row', 'band-bent-row', 'band-pulldown', 'band-rdl', 'band-glute-bridge', 'band-pallof-press', 'band-curl'];
 const NO_GEAR = ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', 'db-floor-press', 'db-incline-press', 'db-row', 'db-rdl', 'half-kneeling-press', 'chest-supported-row', 'farmer-carry', 'suitcase-carry', 'goblet-box-squat', 'db-curl'];
-const EQUIP_OK = { gym: null, dumbbells: ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', ...BAND_IDS], bands: NO_GEAR, bodyweight: [...NO_GEAR, ...BAND_IDS] };
+const MACHINES = ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl'];
+const EQUIP_OK = { gym: null, dumbbells: [...MACHINES, ...BAND_IDS], 'dumbbells+bands': MACHINES, bands: NO_GEAR, bodyweight: [...NO_GEAR, ...BAND_IDS] };
 // Every 4 weeks, moves rotate to a similar variation (same muscles). Injury swaps and equipment still apply after.
 const VARIANTS = {
   'goblet-box-squat': ['leg-press', 'step-up'], 'bw-box-squat': ['step-up', 'reverse-lunge'], 'step-up': ['reverse-lunge', 'goblet-box-squat'],
@@ -375,7 +390,7 @@ export function buildPlan(p, opt = {}) {
   if (injuries.length) notes.push(`Swapped moves to go easy on your ${injuries.join(', ')}. Up to 3/10 discomfort that settles by next morning is OK; sharper pain means stop that move.`);
   return {
     block,
-    name: `${n}-day ${{ gym: 'gym', dumbbells: 'dumbbell', bands: 'resistance band' }[place] || 'bodyweight'} plan`,
+    name: `${n}-day ${{ gym: 'gym', dumbbells: 'dumbbell', bands: 'resistance band', 'dumbbells+bands': 'dumbbell and band' }[place] || 'bodyweight'} plan`,
     note: notes.join(' '), warmup: T.warmup,
     days, schedule,
     restDay: 'Walk 30 to 40 min at a pace where you can still talk. Build toward 8,000 to 10,000 steps a day.',
@@ -386,7 +401,9 @@ export function buildPlan(p, opt = {}) {
 /* ---------- Quick workout: built on the spot from areas and a time ---------- */
 // Easy moves for someone who is just starting
 const EASY_IDS = ['bw-box-squat', 'incline-push-up', 'close-push-up', 'glute-bridge', 'bird-dog', 'dead-bug', 'step-up', 'side-plank-knees', 'wall-slide', 'calf-raise'];
-const PLACE_GEAR = { gym: ['Machine', 'Dumbbell or kettlebell', 'Bodyweight'], dumbbells: ['Dumbbell or kettlebell', 'Bodyweight'], bands: ['Resistance band', 'Bodyweight'], bodyweight: ['Bodyweight'] };
+const PLACE_GEAR = { gym: ['Machine', 'Dumbbell or kettlebell', 'Bodyweight'], dumbbells: ['Dumbbell or kettlebell', 'Bodyweight'], bands: ['Resistance band', 'Bodyweight'], 'dumbbells+bands': ['Dumbbell or kettlebell', 'Resistance band', 'Bodyweight'], bodyweight: ['Bodyweight'] };
+// Best gear first. With dumbbells and bands, both count the same, so a workout mixes them.
+const gearRank = (place, equip) => (place === 'dumbbells+bands' ? +(equip === 'Bodyweight') : PLACE_GEAR[place].indexOf(equip));
 // Moves that feel alike: a second one is only used when there's nothing fresher
 export const KIND = Object.fromEntries(Object.entries({
   squat: ['goblet-box-squat', 'bw-box-squat', 'leg-press', 'band-squat'], lunge: ['step-up', 'reverse-lunge', 'band-split-squat'], hinge: ['hip-hinge', 'db-rdl', 'band-rdl'], bridge: ['glute-bridge', 'band-glute-bridge'],
@@ -436,7 +453,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
   const shuffle = (id) => { let h = seed * 7919 + 17; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; return h / 9973; };
   const score = (id) => {
     const kinds = items.map((x) => KIND[x.id] || x.id), [main] = worked(id);
-    return PLACE_GEAR[place].indexOf(META[id].equip) * 0.8 + (kinds.includes(KIND[id] || id) ? 3 : 0) + (avoid.includes(id) ? 1.5 : 0) + main.filter((a) => !picked.includes(a)).length * 0.5 + shuffle(id) * 1.6;
+    return gearRank(place, META[id].equip) * 0.8 + (kinds.includes(KIND[id] || id) ? 3 : 0) + (avoid.includes(id) ? 1.5 : 0) + main.filter((a) => !picked.includes(a)).length * 0.5 + shuffle(id) * 1.6;
   };
   const add = (pool) => {
     const free = pool.filter((id) => ok(id) && !items.some((x) => x.id === id || x.swapped === id)).sort((a, b) => score(a) - score(b));
