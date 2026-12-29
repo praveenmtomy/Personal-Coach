@@ -1,4 +1,4 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, moveMinutes, restSecs, SHORT_REST, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds, gearOf, tapPlace } from './plan.js';
+import { EXERCISES, buildPlan, canAddSet, buildQuick, quickFits, quickDose, moveMinutes, restSecs, SHORT_REST, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds, gearOf, tapPlace } from './plan.js';
 import { withLevel, levelCap, levelKg, levelChanges, LEVEL_NAME } from './levels.js';
 import { sig, nameFor, makeFav, itemsFromLog, repeatFav, byUse } from './favs.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
@@ -867,8 +867,7 @@ function checkinAdvice(c) {
       else if (c.wkChange < -1) out.push({ id: 'kcal+', t: `You're losing fast (${r1(c.wkChange)}% this week). Add about 150 kcal a day to protect muscle and energy.`, apply: set({ kcalAdj: (+p.kcalAdj || 0) + 150 }), label: 'Raise my calories' });
       else out.push({ id: 'ok', t: `Weight is moving at ${r1(Math.abs(c.wkChange))}% a week, right in the 0.5 to 1% target. Keep everything the same.` });
     } else if (p.goal === 'fat') out.push({ id: 'weigh', t: `Only ${c.weighIns} weigh-in${c.weighIns === 1 ? '' : 's'} this week. Weigh most mornings so the check-in can read your trend.` });
-    const careful = buildPlan({ ...p, extraSet: 0 }).days[Object.keys(PROGRAM.days)[0]].items[0]?.sets === 2;
-    if (careful && !p.extraSet && c.weeks >= 2 && (c.pain == null || c.pain <= 3)) out.push({ id: 'sets', t: 'Sessions are on track and pain is low. Time to add a 3rd set to each exercise.', apply: set({ extraSet: 1 }), label: 'Add the 3rd set' });
+    if (canAddSet(p) && c.weeks >= 2 && (c.pain == null || c.pain <= 3)) out.push({ id: 'sets', t: 'Sessions are on track and pain is low. Time for 3 sets of every exercise.', apply: set({ extraSet: 1 }), label: 'Add the 3rd set' });
   }
   if (c.form != null && c.form < 70) out.push({ id: 'form', t: `Average form score was ${c.form}. Keep the same weights for 2 weeks and film a set of each lift to clean them up.` });
   if (c.weeks >= 5 && (!p.lastDeload || (Date.now() - parseYmd(p.lastDeload)) / 864e5 > 35)) out.push({ id: 'deload', t: `${c.weeks} weeks of steady training. Take a lighter week: 2 sets at about 60% of your weights, then back to normal.`,
@@ -3517,7 +3516,7 @@ const STEPS = [
     { k: 'weight', label: 'Weight today', type: 'num', unit: 'kg', req: true, min: 35, max: 300, step: 0.5, lo: 40, hi: 160, start: 75 },
   ] },
   { title: 'Your goals', sub: 'A clear target and a date keep you going. Your goals stay on your phone.', custom: 'goal', fields: [
-    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['regular', 'Training regularly']] },
+    { k: 'exp', label: 'Training experience', type: 'pick', req: true, opts: [['starting', 'Just starting: I don\'t exercise at the moment'], ['new', 'New to the gym'], ['returning', 'Coming back after a break'], ['steady', 'In between: I train 2 or 3 times a week'], ['regular', 'Experienced: a year or more of training']] },
   ] },
   { title: 'Where do you want to focus?', sub: 'Tap the body. We add more work there and still train your whole body.', custom: 'focus', fields: [] },
   { title: 'Your training', sub: 'Be realistic: consistency beats ambition.', fields: [

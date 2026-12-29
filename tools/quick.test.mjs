@@ -5,7 +5,7 @@ const A = Object.keys(AREAS), base = { age: 38, sex: 'female', height: 165, weig
 const sets = []; for (let m = 1; m < 256; m++) sets.push(A.filter((_, i) => m & (1 << i)));
 let n = 0; const bad = {}, short = {}, missing = {}, fail = (k, x) => { (bad[k] ??= []).push(x); };
 const only = process.argv.find((a) => a.startsWith('--place='))?.slice(8); // --place=gym checks one kind of equipment, so the five can run side by side
-for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight'].filter((x) => !only || x === only)) for (const mins of [10, 30, 45, 60]) for (const exp of ['starting', 'new', 'regular'])
+for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight'].filter((x) => !only || x === only)) for (const mins of [10, 30, 45, 60]) for (const exp of ['starting', 'new', 'steady', 'regular'])
   for (const injuries of [[], ['back'], ['knee'], ['shoulder'], ['back', 'knee', 'shoulder']]) for (const light of [[], ['legs', 'glutes', 'chest'], A]) for (const seed of [0, 1]) for (const areas of sets) {
     const p = { ...base, exp, injuries }, q = buildQuick(p, areas, mins, { place, light, seed }), tag = [place, mins, exp, injuries.join('+'), light.length, areas.join('+')].join(' '); n++;
     if (!q.items.length) fail('empty', tag);
@@ -14,7 +14,7 @@ for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight
     if (new Set(q.items.map((x) => x.id)).size !== q.items.length) fail('repeat', tag);
     if (light.length && q.items.some((x) => x.sets > 2 && worked(x.id)[0].some((a) => light.includes(a)))) fail('heavy on a light area', tag);
     const total = {}; q.items.forEach((x) => worked(x.id)[0].forEach((a) => { total[a] = (total[a] || 0) + x.sets; }));
-    const cap = (a) => (light.includes(a) || exp === 'starting' ? 4 : exp === 'regular' && !injuries.length ? 9 : 6);
+    const cap = (a) => (light.includes(a) || exp === 'starting' ? 4 : injuries.length || exp === 'new' ? 6 : exp === 'steady' ? 8 : 9);
     if (Object.entries(total).some(([a, s]) => s > cap(a))) fail('too many sets', tag);
     if (q.est <= mins - 10) short[mins] = (short[mins] || 0) + 1;
     [...q.noMove.map((a) => a + ' (no move)'), ...q.noTime].forEach((a) => { const k = `${place} ${exp} ${areas.length > 4 ? '5+' : '1-4'} areas ${mins}: ${a}`; missing[k] = (missing[k] || 0) + 1; });

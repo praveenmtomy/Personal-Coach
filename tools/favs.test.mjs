@@ -5,7 +5,7 @@ import { makeFav, repeatFav, itemsFromLog, nameFor, sig, byUse } from '../favs.j
 import { AREAS } from '../bodymap.js';
 const base = { age: 38, sex: 'female', height: 165, weight: 68, days: 4, minutes: 45, goal: 'fitness' }, A = Object.keys(AREAS); let n = 0;
 const all = [];
-for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'regular']) {
+for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'steady', 'regular']) {
   const p = { ...base, place, exp };
   for (const block of [0, 1, 2]) for (const d of Object.values(buildPlan(p, { block, week: block * 4 }).days)) all.push([p, makeFav({ items: d.items, finisher: d.finisher, place })]);
   for (const mins of [10, 30, 45, 60]) for (const areas of [['legs'], ['chest', 'arms'], A]) all.push([p, makeFav(buildQuick(p, areas, mins, { place }))]);

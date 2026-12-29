@@ -5,7 +5,7 @@ import { withLevel, levelCap, levelKg, levelChanges } from '../levels.js';
 const base = { age: 38, sex: 'female', height: 165, weight: 68, goal: 'fitness', conditions: false };
 const total = (d) => d.items.reduce((t, x) => t + x.sets * x.reps, 0), ids = (d) => d.items.map((x) => x.id);
 let n = 0, noExtra = 0;
-for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'regular']) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60])
+for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const exp of ['starting', 'new', 'steady', 'regular']) for (const days of [2, 3, 4, 5]) for (const minutes of [30, 45, 60])
   for (const injuries of [[], ['back'], ['knee'], ['shoulder'], ['back', 'knee', 'shoulder']]) for (const focus of [[], ['arms', 'calves']]) for (const block of [0, 1, 2]) for (const kg of [false, true]) {
     const p = { ...base, place, exp, days, minutes, injuries, focus }, hasKg = (id) => kg && !['Bodyweight'].includes(id) && /db-|press|row|leg|goblet/.test(id), cap = levelCap(p).max;
     for (const day of Object.values(buildPlan(p, { block, week: block * 4 }).days)) {
