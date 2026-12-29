@@ -37,6 +37,8 @@ export const BADGES = [
   ['streak4', '🔥', 'On fire', '4-week streak', (s) => s.streak >= 4],
   ['streak12', '🌋', 'Unstoppable', '12-week streak', (s) => s.streak >= 12],
   ['team', '👏', 'Team player', 'High-fived a friend', (s) => s.cheers >= 1],
+  ['buddy', '🐾', 'Buddy up', 'Finished a buddy week', (s) => s.races >= 1],
+  ['home', '🏡', 'Home together', 'Both got home in a buddy week', (s) => s.homes >= 1],
   ['cam', '🎥', 'On camera', 'Filmed a set for a form check', (s) => s.videos >= 1],
 ];
 // Returns badges earned for the first time now (and saves them)

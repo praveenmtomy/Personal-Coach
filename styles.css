@@ -651,3 +651,23 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .bests li b{flex:none;color:var(--amber-ink)}.bests small{display:block;color:var(--mute);line-height:1.3}.bests .kv{margin:6px 0 0;text-align:center}
 .bests.mine{background:var(--card);border:1px solid var(--line)}.bests summary{min-height:44px;display:flex;align-items:center;font-weight:800;color:var(--teal-ink)}
 #toast{pointer-events:none}#toast.on button{pointer-events:auto}
+
+/* ---------- buddy week: a tunnel each, with the burrow at the end ---------- */
+.bd-r{display:grid;gap:8px;margin:12px 0 10px;padding:12px 12px 12px 14px;border-radius:16px;background:light-dark(#8b6648,#2e2017)}
+.bd-l{display:flex;align-items:center;gap:22px}
+.bd-w{position:relative;flex:1;height:26px;margin-left:17px;border-radius:0 13px 13px 0;background:light-dark(#5a412f,#140d08);box-shadow:0 0 0 0 transparent}
+.bd-w::before{content:'';position:absolute;inset:0 auto 0 -17px;width:17px;border-radius:13px 0 0 13px;background:inherit}
+.bd-w i{position:absolute;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#fff6df;opacity:.35}.bd-w i.on{background:#f6b440;opacity:1}
+.bd-a{position:absolute;top:50%;transform:translate(-50%,-50%);line-height:0;z-index:1}.bd-a .av{width:34px;height:34px;font-size:.85rem;box-shadow:0 0 0 2px #fff6df}
+.bd-a.walk{animation:bd-walk 1.1s cubic-bezier(.3,.7,.3,1) both}@keyframes bd-walk{from{left:0}}
+.bd-d{flex:none;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;font-size:1.25rem;line-height:1;background:light-dark(#5a412f,#140d08)}
+.bd-l.home .bd-d{background:radial-gradient(#ffe2a0,#f6b440 60%,#d98a1e);box-shadow:0 0 14px #f6b440aa}
+.bd-n .bd-h{font:600 1.25rem/1.2 var(--head)}.bd-n p small{color:var(--mute)}.bd-n .row .btn{flex:1 1 auto}
+.bd-os{margin:0 0 14px;padding:12px 14px}.bd-os .hero-k{margin:0}.bd-o{padding:10px 0 0}.bd-o small{float:right;color:var(--mute);font-size:.875rem}.bd-o .bd-r{margin:8px 0 0}
+.bd-ul{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:8px}.bd-ul li{display:flex;gap:10px}.bd-ul li>b{flex:none;width:28px;text-align:center}
+.bd-dares{display:grid;gap:8px;margin:6px 0 12px}.bd-dares .chip{text-align:left;border-radius:14px;min-height:48px;white-space:normal}
+.bd-p .av{flex:none}.bd-s{text-align:center;margin:0 0 12px}
+.bd-dare{margin:0 0 14px;padding:10px 14px;border-radius:14px;background:color-mix(in srgb,var(--amber) 14%,var(--card))}.bd-dare small,.bd-dare b{display:block}.bd-dare small{color:var(--mute)}
+.bd-b{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin:4px 0 6px}.bd-b span{aspect-ratio:1;display:grid;place-items:center;border-radius:10px;border:1.5px dashed var(--line);color:var(--mute);font-size:1.1rem}
+.bd-b .on{border:0;background:light-dark(#5a412f,#140d08)}.bd-how{margin:14px 0}.bd-how summary{font-weight:800;min-height:44px;display:flex;align-items:center;color:var(--teal-ink)}
+@media (prefers-reduced-motion:reduce){.bd-a.walk{animation:none}}

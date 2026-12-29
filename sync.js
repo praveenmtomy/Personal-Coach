@@ -138,9 +138,16 @@ export async function chatUnread(groups) {
 // Phone notifications (push.js)
 export const pushOn = (sub, tz, quiet, hello) => gcall('webpush_on', { sub, tz, quiet, hello });
 export const pushOff = (endpoint) => gcall('webpush_off', { endpoint });
-export async function groupInbox() { const j = await gcall('group_inbox'), v = { at: Date.now(), items: j.items || [], asks: j.asks || [] }; await db.put('kv', v, 'inbox'); return v; }
+export async function groupInbox() { const j = await gcall('group_inbox'), v = { at: Date.now(), items: j.items || [], asks: j.asks || [], buddies: j.buddies || [] }; await db.put('kv', v, 'inbox'); return v; }
 // Answer to "Sam might like a hello from you"
 export const askReply = (ask, hi) => gcall('ask_reply', { ask, hi });
+// Buddy week (two people, 7 days): ask, answer, stop, "I did the dare", and a quick line to the other one
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const buddyAsk = (group, member, dare) => gcall('buddy_ask', { group, member, dare, today: localDay() });
+export const buddyReply = (buddy, yes) => gcall('buddy_reply', { buddy, yes, today: localDay() });
+export const buddyOff = (buddy) => gcall('buddy_off', { buddy, today: localDay() });
+export const buddyDone = (buddy) => gcall('buddy_done', { buddy, today: localDay() });
+export const buddySay = (buddy, note) => gcall('buddy_say', { buddy, note, today: localDay() });
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });

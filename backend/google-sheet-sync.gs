@@ -38,11 +38,14 @@ const TABS = {
   breaks: ['id', 'person_id', 'list', 'updated'],
   // Someone went quiet and one friend (from_id) was asked to say hi to them (to_id). status: '' waiting, 'hi' said hi, 'no' not now
   asks: ['id', 'group_id', 'from_id', 'to_id', 'status', 'asked', 'updated'],
+  // Buddy weeks between two people in one group. status: asked, on, no (not this time), off (stopped, or never answered).
+  // Steps are never stored: they are counted from the "days" tab. done = who did the dare, told = both heard that the week is over
+  buddies: ['id', 'group_id', 'from_id', 'to_id', 'dare', 'status', 'start', 'end', 'done', 'told', 'asked', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply'];
+const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -166,7 +169,7 @@ function groupBoard(group, members, me) {
     byPerson[pid][wk][date] = true;
   };
   rowsOf('days').forEach((d) => {
-    const pid = String(d.person_id); if (!ids[pid]) return;
+    const pid = String(d.person_id); if (!ids[pid] || (String(d.workout) !== 'yes' && !d.activity)) return; // an undone walk leaves an empty row
     const date = ymd(d.date); add(pid, date);
     if (String(d.workout) === 'yes') { if (!workouts[pid]) workouts[pid] = {}; workouts[pid][date] = true; }
   });
@@ -241,7 +244,8 @@ function groupBoard(group, members, me) {
     recap = { week: recapWeek, thisWeek: recapWeek === thisWeek, total, onTrack, members: rows.length,
       top: top && top.n ? { name: top.name, n: top.n } : null, improved: imp && imp.d > 0 ? { name: imp.name, d: imp.d } : null };
   }
-  return { ok: true, week: thisWeek, today, people, challenge: ch, recap, feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
+  const allDays = {}; Object.keys(byPerson).forEach((pid) => { allDays[pid] = Object.assign({}, ...Object.values(byPerson[pid])); });
+  return { ok: true, week: thisWeek, today, people, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
 function parseChallenge(v) {
   try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }
@@ -366,7 +370,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -505,9 +509,10 @@ function groupAction(b) {
         group: String(c.group_id), group_name: (groups.filter((x) => String(x.id) === String(c.group_id))[0] || {}).name || '', from: nameOf(String(c.group_id), String(c.from_id)),
         date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind), note: String(c.kind) === 'cheer' ? String(c.note || '').slice(0, 120) : '' }))
       .filter((c) => c.date >= since && c.from);
-    return { ok: true, items, asks: asksFor(me, members, groups) };
+    return { ok: true, items, asks: asksFor(me, members, groups), buddies: buddyInbox(me, members, groups) };
   }
   if (b.action === 'ask_reply') return askReply(b, me, members, groups);
+  if (['buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'].indexOf(b.action) >= 0) return buddyAction(b, me, members, groups);
   const g = find(b.group);
   if (!g) return { ok: false, error: 'That invite link isn\'t valid any more' };
   const owner = String(g.owner_id) === me, mine = myRow(g.id), inGroup = mine && String(mine.active) === 'yes';
@@ -530,6 +535,7 @@ function groupAction(b) {
     return r;
   }
   if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
+  if (b.action === 'buddy_ask') return buddyAsk(b, g, mine, activeIn(g.id), me);
   if (b.action === 'group_cheer') {
     const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
@@ -564,7 +570,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -741,6 +747,7 @@ function pushSeen(me) {
 function pushMorning() {
   morningSummary();
   try { missYou(); } catch (e) { console.error('say hi: ' + e); }
+  try { buddyResults(); } catch (e) { console.error('buddy week: ' + e); }
   pushFlush();
 }
 // People whose night is over get one notification that sums up what they missed
@@ -856,6 +863,150 @@ function askReply(b, me, members, groups) {
     pushCheer(x.g, x.me.display_name, to, 'nudge', '');
   }
   return { ok: true };
+}
+
+/* ---------- Buddy week ----------
+   Two people in a group, 7 days. Each active day is one step, 5 steps gets you home, so there is always room for rest.
+   Both home (or level) = no dare; otherwise the one behind does it. A break by either person stops the week, and
+   nobody is told why. */
+const BUDDY_DAYS = 7;
+const BUDDY_STEPS = 5;
+const BUDDY_ASK_DAYS = 3;   // an unanswered invite goes away after this
+const BUDDY_SHOW_DAYS = 3;  // how long a result stays up
+const buddyBroken = (list, start, end) => (list || []).some((x) => x.from <= end && (!x.until || x.until >= start));
+const buddySteps = (days, start, end) => Object.keys(days || {}).filter((d) => d >= start && d <= end).sort();
+// The phone's own date, if it is a possible one: "today" is not the same date everywhere in the world
+function buddyToday(b) { const t = sheetToday(), d = String(b.today || ''); return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= shiftDay(t, -1) && d <= shiftDay(t, 1) ? d : t; }
+function buddyRows(gid) {
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  return rowsOf('buddies').filter((r) => !gid || String(r.group_id) === String(gid)).map((r) => ({ row: r._row, id: String(r.id), gid: String(r.group_id), from: String(r.from_id), to: String(r.to_id),
+    dare: String(r.dare || ''), status: String(r.status), start: r.start ? ymd2(r.start, tz) : '', end: r.end ? ymd2(r.end, tz) : '', done: String(r.done || ''), told: String(r.told || ''), asked: msOf(r.asked), updated: msOf(r.updated) }));
+}
+function buddySet(x, vals) {
+  const sh = groupSheet('buddies'); vals.updated = new Date();
+  Object.keys(vals).forEach((k) => sh.getRange(x.row, TABS.buddies.indexOf(k) + 1).setValue(vals[k]));
+}
+// Same dates as the group board: anything logged, or 30 minutes of exercise from Apple Health
+function buddyDays(ids) {
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), o = {}, add = (r) => { const p = String(r.person_id); if (ids[p]) (o[p] = o[p] || {})[ymd2(r.date, tz)] = true; };
+  rowsOf('days').forEach((d) => { if (String(d.workout) === 'yes' || d.activity) add(d); }); rowsOf('health').forEach((h) => { if (Number(h.exercise_min) >= 30 || Number(h.workouts) > 0) add(h); });
+  return o;
+}
+const buddyWaiting = (x) => x.status === 'asked' && Date.now() - x.asked < BUDDY_ASK_DAYS * DAY;
+const buddyLive = (x, breaks, today) => x.status === 'on' && x.end >= today && !buddyBroken(breaks[x.from], x.start, x.end) && !buddyBroken(breaks[x.to], x.start, x.end);
+/* What one person may see in one group. Running and finished weeks show to the whole group; invites, "not this time"
+   and stopped weeks only to the two people. Each side: the person's short id in this group, never their phone id. */
+function buddyList(g, members, me, daysOf, breaks) {
+  const rows = buddyRows(g.id); if (!rows.length) return [];
+  const today = sheetToday(), days = daysOf(), idx = {}; members.forEach((m, i) => { idx[String(m.person_id)] = i; });
+  const side = (p, x) => { const m = members[idx[p]]; return { id: 'p' + (idx[p] + 1), name: plain(m.display_name), avatar: m.avatar || '', me: p === String(me), days: x.start ? buddySteps(days[p], x.start, x.end) : [] }; };
+  const out = [];
+  rows.filter((x) => idx[x.from] !== undefined && idx[x.to] !== undefined).sort((x, y) => y.updated - x.updated).forEach((x) => {
+    const mine = x.from === String(me) || x.to === String(me), fresh = Date.now() - x.updated < 2 * DAY; let status = x.status;
+    if (status === 'on' && (buddyBroken(breaks[x.from], x.start, x.end) || buddyBroken(breaks[x.to], x.start, x.end))) status = 'off';
+    if (status === 'on' ? x.end < shiftDay(today, -BUDDY_SHOW_DAYS) : !mine) return;
+    if (status === 'asked' && (!buddyWaiting(x) || (x.to === String(me) && pausedNow(breaks[x.from] || [], today)))) return;
+    if (status === 'no' && (x.from !== String(me) || !fresh)) return;
+    if (status === 'off' && (!x.start || (x.status === 'off' ? !fresh : x.end < today))) return;
+    const o = { id: x.id, status, dare: x.dare, start: x.start, end: x.end, from: side(x.from, x), to: side(x.to, x), done: x.done === x.from ? 'from' : x.done === x.to ? 'to' : '' };
+    // what these two did before: how often both got home, and who was ahead the other times
+    if (mine) {
+      const pair = { both: 0, from: 0, to: 0 };
+      rows.forEach((y) => {
+        if (y.status !== 'on' || y.end >= today || !((y.from === x.from && y.to === x.to) || (y.from === x.to && y.to === x.from)) || buddyBroken(breaks[y.from], y.start, y.end) || buddyBroken(breaks[y.to], y.start, y.end)) return;
+        const n = (p) => Math.min(BUDDY_STEPS, buddySteps(days[p], y.start, y.end).length), a = n(x.from), c = n(x.to);
+        if (a === c) { if (a === BUDDY_STEPS) pair.both++; } else if (a > c) pair.from++; else pair.to++;
+      });
+      o.past = pair;
+    }
+    out.push(o);
+  });
+  return out;
+}
+// Home: my own buddy weeks and invites in all my groups
+function buddyInbox(me, members, groups) {
+  const gids = {}, ids = {}; buddyRows().forEach((x) => { if (x.from === me || x.to === me) { gids[x.gid] = true; ids[x.from] = ids[x.to] = true; } });
+  let days = null, breaks = null; const out = [];
+  groups.filter((g) => gids[String(g.id)]).forEach((g) => {
+    const act = members.filter((m) => String(m.group_id) === String(g.id) && String(m.active) === 'yes'); if (!act.some((m) => String(m.person_id) === me)) return;
+    breaks = breaks || breaksOf();
+    buddyList(g, act, me, () => (days = days || buddyDays(ids)), breaks).filter((x) => x.from.me || x.to.me).forEach((x) => out.push(Object.assign({ group: String(g.id), group_name: plain(g.name) }, x)));
+  });
+  return out;
+}
+function buddyBegin(x, today, act) {
+  // the other invites of these two are answered by this one
+  buddyRows(x.gid).forEach((y) => { if (y.id !== x.id && y.status === 'asked' && [y.from, y.to].some((p) => p === x.from || p === x.to)) buddySet(y, { status: 'no' }); });
+  buddySet(x, { status: 'on', start: today, end: shiftDay(today, BUDDY_DAYS - 1) });
+  const name = (act.filter((m) => String(m.person_id) === x.to)[0] || {}).display_name;
+  return { to: x.from, body: '🐾 ' + (plain(name) || 'Your buddy') + ' said yes! Your buddy week starts today' };
+}
+const pushBuddy = (g, to, body, id) => pushTo({ [to]: true }, { title: plain(g.name) || 'FitBurrow', body, tag: 'buddy:' + id, kind: 'hi', group: String(g.id) }, (h) => { h.hi++; });
+function buddyAsk(b, g, mine, act, me) {
+  const m = act[Number(String(b.member || '').slice(1)) - 1], to = m && String(m.person_id), today = buddyToday(b), breaks = breaksOf(), rows = buddyRows(g.id);
+  if (!m || to === me) return { ok: false, error: 'Member not found' };
+  if ((breaks[me] || []).some((x) => x.from <= today && (!x.until || x.until >= today))) return { ok: false, error: 'You\'re on a break. Tap "I\'m back" on Home first' };
+  const busy = (p) => rows.some((x) => (x.from === p || x.to === p) && act.some((n) => String(n.person_id) === x.from) && act.some((n) => String(n.person_id) === x.to) && buddyLive(x, breaks, today));
+  if (busy(me)) return { ok: false, error: 'You\'re already in a buddy week in this group' };
+  if (busy(to)) return { ok: false, error: plain(m.display_name) + ' is already in a buddy week' };
+  const theirs = rows.filter((x) => x.from === to && x.to === me && buddyWaiting(x))[0];
+  if (theirs) { const p = buddyBegin(theirs, today, act); pushBuddy(g, p.to, p.body, theirs.id); return { ok: true, started: true }; } // they asked first
+  if (rows.some((x) => x.from === me && buddyWaiting(x))) return { ok: false, error: 'You already asked someone. Wait for their answer or take it back first' };
+  const id = Utilities.getUuid(), dare = /^[a-z]{2,12}$/.test(String(b.dare)) ? String(b.dare) : 'none';
+  groupSheet('buddies').appendRow([id, g.id, me, to, dare, 'asked', '', '', '', '', new Date(), new Date()]);
+  pushBuddy(g, to, '🐾 ' + (plain(mine.display_name) || 'Someone') + ' wants to do a buddy week with you', id);
+  return { ok: true };
+}
+function buddyAction(b, me, members, groups) {
+  const x = buddyRows().filter((r) => r.id === String(b.buddy) && (r.from === me || r.to === me))[0], g = x && groups.filter((y) => String(y.id) === x.gid)[0];
+  const act = members.filter((m) => x && String(m.group_id) === x.gid && String(m.active) === 'yes'), row = (p) => act.filter((m) => String(m.person_id) === p)[0];
+  if (!x || !g || !row(x.from) || !row(x.to)) return { ok: true, gone: true };
+  const other = x.from === me ? x.to : x.from, my = plain(row(me).display_name) || 'Your buddy', today = buddyToday(b), breaks = breaksOf();
+  if (b.action === 'buddy_reply') {
+    if (x.to !== me || !buddyWaiting(x)) return { ok: true, gone: true };
+    if (b.yes !== true) { buddySet(x, { status: 'no' }); return { ok: true }; }
+    const away = (p) => (breaks[p] || []).some((y) => y.from <= shiftDay(today, BUDDY_DAYS - 1) && (!y.until || y.until >= today));
+    if (away(me)) return { ok: false, error: 'You\'re on a break. Tap "I\'m back" on Home first' };
+    if (away(x.from)) return { ok: true, gone: true };
+    const rows = buddyRows(x.gid), busy = (p) => rows.some((y) => (y.from === p || y.to === p) && row(y.from) && row(y.to) && buddyLive(y, breaks, today));
+    if (busy(me)) return { ok: false, error: 'You\'re already in a buddy week in this group' };
+    if (busy(x.from)) { buddySet(x, { status: 'no' }); return { ok: true, gone: true }; }
+    const p = buddyBegin(x, today, act); pushBuddy(g, p.to, p.body, x.id); return { ok: true };
+  }
+  if (b.action === 'buddy_off') {
+    if (x.status === 'asked' && x.from === me) buddySet(x, { status: 'off' });
+    else if (x.status === 'on' && x.end >= today) buddySet(x, { status: 'off' });
+    return { ok: true };
+  }
+  if (x.status !== 'on') return { ok: true, gone: true };
+  if (b.action === 'buddy_done') {
+    if (x.end >= today || x.done) return { ok: true };
+    buddySet(x, { done: me }); pushBuddy(g, other, '😄 ' + my + ' did the dare!', x.id); return { ok: true };
+  }
+  // buddy_say: a quick line to the other one. It is a normal high-five with a note, so the group can join in
+  const note = clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)), day = sheetToday();
+  if (!note || x.end < today) return { ok: true, gone: true };
+  upsertRaw('cheers', [x.gid + ':' + me + ':' + other + ':' + day + ':cheer', x.gid, me, other, day, 'cheer', new Date(), note]);
+  pushCheer(g, row(me).display_name, other, 'cheer', note);
+  return { ok: true };
+}
+// From the 30-minute timer: once the week is over where both people are, tell them, in the daytime
+function buddyResults() {
+  const today = sheetToday(), rows = buddyRows().filter((x) => x.status === 'on' && !x.told && x.end && x.end <= shiftDay(today, 1)); if (!rows.length) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const zones = {}, breaks = breaksOf(), members = rowsOf('group_members'), groups = rowsOf('groups');
+    rowsOf('web_push').forEach((r) => { (zones[String(r.person_id)] = zones[String(r.person_id)] || []).push(String(r.tz)); });
+    const dateIn = (tz) => { try { return Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'); } catch (e) { return today; } };
+    buddyRows().filter((x) => rows.some((r) => r.id === x.id) && x.status === 'on' && !x.told).forEach((x) => {
+      const tz = (zones[x.from] || []).concat(zones[x.to] || []), late = today > shiftDay(x.end, 2);
+      if (!late && (today <= x.end || tz.some((z) => dateIn(z) <= x.end || isQuiet(z)))) return;
+      buddySet(x, { told: 'yes' });
+      const row = (p) => members.filter((m) => String(m.group_id) === x.gid && String(m.person_id) === p && String(m.active) === 'yes')[0], g = groups.filter((y) => String(y.id) === x.gid)[0];
+      if (late || !g || !row(x.from) || !row(x.to) || buddyBroken(breaks[x.from], x.start, x.end) || buddyBroken(breaks[x.to], x.start, x.end)) return;
+      [[x.from, x.to], [x.to, x.from]].forEach(([p, o]) => pushBuddy(g, p, '🏡 Your buddy week with ' + (plain(row(o).display_name) || 'your friend') + ' is over. See how it ended!', x.id));
+    });
+  } finally { lock.releaseLock(); }
 }
 function pushFlush() {
   const q = PUSH_QUEUE; PUSH_QUEUE = []; if (!q.length) return;
