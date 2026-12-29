@@ -4,7 +4,8 @@ import { AREAS } from '../bodymap.js';
 const A = Object.keys(AREAS), base = { age: 38, sex: 'female', height: 165, weight: 68, days: 3, goal: 'fitness' };
 const sets = []; for (let m = 1; m < 256; m++) sets.push(A.filter((_, i) => m & (1 << i)));
 let n = 0; const bad = {}, short = {}, missing = {}, fail = (k, x) => { (bad[k] ??= []).push(x); };
-for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight']) for (const mins of [30, 45, 60]) for (const exp of ['starting', 'new', 'steady', 'regular'])
+const only = process.argv.find((a) => a.startsWith('--place='))?.slice(8); // --place=gym checks one kind of equipment, so the five can run side by side
+for (const place of ['gym', 'dumbbells', 'bands', 'dumbbells+bands', 'bodyweight'].filter((x) => !only || x === only)) for (const mins of [10, 30, 45, 60]) for (const exp of ['starting', 'new', 'steady', 'regular'])
   for (const injuries of [[], ['back'], ['knee'], ['shoulder'], ['back', 'knee', 'shoulder']]) for (const light of [[], ['legs', 'glutes', 'chest'], A]) for (const seed of [0, 1]) for (const areas of sets) {
     const p = { ...base, exp, injuries }, q = buildQuick(p, areas, mins, { place, light, seed }), tag = [place, mins, exp, injuries.join('+'), light.length, areas.join('+')].join(' '); n++;
     if (!q.items.length) fail('empty', tag);

@@ -430,7 +430,7 @@ h1,h2,h3,.lead,.stat .v{font-weight:600}
 .logmap{display:grid;grid-template-columns:112px 1fr;gap:16px;align-items:center}.logmap.nomap{grid-template-columns:1fr}.logmap p{margin:2px 0 6px}
 .fo{color:var(--teal-ink);font-weight:800}
 /* Quick workout */
-.q-mins{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 14px}.q-mins button{min-height:64px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font-weight:800;color:inherit}
+.q-mins{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 14px}.q-mins button{min-height:64px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);font-weight:800;color:inherit}
 .q-mins b{display:block;font:600 1.45rem/1.1 var(--head)}.q-mins .on{background:light-dark(#0b7a67,#f2a31b);border-color:transparent;color:light-dark(#fff,#2b2119)}
 .q-pick .bm{max-width:200px;margin:8px auto 6px}.q-pick .bm-quick button{min-height:44px}.q-pick .bm-chips{gap:6px;margin-bottom:4px}
 .q-place{display:flex;gap:6px;margin:4px 0 6px}.q-place .chip{flex:1 1 auto;padding:8px 6px;font-size:.9rem}
@@ -707,6 +707,10 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 /* Gym or home, and what you have at home */
 .home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}
 
+/* favourites */
+.lead-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.lead-row .lead{min-width:0;overflow-wrap:anywhere}.lead.named{font-size:2.1rem}
+.heart{flex:none;min-height:44px;margin-top:2px}.heart.on{color:light-dark(#0b7a67,#f2a31b)}
+.fav-list{display:flex;gap:8px;overflow-x:auto;margin:4px -16px 12px;padding:0 16px 4px;scrollbar-width:none}.fav-list small{color:var(--mute);font-weight:600}
 /* make your own challenge */
 .co{gap:18px}.co .lbl{margin:0 0 6px}.co-far{display:grid;gap:8px;margin-top:10px}.co-far .seg{margin:0}#co-much>.tnum{margin-top:10px}.co-per .tchips{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.co-per .chip{padding:0;border-radius:14px}
 .co-sum{background:color-mix(in srgb,var(--amber) 14%,var(--card));border-radius:22px;padding:14px 16px;display:grid;gap:2px;text-align:center}.co-sum b{font:600 1.375rem/1.2 var(--head)}.co-sum small{color:var(--mute);font-size:.9375rem}
