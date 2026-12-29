@@ -9,7 +9,7 @@ import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, area
 import { restMap, restingIn, lastDay } from './resting.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
-import * as push from './push.js';
+import * as push from './push.js'; import * as liveCh from './live.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
@@ -2096,9 +2096,12 @@ async function chatSheet(g, onDone) {
       try { await sync.chatDelete(g.id, k); } catch (er) { err = er.message; refresh(); }
     }));
   };
+  let stopLive = null, again = 0; const lt = () => sync.liveTopic(g.id);
+  // the cloud version says when to look; looking again a moment later catches two messages right after each other
+  const listen = () => { if (stopLive || !lt() || !$('#ch-list')) return; stopLive = liveCh.watch(lt(), (what) => { if (what !== 'chat') return; refresh(); clearTimeout(again); again = setTimeout(refresh, 700); }); };
   const refresh = async () => {
     if (!navigator.onLine || !$('#ch-list') || busy) return;
-    try { const n = await sync.chatList(g.id); if (busy) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
+    try { const n = await sync.chatList(g.id); listen(); if (busy) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
     catch (er) { err = er.message; paint(); }
   };
   const stopCam = () => { cam?.stream?.getTracks().forEach((t) => t.stop()); clearInterval(cam?.tick); cam = null; $('#ch-rec').innerHTML = ''; };
@@ -2109,7 +2112,7 @@ async function chatSheet(g, onDone) {
     <form class="cm-f ch-f" id="chf"><label class="btn small ch-cam" aria-label="Add a photo">📷<input type="file" id="ch-file" accept="image/*" hidden></label>
       <button type="button" class="btn small ch-cam" id="ch-vid" aria-label="Record a 10-second video">🎬</button>
       <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
-    <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); stopCam(); onDone?.(); });
+    <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); clearTimeout(again); stopLive?.(); stopCam(); onDone?.(); });
   paint(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
   const prev = () => {
     const p = $('#ch-prev'); p.innerHTML = ''; $('#chf').classList.toggle('has-media', !!media); // Send, not the microphone, even with no words
@@ -2161,7 +2164,7 @@ async function chatSheet(g, onDone) {
     try { await sync.chatSend(g.id, t, md); busy = false; await refresh(); }
     catch (er) { busy = false; msgs = msgs.filter((m) => m !== temp); f.t.value = t; media = md; prev(); err = er.message; paint(); }
   });
-  clearInterval(chatTimer); chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden) refresh(); }, 8000);
+  clearInterval(chatTimer); let quietPolls = 0; chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden && (!liveCh.up(lt()) || ++quietPolls % 8 === 0)) refresh(); }, 8000);
   refresh();
 }
 /* ---------- Report and block. t = what it's about: { kind, item, name, what, text } ----------
@@ -2284,7 +2287,7 @@ async function refreshUnread(force) {
   const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); push.showUnread(unread); await sync.pushInfo().catch(() => {}); return; }
   unreadBusy = true; unreadAt = Date.now();
   try {
-    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread(); push.showUnread(unread); sendMarks();
+    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); watchBadges(); paintUnread(); push.showUnread(unread); sendMarks();
     if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday({ keep: true });
   } catch { /* older script or offline: the Chat button dot still works */ }
   unreadBusy = false;
@@ -2338,6 +2341,13 @@ async function chatNote() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); newDay(); } });
 setInterval(() => refreshUnread(), 60000);
+// Cloud version: the badge changes as soon as someone writes
+const badgeLive = {}; let badgeT = 0;
+async function watchBadges() {
+  if (!liveCh.on()) return; const now = new Set();
+  for (const g of await myGroups()) { const t = sync.liveTopic(g.id); if (!t) continue; now.add(t); badgeLive[t] ??= liveCh.watch(t, (what) => { if (what === 'chat') { clearTimeout(badgeT); badgeT = setTimeout(() => refreshUnread(true), 400); } }); }
+  Object.keys(badgeLive).forEach((t) => { if (!now.has(t)) { badgeLive[t](); delete badgeLive[t]; } });
+}
 
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
 let inboxBusy = false;
@@ -3885,9 +3895,11 @@ function openSettings() {
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
+    ${sync.isOwner() ? '<button class="btn wide" id="set-owner">Look after FitBurrow</button>' : ''}
     ${safe.on() ? '<button class="btn wide" id="set-blocked" style="margin-top:10px">People I blocked</button>' : ''}
     <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
   $('#set-blocked')?.addEventListener('click', blockedSheet);
+  $('#set-owner')?.addEventListener('click', async () => (await import('./owner.js')).ownerSheet({ sheet, esc, toast }));
   $('#delme').addEventListener('click', deleteEverything); drawPushSettings();
   $('#sheet-body').querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.unit === unit()) return;

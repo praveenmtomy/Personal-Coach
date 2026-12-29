@@ -13,7 +13,7 @@ async function rpc(name: string, args: unknown = {}) {
   if (!r.ok) throw new Error(`${name}: ${r.status} ${t.slice(0, 300)}`);
   return t ? JSON.parse(t) : null;
 }
-const db = { load: (p: unknown) => rpc('fb_load', { p }), save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats') };
+const db = { load: (p: unknown) => rpc('fb_load', { p }), save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats'), users: () => rpc('fb_users') };
 let secrets: Record<string, string> | null = null;
 async function getSecrets() {
   if (secrets) return secrets;
@@ -46,10 +46,16 @@ Deno.serve(async (req: Request) => {
       if (!s.TIMER || !same(req.headers.get('x-timer') || '', s.TIMER)) return json({ ok: false, error: 'Not allowed' }, 403);
       const out = await handleTimer(url.searchParams.get('all') === '1', { db, secrets: s }); await after(out, null, s); return json({ ...out.res, sent: out.push.length });
     }
+    if (url.pathname.endsWith('/import')) { // copying the Google Sheet across. Only while it is opened for an hour, with a one-time key (see tools/cloud/copy-to-cloud.gs)
+      if (!same(req.headers.get('x-import') || url.searchParams.get('key') || '', String(await rpc('fb_import_key') || '-'.repeat(40)))) return json({ ok: false, error: 'Not allowed' }, 403);
+      const p = await req.json(); secrets = null; return json(await rpc('fb_import', { p }));
+    }
     if (Number(req.headers.get('content-length') || 0) > MAX) return json({ ok: false, error: 'That is too big' }, 413);
     const text = await req.text(); if (text.length > MAX) return json({ ok: false, error: 'That is too big' }, 413);
     const body = JSON.parse(text), out = await handlePost(body, { db, secrets: s });
     if (out.res?.ok && (body.action === 'group_board' || body.action === 'chat_list')) out.res.live = 'g:' + live(String(body.group).trim().toLowerCase(), s);
+    // the channels of all my groups, for the red badge
+    if (out.res?.ok && body.action === 'chat_unread') out.res.live = Object.fromEntries((out.seen.tables.group_members || []).filter((m: Record<string, string>) => m.person_id === String(body.person_id) && m.active === 'yes').map((m: Record<string, string>) => [m.group_id, 'g:' + live(m.group_id, s)]));
     // the answer goes out first; notifications follow
     // @ts-ignore EdgeRuntime is part of Supabase
     EdgeRuntime.waitUntil(after(out, body, s).catch((e: Error) => console.error('after', e.message)));

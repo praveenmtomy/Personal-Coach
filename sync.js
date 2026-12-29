@@ -133,6 +133,12 @@ export async function groupBoard(group) {
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
 export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note, today: localDay() });
+// The name of each group's live channel (cloud version only)
+const topics = {};
+let owner = false; // does this person look after FitBurrow? (cloud version only)
+export const isOwner = () => owner;
+export const ownerCall = (action, o) => gcall(action, o);
+export const liveTopic = (g) => topics[g] || '';
 export async function chatUnread(groups) {
   // how many new chat messages (from others) each of my groups has since I last opened its chat
   const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
@@ -140,6 +146,7 @@ export async function chatUnread(groups) {
   const list = (await db.get('kv', 'settings').catch(() => null))?.breaks, now = list && JSON.stringify(list), send = !!now && now !== (await db.get('kv', 'breaksSent').catch(() => null));
   const j = await gcall('chat_unread', { seen, ...(send ? { breaks: list } : {}) }), out = {};
   if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
+  Object.assign(topics, j.live); owner = !!j.admin;
   if (j.chals) await db.put('kv', j.chals, 'chals'); // challenges people built themselves, so this phone knows what to count
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
@@ -194,7 +201,7 @@ export const blockOn = (group, kind, item) => gcall('block_on', { group, kind, i
 export const blockOff = (id) => gcall('block_off', { id });
 export const blockList = () => gcall('block_list');
 // Group chat: text and photos, seen only by that group
-export async function chatList(group) { const j = await gcall('chat_list', { group }); knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
+export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.live) topics[group] = j.live; knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
 export const chatSend = (group, text, media = '') => gcall('chat_send', { group, text, media });
 export const chatPhoto = (group, key) => gcall('chat_photo', { group, key });
 export const chatDelete = (group, key) => gcall('chat_delete', { group, key });

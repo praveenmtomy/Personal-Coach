@@ -103,14 +103,37 @@ async function transact(opts, scope, key, run, check) {
   throw new Error('Busy right now. Try again');
 }
 
+/* ----- For the person who looks after FitBurrow (props: admins = their phone id). Needs their PIN as well, every time ----- */
+const admins = (seen) => String(seen.props.admins || '').split(',').filter(Boolean);
+async function reportPush(out, opts) {
+  const got = await opts.db.load({ mode: 'timer', now: opts.Date.now(), tables: ['web_push'] }), ids = admins(out.seen);
+  return got.tables.web_push.filter((r) => ids.includes(r.person_id)).map((r) => ({ sub: { id: r.id, endpoint: r.endpoint, p256dh: r.p256dh.slice(2), auth: r.auth.slice(2) }, msg: { title: 'Someone sent a report', body: out.report.reason + '. Please look at it within 24 hours: Settings > Look after FitBurrow.', tag: 'report', kind: 'hi', group: '' } }));
+}
+async function adminAction(b, opts) {
+  const me = String(b.person_id || ''), scope = { mode: 'mine', me };
+  const ok = await transact(opts, scope, 'admin', (l) => { const sh = l.accountSheet(), err = l.check(sh, l.findAccount(sh, me, 1), String(b.pin_hash || '')); return err ? { ok: false, error: err } : { ok: true }; }, 'accounts');
+  if (!ok.res.ok || !admins(ok.seen).includes(me)) return { ...none, res: { ok: false, error: 'Not allowed' } };
+  if (b.action === 'admin_users') return { ...none, res: { ok: true, ...(await opts.db.users()) } };
+  if (b.action === 'admin_decide') return transact(opts, { mode: 'timer' }, 'admin_decide', (l) => { l.decideReport(String(b.report), String(b.what)); return { ok: true }; });
+  if (b.action === 'admin_reports') return transact(opts, { mode: 'timer' }, 'admin_reports', (l) => {
+    const wait = l.rowsOf('reports').filter((r) => String(r.status) === 'waiting'), r = wait[0], data = r?.media ? l.blobGet('report:' + r.id) || '' : '';
+    return { ok: true, waiting: wait.length, report: r ? { id: String(r.id), reason: r.reason, about: l.plain(r.about_name), group: l.plain(r.group_name), kind: r.kind, from: l.plain(r.from_name), text: l.plain(r.text), media: data } : null };
+  });
+  return { ...none, res: { ok: false, error: 'Unknown action' } };
+}
+
 const none = { push: [], report: null, changed: [] };
 export async function handlePost(body, opts) {
   opts = { Date, ...opts };
   if (!ACTIONS) { const s = sheets({ tables: {}, blobs: {}, props: {} }, opts); ACTIONS = makeLogic(s.env).GROUP_ACTIONS; }
   if (body && typeof body.action === 'string' && ACTIONS.includes(body.action)) {
     const me = String(body.person_id || ''), group = body.group ? String(body.group).trim().toLowerCase() : null, one = ONE.has(body.action) && group;
-    return transact(opts, { mode: one ? 'group' : 'mine', me, group, all: body.action === 'delete_me' }, body.action, (l) => l.groupAction(body));
+    const out = await transact(opts, { mode: one ? 'group' : 'mine', me, group, all: body.action === 'delete_me' }, body.action, (l) => l.groupAction(body));
+    if (body.action === 'chat_unread' && out.res.ok && admins(out.seen).includes(me)) out.res.admin = true;
+    if (out.report && admins(out.seen).length) out.push.push(...await reportPush(out, opts));
+    return out;
   }
+  if (body && /^admin_/.test(body.action)) return adminAction(body, opts);
   // the sign-in row is always checked again while saving, so guessing many PINs at once doesn't get round the limit
   if (body && body.action) return transact(opts, { mode: 'mine', me: String(body.person_id || ''), user: String(body.user || '').trim().toLowerCase() }, 'account:' + body.action, (l) => l.account(body), 'accounts');
   const records = (Array.isArray(body) ? body : [body]).filter((r) => r && typeof r === 'object').slice(0, 200);
