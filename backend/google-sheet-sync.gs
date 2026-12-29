@@ -33,7 +33,10 @@ const TABS = {
   // Group chat: text, plus an optional photo or 10-second video (kept PHOTO_DAYS in "blobs"). Text is deleted after 30 days.
   chat: ['id', 'group_id', 'person_id', 'text', 'file_id', 'updated', 'media'],
   // Phones that turned notifications on: where to send, the phone's time zone, "quiet at night", and what is waiting for the morning
-  web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated'],
+  web_push: ['id', 'person_id', 'endpoint', 'p256dh', 'auth', 'tz', 'quiet', 'held', 'status', 'updated', 'msgs'], // msgs: 'no' = only workout reminders
+  // Workout reminders: days = "d135" (0 = Sunday), at = minutes after midnight on their clock, done = last day they trained,
+  // sent = the last day a reminder went out. The "d" in front keeps the Sheet from turning these into numbers or dates.
+  reminders: ['id', 'person_id', 'days', 'at', 'tz', 'done', 'sent', 'updated'],
   // Breaks people take (holiday, sick days): only the dates, never why. "list" is [{from, until}], until '' = until they're back
   breaks: ['id', 'person_id', 'list', 'updated'],
   // Someone went quiet and one friend (from_id) was asked to say hi to them (to_id). status: '' waiting, 'hi' said hi, 'no' not now
@@ -47,13 +50,20 @@ const TABS = {
   plan_replies: ['id', 'plan_id', 'group_id', 'person_id', 'answer', 'updated'],
   // Question of the day: q = which question, pick = a or b
   daily: ['id', 'group_id', 'person_id', 'date', 'q', 'pick', 'updated'],
+  // Challenges people build themselves: which days counted for one person. The phone works that out, so no distances or times are here.
+  // cid = which challenge, days = a list like ["2027-01-05"] (never a bare date, or the Sheet would change it)
+  chal_days: ['id', 'group_id', 'person_id', 'cid', 'days', 'updated'],
   // Our recipes: person_id = whose recipe it is, saved_by = who put it in the book. Pictures are in "blobs" and stay until the recipe is taken out
   recipes: ['id', 'group_id', 'person_id', 'saved_by', 'title', 'how', 'file_id', 'how_file', 'thumb', 'photo_id', 'added', 'updated'],
+  // Who blocked whom. It works both ways and in every group, and the other person is never told. name = as they were called then
+  blocks: ['id', 'from_id', 'to_id', 'name', 'updated'],
+  // Reports about something in a group, for the owner of this Sheet: menu Fitkin > Look at reports. A copy of the photo or video is in "blobs" until it's decided
+  reports: ['id', 'sent', 'status', 'reason', 'about_name', 'group_name', 'kind', 'text', 'media', 'from_name', 'from_id', 'about_id', 'group_id', 'item', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['report_send', 'block_on', 'block_off', 'block_list', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'chal_mark', 'webpush_on', 'webpush_off', 'remind_set', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -70,6 +80,7 @@ function doPost(e) {
     return out({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
+    reportMail();
     pushFlush(); // after the lock is free, so notifications never hold up other people
   }
 }
@@ -77,7 +88,7 @@ function doPost(e) {
    Rebuilt automatically at most every 10 minutes while people use the app, or any time from the
    Fitkin menu → Refresh Users tab. Only people with edit access to this Sheet (you) can see it. */
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Fitkin').addItem('Refresh Users tab', 'buildUsers').addToUi();
+  SpreadsheetApp.getUi().createMenu('Fitkin').addItem('Refresh Users tab', 'buildUsers').addItem('Look at reports', 'lookAtReports').addToUi();
 }
 function usersSoon() {
   try {
@@ -147,6 +158,7 @@ function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
   if (e && e.parameter && e.parameter.action === 'stats') return out(publicStats());
   if (e && e.parameter && e.parameter.action === 'health' && e.parameter.person) return out(healthFor(e.parameter.person));
+  if (e && e.parameter && e.parameter.action === 'push') return out({ ok: true, push_key: pushKey(), remind: true }); // can this script send reminders?
   return out({ ok: true, app: 'personal-coach-sync' });
 }
 
@@ -161,6 +173,7 @@ function board() { return { ok: true, week: '', people: [] }; }
 
 // Leaderboard for one group: active days this week (Mon to Sun), weekly streak, and challenge progress.
 // Device ids never leave the server: each person gets a short id that only means something inside this group.
+// members = everyone in the group. People hidden from each other (blocked) are left out, except in the challenge total.
 function groupBoard(group, members, me) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
   const fmt = (d) => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
@@ -191,13 +204,13 @@ function groupBoard(group, members, me) {
   const weeksBack = (n) => { const x = new Date(); x.setDate(x.getDate() - 7 * n); return monday(x); };
   const size = (o) => (o ? Object.keys(o).length : 0);
   const today = fmt(new Date()), daysAgo = (d) => Math.round((new Date(today + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5);
-  const short = {}; members.forEach((m, i) => { short[String(m.person_id)] = { id: 'p' + (i + 1), name: m.display_name }; });
+  const short = {}; members.filter(visible).forEach((m) => { short[String(m.person_id)] = { id: m.p, name: m.display_name }; });
   const cheers = rowsOf('cheers').filter((c) => String(c.group_id) === String(group.id) && short[String(c.from_id)] && short[String(c.to_id)])
-    .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' ? String(c.note || '').slice(0, 120) : '' }));
+    .map((c) => ({ from: String(c.from_id), to: String(c.to_id), date: ymd(c.date), key: keyOf('note', c.id), kind: String(c.kind), at: c.updated instanceof Date ? c.updated.getTime() : 0, note: c.kind === 'cheer' && !HIDE.item[c.id] ? String(c.note || '').slice(0, 120) : '' }));
   const sentRow = (to, kind) => cheers.filter((c) => c.from === String(me) && c.to === to && c.date === today && c.kind === kind)[0];
   const sent = (to, kind) => !!sentRow(to, kind);
-  const breaks = breaksOf();
-  const people = members.map((m, i) => {
+  const breaks = breaksOf(), marks = ch && ch.kind === 'custom' ? chalDays(group.id, ch) : {};
+  const everyone = members.map((m) => {
     const pid = String(m.person_id), w = byPerson[pid] || {};
     const week = w[thisWeek] ? Object.keys(w[thisWeek]).sort() : [];
     const off = breaks[pid] || [];
@@ -207,7 +220,8 @@ function groupBoard(group, members, me) {
     const st = steps[pid] || [];
     let progress = null;
     if (ch) {
-      if (ch.kind === 'steps') progress = chSteps[pid] || 0;
+      if (ch.kind === 'custom') progress = (marks[pid] || []).length;
+      else if (ch.kind === 'steps') progress = chSteps[pid] || 0;
       else {
         const pool = ch.kind === 'workouts' ? (workouts[pid] || {}) : Object.assign({}, ...Object.values(w));
         progress = Object.keys(pool).filter((d) => d >= ch.start && d <= ch.end).length;
@@ -216,12 +230,14 @@ function groupBoard(group, members, me) {
     const all = Object.keys(Object.assign({}, ...Object.values(w))).sort(), last = all.length ? all[all.length - 1] : '';
     // on a break, or just back: nobody is told, they simply aren't listed as quiet
     const back = lastBreakDay(off, today), rest = pausedNow(off, today) ? 0 : back ? daysAgo(back) : Infinity;
-    return { id: 'p' + (i + 1), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
-      avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress,
+    return { id: m.p, off: !visible(m), me: pid === String(me), owner: pid === String(group.owner_id), name: m.display_name, avatar: m.avatar || '', days: week, count: week.length, streak,
+      avg4: Math.round((last4 / 4) * 10) / 10, steps: st.length ? Math.round(st.reduce((a, b) => a + b, 0) / st.length) : null, progress, done: ch && ch.kind === 'custom' ? marks[pid] || [] : undefined,
       last: rest ? last : '', quiet: rest === 0 ? 0 : last ? Math.min(daysAgo(last), rest) : null, activeToday: last === today,
       cheersToday: cheers.filter((c) => c.to === pid && c.date === today && c.kind === 'cheer').length,
       cheered: sent(pid, 'cheer'), noted: !!(sentRow(pid, 'cheer') || {}).note, nudged: sent(pid, 'nudge') };
   }).sort((a, b) => b.count - a.count || b.streak - a.streak || b.avg4 - a.avg4);
+  const away = everyone.filter((x) => x.off), people = everyone.filter((x) => !x.off); everyone.forEach((x) => { delete x.off; });
+  const others = away.length ? { n: away.length, progress: away.reduce((t, x) => t + (x.progress || 0), 0) } : undefined; // so everyone sees the same challenge total
   // Group feed: the last 7 days of workouts, activities and high-fives
   const feed = [];
   rowsOf('days').forEach((d) => {
@@ -230,9 +246,9 @@ function groupBoard(group, members, me) {
     if (what) feed.push({ date, at: d.updated instanceof Date ? d.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: what, kind: 'act' });
   });
   // nudges stay between the two people; high-fives show to the group
-  cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, note: c.note, kind: c.kind, toMe: c.to === String(me) }); });
-  const reacts = rowsOf('photo_reacts'), comments = rowsOf('photo_comments');
-  rowsOf('photos').forEach((ph) => {
+  cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, note: c.note, key: c.key, kind: c.kind, toMe: c.to === String(me) }); });
+  const reacts = rowsOf('photo_reacts').filter(shown), comments = rowsOf('photo_comments').filter(shown);
+  rowsOf('photos').filter(shown).forEach((ph) => {
     const pid = String(ph.person_id), date = ymd(ph.date);
     if (!short[pid] || daysAgo(date) > PHOTO_DAYS - 1 || String(ph.group_ids).split(',').indexOf(String(group.id)) < 0) return;
     feed.push({ date, at: ph.updated instanceof Date ? ph.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: 'posted a photo', kind: 'photo',
@@ -240,7 +256,7 @@ function groupBoard(group, members, me) {
       reacts: reactCounts(reacts, ph.id, group.id), comments: comments.filter((c) => String(c.photo_id) === String(ph.id) && String(c.group_id) === String(group.id)).length });
   });
   // recipes added straight to the book (one saved from a photo is already in the feed as that photo)
-  const recs = rowsOf('recipes').filter((r) => String(r.group_id) === String(group.id));
+  const recs = rowsOf('recipes').filter((r) => String(r.group_id) === String(group.id) && shown(r));
   recs.forEach((r) => {
     const pid = String(r.person_id), date = ymd(r.added); if (r.photo_id || !short[pid] || daysAgo(date) > 6) return;
     feed.push({ date, at: msOf(r.added), who: short[pid].id, name: short[pid].name, text: plain(r.title), kind: 'recipe', recipe: String(r.id) });
@@ -251,7 +267,7 @@ function groupBoard(group, members, me) {
   let recap = null;
   if (recapWeek) {
     const prev = (() => { const x = new Date(recapWeek + 'T12:00:00'); x.setDate(x.getDate() - 7); return fmt(x); })();
-    const rows = members.map((m) => { const w = byPerson[String(m.person_id)] || {}; return { name: m.display_name, n: size(w[recapWeek]), before: size(w[prev]) }; });
+    const rows = members.filter(visible).map((m) => { const w = byPerson[String(m.person_id)] || {}; return { name: m.display_name, n: size(w[recapWeek]), before: size(w[prev]) }; });
     const total = rows.reduce((t, r) => t + r.n, 0), top = rows.slice().sort((x, y) => y.n - x.n)[0];
     const imp = rows.map((r) => ({ name: r.name, d: r.n - r.before })).sort((x, y) => y.d - x.d)[0];
     const onTrack = rows.filter((r) => r.n >= 3).length;
@@ -259,10 +275,30 @@ function groupBoard(group, members, me) {
       top: top && top.n ? { name: top.name, n: top.n } : null, improved: imp && imp.d > 0 ? { name: imp.name, d: imp.d } : null };
   }
   const allDays = {}; Object.keys(byPerson).forEach((pid) => { allDays[pid] = Object.assign({}, ...Object.values(byPerson[pid])); });
-  return { ok: true, week: thisWeek, today, people, recipes: recs.length, challenge: ch, recap, buddies: buddyList(group, members, me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
+  return { ok: true, week: thisWeek, today, people, others, recipes: recs.length, custom: true, challenge: ch, recap, buddies: buddyList(group, members.filter(visible), me, () => allDays, breaks), feed: feed.slice(0, 40).map((f) => { delete f.at; return f; }) };
 }
 function parseChallenge(v) {
   try { const c = typeof v === 'string' && v ? JSON.parse(v.replace(/^'/, '')) : null; return c && c.start && c.end && c.target ? c : null; } catch (e) { return null; }
+}
+
+// Challenges people build themselves: { what: 'Walk', by: 'km', amt: 5, per: 4, weeks: 4 } = walk 5 km, 4 days a week, for 4 weeks
+function chalRule(r) {
+  const n = (v, lo, hi) => { const x = Number(v); return x >= lo && x <= hi ? x : null; };
+  const what = cleanName(r && r.what), by = r && ['km', 'mins'].indexOf(r.by) >= 0 ? r.by : '', per = n(r && r.per, 1, 7), weeks = n(r && r.weeks, 1, 12);
+  const amt = by ? n(r.amt, by === 'km' ? 0.1 : 1, by === 'km' ? 500 : 600) : 0;
+  return what && amt !== null && per === Math.floor(per) && weeks === Math.floor(weeks) && per && weeks ? { what, by, amt: Math.round(amt * 1000) / 1000, per, weeks } : null;
+}
+function chalDays(gid, ch) {
+  const o = {};
+  rowsOf('chal_days').forEach((r) => { if (String(r.group_id) !== String(gid) || String(r.cid) !== ch.cid) return; try { o[String(r.person_id)] = JSON.parse(r.days).filter((d) => d >= ch.start && d <= ch.end); } catch (e) { /* skip */ } });
+  return o;
+}
+function chalMark(b, g, me) {
+  const ch = parseChallenge(g.challenge); if (!ch || ch.kind !== 'custom' || ch.cid !== String(b.cid)) return { ok: false, error: 'This challenge isn\'t running any more' };
+  const last = new Date(Date.now() + 864e5).toISOString().slice(0, 10), seen = {}; // a day ahead: it may already be tomorrow where they are
+  const days = (Array.isArray(b.days) ? b.days : []).map(String).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= ch.start && d <= ch.end && d <= last && !seen[d] && (seen[d] = true)).sort();
+  upsertRaw('chal_days', [g.id + ':' + me, g.id, me, ch.cid, JSON.stringify(days), new Date()]);
+  return { ok: true, days: days.length };
 }
 
 /* ---------- Private groups ---------- */
@@ -299,7 +335,8 @@ function blobGet(key) {
 }
 const photoKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'photo:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
 const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
-const chatKey = (id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'chat:' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+const keyOf = (kind, id) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, kind + ':' + id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+const chatKey = (id) => keyOf('chat', id);
 const msOf = (v) => (v instanceof Date ? v.getTime() : Number(new Date(v)) || 0);
 // Chat photos and videos go after PHOTO_DAYS, messages after 30 days
 function cleanChat() {
@@ -313,9 +350,9 @@ function cleanChat() {
 }
 function chatAction(b, g, me, act, members) {
   const gid = String(g.id), short = {}, names = {};
-  act.forEach((m, i) => { short[String(m.person_id)] = { id: 'p' + (i + 1), avatar: m.avatar || '' }; });
+  act.forEach((m) => { short[String(m.person_id)] = { id: m.p, avatar: m.avatar || '' }; });
   members.forEach((m) => { if (String(m.group_id) === gid) names[String(m.person_id)] = m.display_name; });
-  const mineRows = () => rowsOf('chat').filter((c) => String(c.group_id) === gid);
+  const mineRows = () => rowsOf('chat').filter((c) => String(c.group_id) === gid && shown(c));
   const byKey = (k) => mineRows().filter((c) => chatKey(c.id) === String(k || ''))[0];
   if (b.action === 'chat_send') {
     const text = String(b.text || '').replace(/[\u0000-\u0009\u000b-\u001f<>]/g, ' ').trim().slice(0, 500), md = String(b.media || '');
@@ -353,7 +390,7 @@ function chatAction(b, g, me, act, members) {
     return { key: chatKey(c.id), who: s ? s.id : '', name: names[pid] || 'Someone', avatar: s ? s.avatar : '', mine: pid === me, text: String(c.text || '').replace(/^'/, ''),
       media: c.file_id ? (c.file_id === 'expired' ? 'expired' : String(c.media || 'photo')) : '', at: msOf(c.updated) };
   });
-  return { ok: true, messages: msgs, media_days: PHOTO_DAYS };
+  return { ok: true, messages: msgs, media_days: PHOTO_DAYS, safety: 1 };
 }
 function reactCounts(rows, photoId, gid) {
   const o = {}; rows.forEach((r) => { if (String(r.photo_id) === String(photoId) && String(r.group_id) === String(gid)) o[r.emoji] = (o[r.emoji] || 0) + 1; }); return o;
@@ -378,6 +415,8 @@ function deleteMe(me) {
   rowsOf('chat').forEach((c) => { if (c.file_id && (String(c.person_id) === me || owned[String(c.group_id)])) blobDel('chat:' + c.file_id); });
   dropRecipes((r) => String(r.person_id) === me || owned[String(r.group_id)]);
   rowsOf('recipes').forEach((r) => { if (String(r.saved_by) === me) groupSheet('recipes').getRange(r._row, TABS.recipes.indexOf('saved_by') + 1).setValue(''); });
+  // a report I sent stays (without my name) until it's looked at; reports about me go, with their pictures
+  rowsOf('reports').forEach((r) => { if (String(r.about_id) === me) blobDel('report:' + r.id); else if (String(r.from_id) === me) groupSheet('reports').getRange(r._row, TABS.reports.indexOf('from_name') + 1, 1, 2).setValues([['', '']]); });
   let n = 0;
   Object.keys(TABS).forEach((name) => {
     const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return;
@@ -385,8 +424,8 @@ function deleteMe(me) {
     const col = (k) => h.indexOf(k);
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
-      const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily' || name === 'recipes') && owned[String(r[col('group_id')])]);
+      const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id'), col('about_id')].some((c) => c >= 0 && String(r[c]) === me)
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily' || name === 'chal_days' || name === 'recipes') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -420,7 +459,11 @@ function groupAction(b) {
   const gs = groupSheet('groups'), ms = groupSheet('group_members');
   const groups = rowsOf('groups'), members = rowsOf('group_members');
   const find = (code) => groups.filter((g) => String(g.id) === String(code || '').trim().toLowerCase())[0];
-  const activeIn = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.active) === 'yes');
+  // p = the short id people have in this group; it stays the same when someone is hidden from the list
+  const activeIn = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.active) === 'yes').map((m, i) => Object.assign({}, m, { p: 'p' + (i + 1) }));
+  const seenIn = (gid) => activeIn(gid).filter(visible);
+  setHidden(me);
+  if (HIDE.stopped && ['delete_me', 'group_leave', 'webpush_off'].indexOf(b.action) < 0) return { ok: false, error: STOPPED };
   const myRow = (gid) => members.filter((m) => String(m.group_id) === String(gid) && String(m.person_id) === me)[0];
   const setMember = (gid, name, active) => {
     const r = myRow(gid), row = [gid + ':' + me, gid, me, clean(cleanName(name)), active ? 'yes' : 'no', new Date(), cleanAvatar(b.avatar) || (r ? r.avatar || '' : '')];
@@ -438,19 +481,24 @@ function groupAction(b) {
   if (b.action === 'delete_me') return deleteMe(me);
   if (b.action === 'webpush_on') return webpushOn(b, me);
   if (b.action === 'webpush_off') return webpushOff(b, me);
+  if (b.action === 'remind_set') return remindSet(b, me);
+  if (b.action === 'block_list') return { ok: true, blocked: blockList(me) };
+  if (b.action === 'block_off') { dropRows('blocks', (r) => String(r.from_id) === me && keyOf('block', r.id) === String(b.id || '')); return { ok: true, blocked: blockList(me) }; }
   if (b.action === 'chat_unread') {
     // new chat messages from others in each of my groups, since I last opened that chat (never opened: last 3 days)
     const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}, mineIds = {};
     members.forEach((m) => { if (String(m.person_id) === me && String(m.active) === 'yes') mineIds[String(m.group_id)] = true; });
     const out = {}, floor = Date.now() - 3 * 864e5;
     rowsOf('chat').forEach((c) => {
-      const gid = String(c.group_id); if (!mineIds[gid] || String(c.person_id) === me) return;
+      const gid = String(c.group_id); if (!mineIds[gid] || String(c.person_id) === me || !shown(c)) return;
       const t = msOf(c.updated); if (t <= Math.max(Number(seen[gid]) || 0, Number(seen[gid]) ? 0 : floor)) return;
       out[gid] = out[gid] || { n: 0, last: 0 }; out[gid].n++; out[gid].last = Math.max(out[gid].last, t);
     });
+    const chals = {}; // challenges people built themselves: the phone works out which of its days count
+    groups.forEach((g) => { const c = mineIds[String(g.id)] ? parseChallenge(g.challenge) : null; if (c && c.kind === 'custom') chals[String(g.id)] = c; });
     pushSeen(me); // they have the app open, so nothing needs to wait for the morning
     const saved = Array.isArray(b.breaks) ? (saveBreaks(me, b.breaks), true) : undefined;
-    return { ok: true, groups: out, push_key: pushKey(), breaks_ok: saved };
+    return { ok: true, groups: out, chals, push_key: pushKey(), breaks_ok: saved, remind: true };
   }
   if (b.action === 'group_mine') {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
@@ -485,7 +533,7 @@ function groupAction(b) {
   if (b.action === 'photo_get' || b.action === 'photo_delete' || b.action === 'photo_react' || b.action === 'photo_comment') {
     cleanPhotos();
     const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo))[0];
-    if (!ph) return { ok: false, error: 'This photo has expired' };
+    if (!ph || !shown(ph)) return { ok: false, error: 'This photo has expired' };
     if (b.action === 'photo_delete') {
       if (String(ph.person_id) !== me) return { ok: false, error: 'Only the person who posted it can delete it' };
       dropPhoto(ph); return { ok: true };
@@ -511,14 +559,14 @@ function groupAction(b) {
     const data = blobGet('photo:' + ph.file_id); if (!data) return { ok: false, error: 'This photo has expired' };
     const r = { ok: true, image: 'data:image/jpeg;base64,' + data, reacts: {}, mine: [], comments: [] };
     if (ctx && String(ph.kind) === 'meal') {
-      const saved = rowsOf('recipes').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid)[0];
+      const saved = rowsOf('recipes').filter((x) => shown(x) && String(x.photo_id) === String(ph.id) && String(x.group_id) === gid)[0];
       r.meal = true; r.recipe = saved ? String(saved.id) : '';
     }
     if (ctx) {
       const nameIn = (pid) => (members.filter((m) => String(m.group_id) === gid && String(m.person_id) === String(pid))[0] || {}).display_name || 'Someone';
-      rowsOf('photo_reacts').forEach((x) => { if (String(x.photo_id) === String(ph.id) && String(x.group_id) === gid) { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); } });
-      r.comments = rowsOf('photo_comments').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid && inG(x.person_id))
-        .map((x) => ({ name: nameIn(x.person_id), text: String(x.text).replace(/^'/, ''), mine: String(x.person_id) === me, at: x.updated instanceof Date ? x.updated.getTime() : 0 }));
+      rowsOf('photo_reacts').filter(shown).forEach((x) => { if (String(x.photo_id) === String(ph.id) && String(x.group_id) === gid) { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); } });
+      r.comments = rowsOf('photo_comments').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid && inG(x.person_id) && shown(x))
+        .map((x) => ({ key: keyOf('comment', x.id), name: nameIn(x.person_id), text: String(x.text).replace(/^'/, ''), mine: String(x.person_id) === me, at: x.updated instanceof Date ? x.updated.getTime() : 0 }));
     }
     return r;
   }
@@ -527,10 +575,10 @@ function groupAction(b) {
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), since = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), tz, 'yyyy-MM-dd');
     const mineIds = {}; members.forEach((m) => { if (String(m.person_id) === me && String(m.active) === 'yes') mineIds[String(m.group_id)] = true; });
     const nameOf = (gid, pid) => { const m = members.filter((x) => String(x.group_id) === gid && String(x.person_id) === pid)[0]; return m ? m.display_name : ''; };
-    const items = rowsOf('cheers').filter((c) => String(c.to_id) === me && mineIds[String(c.group_id)])
+    const items = rowsOf('cheers').filter((c) => String(c.to_id) === me && mineIds[String(c.group_id)] && !HIDE.who[String(c.from_id)])
       .map((c) => ({ id: Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(c.id))).slice(0, 12),
         group: String(c.group_id), group_name: (groups.filter((x) => String(x.id) === String(c.group_id))[0] || {}).name || '', from: nameOf(String(c.group_id), String(c.from_id)),
-        date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind), note: String(c.kind) === 'cheer' ? String(c.note || '').slice(0, 120) : '' }))
+        date: c.date instanceof Date ? Utilities.formatDate(c.date, tz, 'yyyy-MM-dd') : String(c.date), kind: String(c.kind), note: String(c.kind) === 'cheer' && !HIDE.item[c.id] ? String(c.note || '').slice(0, 120) : '' }))
       .filter((c) => c.date >= since && c.from);
     return { ok: true, items, asks: asksFor(me, members, groups), buddies: buddyInbox(me, members, groups) };
   }
@@ -552,18 +600,22 @@ function groupAction(b) {
   if (b.action === 'group_board') {
     const r = groupBoard(g, activeIn(g.id), me);
     r.group = { id: g.id, name: g.name, owner };
-    Object.assign(r, togetherBoard(g, activeIn(g.id), me));
+    Object.assign(r, togetherBoard(g, seenIn(g.id), me));
+    r.safety = 1; // the app shows Report and Block once this script knows them
+    if (owner) r.members = activeIn(g.id).filter((m) => String(m.person_id) !== me).map((m) => ({ id: m.p, name: plain(m.display_name) }));
     // newest chat message from someone else, so the app can show an unread dot
     r.media_days = PHOTO_DAYS;
-    r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
+    r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me && shown(c)).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
     return r;
   }
-  if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
-  if (b.action.indexOf('plan_') === 0 || b.action === 'daily_answer') return togetherAction(b, g, mine, activeIn(g.id), me, members);
-  if (b.action.indexOf('recipe_') === 0) return recipeAction(b, g, mine, activeIn(g.id), me, members, owner);
-  if (b.action === 'buddy_ask') return buddyAsk(b, g, mine, activeIn(g.id), me);
+  if (b.action === 'report_send' || b.action === 'block_on') return safetyAction(b, g, mine, activeIn(g.id), me, members);
+  if (b.action === 'chal_mark') return chalMark(b, g, me);
+  if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, seenIn(g.id), members);
+  if (b.action.indexOf('plan_') === 0 || b.action === 'daily_answer') return togetherAction(b, g, mine, seenIn(g.id), me, members);
+  if (b.action.indexOf('recipe_') === 0) return recipeAction(b, g, mine, seenIn(g.id), me, members, owner);
+  if (b.action === 'buddy_ask') return buddyAsk(b, g, mine, seenIn(g.id), me);
   if (b.action === 'group_cheer') {
-    const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
+    const m = seenIn(g.id).filter((x) => x.p === String(b.member))[0], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
     const note = kind === 'cheer' ? clean(String(b.note || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120)) : '';
@@ -576,17 +628,18 @@ function groupAction(b) {
     const name = b.name !== undefined ? cleanName(b.name) || g.name : g.name;
     let ch = '';
     if (b.challenge) {
-      const c = b.challenge, kind = ['days', 'workouts', 'steps'].indexOf(c.kind) >= 0 ? c.kind : 'days';
+      const c = b.challenge, kind = ['days', 'workouts', 'steps', 'custom'].indexOf(c.kind) >= 0 ? c.kind : 'days', rule = kind === 'custom' ? chalRule(c.rule) : null;
+      if (kind === 'custom' && !rule) return { ok: false, error: 'Check the challenge' };
       const target = Math.max(1, Math.min(10000000, Math.round(Number(c.target) || 0)));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(c.start) || !/^\d{4}-\d{2}-\d{2}$/.test(c.end) || c.end < c.start) return { ok: false, error: 'Check the challenge dates' };
-      ch = JSON.stringify({ title: cleanName(c.title) || 'Challenge', kind, target, start: c.start, end: c.end });
+      ch = JSON.stringify({ title: cleanName(c.title) || 'Challenge', kind, target, start: c.start, end: c.end, ...(rule ? { rule, cid: 'c' + Utilities.getUuid().slice(0, 8) } : {}) });
     } else if (b.challenge === undefined) ch = g.challenge;
     gs.getRange(g._row, 1, 1, 5).setValues([[g.id, clean(name), g.owner_id, ch || '', new Date()]]);
     return { ok: true };
   }
   if (b.action === 'group_remove') {
     // remove a member by the short id the board shows (p1 = first to join, and so on)
-    const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n];
+    const m = activeIn(g.id).filter((x) => x.p === String(b.member))[0];
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
     ms.getRange(m._row, 5).setValue('removed');
     return { ok: true };
@@ -596,7 +649,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'recipes') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -694,6 +747,7 @@ function account(b) {
 // makes the key pair that proves notifications come from this script, and a timer for "quiet at night" ones.
 function authorise() {
   SpreadsheetApp.getActiveSpreadsheet().getName();
+  MailApp.getRemainingDailyQuota(); // asks for permission to email you when someone sends a report
   UrlFetchApp.getRequest('https://fcm.googleapis.com/'); // asks for permission to reach the notification services
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('PUSH_PRIVATE')) {
@@ -701,6 +755,7 @@ function authorise() {
     props.setProperties({ PUSH_PRIVATE: b64u(big32(d)), PUSH_PUBLIC: b64u(ecBytes(ecMul(d, EC.G))) });
   }
   if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushMorning')) ScriptApp.newTrigger('pushMorning').timeBased().everyMinutes(30).create();
+  remindTimer();
   return 'OK';
 }
 
@@ -723,7 +778,7 @@ function webpushOn(b, me) {
   const sh = groupSheet('web_push');
   // keep the newest few phones per person
   rowsOf('web_push').filter((r) => String(r.person_id) === me && String(r.id) !== id).slice(0, -4).reverse().forEach((r) => sh.deleteRow(r._row));
-  const row = [id, me, ep, 'k:' + p, 'k:' + a, tz, b.quiet === false ? 'no' : 'yes', '', '', new Date()];
+  const row = [id, me, ep, 'k:' + p, 'k:' + a, tz, b.quiet === false ? 'no' : 'yes', '', '', new Date(), b.msgs === false ? 'no' : ''];
   upsertRaw('web_push', row);
   if (b.hello) PUSH_QUEUE.push({ sub: pushSub(row), msg: { title: 'Notifications are on 🎉', body: 'You\'ll see new messages here, even when FitBurrow is closed.', tag: 'hello', kind: 'hello' } });
   return { ok: true };
@@ -744,7 +799,7 @@ function pushTo(ids, msg, hold) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('web_push'); if (!sh) return;
     const col = TABS.web_push.indexOf('held') + 1;
     rowsOf('web_push').forEach((r) => {
-      if (!ids[String(r.person_id)]) return;
+      if (!ids[String(r.person_id)] || String(r.msgs) === 'no') return;
       if (String(r.quiet) !== 'no' && isQuiet(r.tz)) {
         const held = parseHeld(r.held); hold(held); sh.getRange(r._row, col).setValue(JSON.stringify(held));
         PropertiesService.getScriptProperties().setProperty('PUSH_HELD', '1');
@@ -772,6 +827,7 @@ function pushSeen(me) {
 // The 30-minute timer (made by authorise)
 function pushMorning() {
   morningSummary();
+  try { remindTimer(); remindDue(); } catch (e) { console.error('reminders: ' + e); }
   try { missYou(); } catch (e) { console.error('say hi: ' + e); }
   try { buddyResults(); } catch (e) { console.error('buddy week: ' + e); }
   try { togetherClean(); } catch (e) { console.error('together: ' + e); }
@@ -796,6 +852,141 @@ function morningSummary() {
   } finally { lock.releaseLock(); }
 }
 
+/* ---------- Workout reminders ----------
+   People choose their days and a time. A timer looks every 5 minutes; the 30-minute timer makes that one by itself and
+   also looks, so an updated script needs no extra step. Quiet nights don't hold these back: the person picked the time. */
+const REMIND_LATE = 60; // minutes after which a missed reminder is no longer sent
+function remindTimer() {
+  if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushReminders')) ScriptApp.newTrigger('pushReminders').timeBased().everyMinutes(5).create();
+}
+function pushReminders() { remindDue(); pushFlush(); }
+function remindSet(b, me) {
+  const sh = groupSheet('reminders'), old = rowsOf('reminders').filter((r) => String(r.person_id) === me)[0];
+  if (b.off) { if (old) sh.deleteRow(old._row); return { ok: true }; }
+  const days = [0, 1, 2, 3, 4, 5, 6].filter((d) => Array.isArray(b.days) && b.days.indexOf(d) >= 0), at = Number(b.at);
+  if (!pushKey()) return { ok: false, error: 'Notifications aren\'t switched on yet' };
+  if (!days.length || at !== Math.floor(at) || at < 0 || at > 1439) return { ok: false, error: 'Pick at least one day and a time' };
+  const tz = /^[A-Za-z0-9_+\/-]{1,50}$/.test(String(b.tz || '')) ? String(b.tz) : 'GMT', d = 'd' + days.join('');
+  // a new time that has just gone by is for next time, not for right now
+  const same = old && String(old.days) === d && Number(old.at) === at && String(old.tz) === tz, sent = same ? String(old.sent) : 'd' + remindDay(at, tz);
+  upsertRaw('reminders', [me, me, d, at, tz, /^\d{4}-\d{2}-\d{2}$/.test(String(b.done || '')) ? 'd' + b.done : '', sent, new Date()]);
+  if (Array.isArray(b.breaks)) saveBreaks(me, b.breaks);
+  return { ok: true };
+}
+// The person's date if their time came within the last hour, otherwise ''
+function remindDay(at, tz) {
+  const now = new Date(), p = Utilities.formatDate(now, tz, 'HH:mm').split(':'), late = (Number(p[0]) * 60 + Number(p[1]) - at + 1440) % 1440;
+  return late < REMIND_LATE ? Utilities.formatDate(new Date(now.getTime() - late * 60e3), tz, 'yyyy-MM-dd') : '';
+}
+function remindDue() {
+  if (!pushKey()) return;
+  const due = () => rowsOf('reminders').map((r) => ({ r, day: remindDay(Number(r.at), String(r.tz)) }))
+    .filter((x) => x.day && String(x.r.sent) !== 'd' + x.day && String(x.r.days).slice(1).indexOf(String(new Date(x.day + 'T12:00:00Z').getUTCDay())) >= 0);
+  if (!due().length) return; // most of the time there is nothing to do, and nobody has to wait for the lock
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const sh = groupSheet('reminders'), col = TABS.reminders.indexOf('sent') + 1, breaks = breaksOf(), ids = {};
+    due().forEach(({ r, day }) => {
+      sh.getRange(r._row, col).setValue('d' + day); const id = String(r.person_id);
+      const off = (breaks[id] || []).some((x) => x.from <= day && (!x.until || x.until >= day));
+      if (!off && String(r.done) !== 'd' + day) ids[id] = true;
+    });
+    // the phone itself adds which workout it is
+    rowsOf('web_push').forEach((r) => { if (ids[String(r.person_id)]) PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), ttl: 7200, msg: { title: '💪 Time for your workout', body: 'Tap to see what\'s on today.', tag: 'remind', kind: 'remind', group: '' } }); });
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- Report and block ----------
+   Block: the two people stop seeing each other in every group (messages, photos, activity), and nobody is told.
+   Report: goes only to the owner of this Sheet, with a copy of what was reported, and hides it for the person who sent it.
+   Owner: an email arrives, then menu Fitkin > Look at reports. To let someone back in, clear "stopped" in the status column. */
+const REPORTS_A_DAY = 20;
+const REASONS = { rude: 'Rude or bullying', sexual: 'Sexual or nude', violent: 'Violent or a threat', spam: 'Spam or a scam', other: 'Something else' };
+const STOPPED = 'Groups are switched off for you after a report. The rest of FitBurrow still works';
+let HIDE = { who: {}, item: {}, stopped: false }; // for the person asking: people and posts they don't see
+let REPORT_NEW = null; // the report to email about, once the lock is free
+const visible = (m) => !HIDE.who[String(m.person_id)];
+const shown = (r) => !HIDE.who[String(r.person_id)] && !HIDE.item[String(r.id)];
+function setHidden(me) {
+  HIDE = { who: {}, item: {}, stopped: false };
+  rowsOf('blocks').forEach((r) => { if (String(r.from_id) === me) HIDE.who[String(r.to_id)] = true; else if (String(r.to_id) === me) HIDE.who[String(r.from_id)] = true; });
+  rowsOf('reports').forEach((r) => { if (String(r.from_id) === me && r.item) HIDE.item[String(r.item)] = true; if (String(r.about_id) === me && String(r.status) === 'stopped') HIDE.stopped = true; });
+}
+const blockList = (me) => rowsOf('blocks').filter((r) => String(r.from_id) === me).map((r) => ({ id: keyOf('block', r.id), name: plain(r.name) }));
+// What the app points at: a message, photo, comment, high-five note, recipe or person in this group
+function safetyTarget(b, gid, act, members) {
+  const kind = String(b.kind || ''), key = String(b.item || ''), has = (r) => String(r.group_id) === gid, pic = (v) => (v ? 'data:image/jpeg;base64,' + v : '');
+  let r = null, who = '', text = '', media = () => '';
+  if (kind === 'person') { r = act.filter((m) => m.p === key)[0]; if (r) { who = r.person_id; media = () => (/^data:/.test(String(r.avatar)) ? String(r.avatar) : ''); text = 'Their name and picture: ' + plain(r.display_name); } }
+  if (kind === 'chat') { r = rowsOf('chat').filter((x) => has(x) && chatKey(x.id) === key)[0]; if (r) { who = r.person_id; text = plain(r.text); media = () => (r.file_id && r.file_id !== 'expired' ? blobGet('chat:' + r.file_id) : ''); } }
+  if (kind === 'photo') { r = rowsOf('photos').filter((x) => photoKey(x.id) === key && String(x.group_ids).split(',').indexOf(gid) >= 0)[0]; if (r) { who = r.person_id; text = plain(r.caption); media = () => pic(blobGet('photo:' + r.file_id)); } }
+  if (kind === 'comment') { r = rowsOf('photo_comments').filter((x) => has(x) && keyOf('comment', x.id) === key)[0]; if (r) { who = r.person_id; text = plain(r.text); } }
+  if (kind === 'note') { r = rowsOf('cheers').filter((x) => has(x) && keyOf('note', x.id) === key)[0]; if (r) { who = r.from_id; text = plain(r.note); } }
+  if (kind === 'recipe') { r = rowsOf('recipes').filter((x) => has(x) && String(x.id) === key)[0]; if (r) { who = r.person_id; text = [plain(r.title), plain(r.how)].filter(Boolean).join('\n'); media = () => pic(blobGet('recipe:' + (r.file_id || r.how_file))); } }
+  if (!r) return null;
+  const m = members.filter((x) => has(x) && String(x.person_id) === String(who))[0];
+  return { kind, who: String(who), id: kind === 'person' ? '' : String(r.id), text, media, name: m ? plain(m.display_name) : 'Someone' };
+}
+function safetyAction(b, g, mine, act, me, members) {
+  const gid = String(g.id), t = safetyTarget(b, gid, act, members);
+  if (!t) return { ok: false, error: 'This isn\'t there any more' };
+  if (t.who === me) return { ok: false, error: 'That one is yours' };
+  if (b.action === 'report_send') {
+    if (!REASONS[b.reason]) return { ok: false, error: 'Tap what\'s wrong first' };
+    const id = keyOf('report', me + ':' + t.kind + ':' + (t.id || gid + ':' + t.who)), rows = rowsOf('reports'), had = rows.filter((r) => String(r.id) === id)[0];
+    if (!had || (t.kind === 'person' && String(had.status) !== 'waiting' && String(had.status) !== 'stopped')) {
+      if (rows.filter((r) => String(r.from_id) === me && Date.now() - msOf(r.sent) < 864e5).length >= REPORTS_A_DAY) return { ok: false, error: 'That\'s a lot of reports today. You can still block someone' };
+      const data = t.media() || ''; blobDel('report:' + id); if (data) blobPut('report:' + id, data);
+      upsertRaw('reports', [id, new Date(), 'waiting', REASONS[b.reason], clean(t.name), clean(plain(g.name)), t.kind, clean(t.text), /^data:video/.test(data) ? 'video' : data ? 'photo' : '', mine.display_name, me, t.who, gid, t.id, new Date()]);
+      REPORT_NEW = { reason: REASONS[b.reason], kind: t.kind };
+    }
+  }
+  if (b.action === 'block_on' || b.block === true) {
+    upsertRaw('blocks', [me + ':' + t.who, me, t.who, clean(t.name), new Date()]);
+    buddyRows().forEach((x) => { if ((x.status === 'on' || x.status === 'asked') && ((x.from === me && x.to === t.who) || (x.from === t.who && x.to === me))) buddySet(x, { status: 'off' }); });
+    dropRows('asks', (a) => (String(a.from_id) === me && String(a.to_id) === t.who) || (String(a.from_id) === t.who && String(a.to_id) === me));
+  }
+  return { ok: true };
+}
+// Says that a report is waiting, never what it is about. Goes to the owner of this Sheet (or the Script Property REPORT_EMAIL)
+function reportMail() {
+  const r = REPORT_NEW; REPORT_NEW = null; if (!r) return;
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet(), own = ss.getOwner(), to = PropertiesService.getScriptProperties().getProperty('REPORT_EMAIL') || (own && own.getEmail()); if (!to) return;
+    MailApp.sendEmail(to, 'FitBurrow: someone sent a report', 'Reason: ' + r.reason + ' (' + r.kind + ').\n\nPlease look at it within 24 hours. Open the Sheet, then choose Fitkin > Look at reports:\n' + ss.getUrl());
+  } catch (e) { console.error('report email: ' + e); /* the report itself is already saved */ }
+}
+function lookAtReports() {
+  const ui = SpreadsheetApp.getUi(), l = rowsOf('reports').filter((r) => String(r.status) === 'waiting'), r = l[0];
+  if (!r) { ui.alert('No reports are waiting. 🎉'); return; }
+  const h = (v) => plain(v).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'), data = r.media ? blobGet('report:' + r.id) || '' : '', ok = /^data:(image\/jpeg|video\/(mp4|webm))[A-Za-z0-9.,;=+\/-]*$/i.test(data);
+  const pic = ok ? (String(r.media) === 'video' ? '<video controls playsinline src="' + data + '"></video>' : '<img src="' + data + '">') : '';
+  ui.showModalDialog(HtmlService.createHtmlOutput('<style>body{font:15px system-ui,sans-serif;margin:4px}img,video{max-width:100%;max-height:300px;border-radius:10px;display:block;margin:10px 0}blockquote{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f1ea;margin:10px 0;padding:10px;border-radius:10px}button{display:block;width:100%;font:inherit;padding:11px;margin:8px 0;border-radius:10px;border:1px solid #bbb;background:#fff;cursor:pointer}</style>'
+    + '<p><b>' + h(r.reason) + '</b><br>' + h(r.about_name) + ' in ' + h(r.group_name) + ' (' + h(r.kind) + ')<br><small>Reported by ' + (h(r.from_name) || 'someone who has left') + '</small></p>' + (r.text ? '<blockquote>' + h(r.text) + '</blockquote>' : '') + pic
+    + '<button onclick="go(\'ok\')">Nothing wrong, leave it</button><button onclick="go(\'down\')">Take it down</button><button onclick="go(\'stop\')">Take it down and switch off groups for ' + h(r.about_name) + '</button><p id="s"></p>'
+    + '<script>function go(w){document.querySelectorAll("button").forEach(function(b){b.disabled=true});document.getElementById("s").textContent="One moment...";google.script.run.withFailureHandler(function(e){document.getElementById("s").textContent=e.message}).withSuccessHandler(function(){google.script.host.close()}).decideReport(' + JSON.stringify(String(r.id)) + ',w)}</script>').setWidth(420).setHeight(560), l.length > 1 ? l.length + ' reports waiting' : '1 report waiting');
+}
+function decideReport(id, what) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const r = rowsOf('reports').filter((x) => String(x.id) === String(id))[0]; if (!r || ['ok', 'down', 'stop'].indexOf(what) < 0) return;
+    if (what !== 'ok') takeDown(r);
+    if (what === 'stop') dropRows('web_push', (x) => String(x.person_id) === String(r.about_id)); // no more messages on their lock screen
+    blobDel('report:' + r.id);
+    const sh = groupSheet('reports'); sh.getRange(r._row, TABS.reports.indexOf('status') + 1).setValue({ ok: 'nothing wrong', down: 'taken down', stop: 'stopped' }[what]); sh.getRange(r._row, TABS.reports.indexOf('updated') + 1).setValue(new Date());
+  } finally { lock.releaseLock(); }
+  if (rowsOf('reports').some((x) => String(x.status) === 'waiting')) SpreadsheetApp.getActiveSpreadsheet().toast('Another report is waiting: Fitkin > Look at reports');
+}
+function takeDown(r) {
+  const it = (x) => String(x.id) === String(r.item), kind = String(r.kind);
+  if (kind === 'person') { rowsOf('group_members').forEach((m) => { if (String(m.person_id) === String(r.about_id)) groupSheet('group_members').getRange(m._row, TABS.group_members.indexOf('avatar') + 1).setValue(''); }); return; }
+  if (kind === 'chat') rowsOf('chat').filter(it).forEach((c) => { if (c.file_id && c.file_id !== 'expired') blobDel('chat:' + c.file_id); });
+  if (kind === 'photo') { rowsOf('photos').filter(it).forEach(dropPhoto); return; }
+  if (kind === 'recipe') { dropRecipes(it); return; }
+  if (kind === 'note') { rowsOf('cheers').filter(it).forEach((c) => groupSheet('cheers').getRange(c._row, TABS.cheers.indexOf('note') + 1).setValue('')); return; }
+  dropRows(kind === 'chat' ? 'chat' : 'photo_comments', it);
+}
+
 /* ---------- Together today: plans people can join, and the question of the day ---------- */
 const PLAN_UP = 2 * 36e5;   // a plan stays up for two hours after it starts
 const PLAN_KEEP = 7;        // days until a past plan is deleted
@@ -803,7 +994,7 @@ const DAILY_KEEP = 3;       // days until answers are deleted
 const PLAN_MAX = 10;        // coming plans in one group
 function togetherBoard(g, act, me) {
   const gid = String(g.id), ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone(), short = {}, name = {}, t = sheetToday();
-  act.forEach((m, i) => { short[String(m.person_id)] = 'p' + (i + 1); name[String(m.person_id)] = plain(m.display_name); });
+  act.forEach((m) => { short[String(m.person_id)] = m.p; name[String(m.person_id)] = plain(m.display_name); });
   const said = rowsOf('plan_replies').filter((r) => String(r.group_id) === gid && short[String(r.person_id)]);
   const who = (id, a) => said.filter((r) => String(r.plan_id) === id && String(r.answer) === a).map((r) => short[String(r.person_id)]);
   return {
@@ -834,7 +1025,7 @@ function togetherAction(b, g, mine, act, me, members) {
     tell(); // the ask is a normal chat message, so notifications and quiet hours work as usual
     return { ok: true, plan: id };
   }
-  const p = rowsOf('plans').filter((x) => String(x.id) === String(b.plan) && String(x.group_id) === gid)[0];
+  const p = rowsOf('plans').filter((x) => String(x.id) === String(b.plan) && String(x.group_id) === gid && shown(x))[0];
   if (!p) return { ok: true, gone: true };
   if (b.action === 'plan_off') {
     if (String(p.person_id) !== me) return { ok: false, error: 'Only the person who made the plan can call it off' };
@@ -900,7 +1091,7 @@ function dropRecipes(hit) {
 }
 function recipeAction(b, g, mine, act, me, members, owner) {
   const gid = String(g.id), inG = {}; act.forEach((m) => { inG[String(m.person_id)] = true; });
-  const all = rowsOf('recipes').filter((r) => String(r.group_id) === gid), hearts = rowsOf('photo_reacts').filter((x) => String(x.group_id) === gid && String(x.photo_id).indexOf('recipe:') === 0 && inG[String(x.person_id)]);
+  const all = rowsOf('recipes').filter((r) => String(r.group_id) === gid && shown(r)), hearts = rowsOf('photo_reacts').filter((x) => String(x.group_id) === gid && String(x.photo_id).indexOf('recipe:') === 0 && inG[String(x.person_id)]);
   const nameOf = (pid) => plain((members.filter((m) => String(m.group_id) === gid && String(m.person_id) === pid)[0] || {}).display_name) || 'Someone';
   const show = (r) => { const h = hearts.filter((x) => String(x.photo_id) === 'recipe:' + r.id); return { id: String(r.id), title: plain(r.title), by: nameOf(String(r.person_id)), mine: String(r.person_id) === me, hearts: h.length, loved: h.some((x) => String(x.person_id) === me) }; };
   if (b.action === 'recipe_list') return { ok: true, recipes: all.map((r) => Object.assign(show(r), { thumb: String(r.thumb || ''), at: msOf(r.added) })).sort((x, y) => y.hearts - x.hearts || y.at - x.at) };
@@ -908,7 +1099,7 @@ function recipeAction(b, g, mine, act, me, members, owner) {
     const rec = recipeInput(b); if (rec.error) return { ok: false, error: rec.error };
     if (!b.photo) { if (all.length >= RECIPE_MAX) return { ok: false, error: 'Our recipes is full (' + RECIPE_MAX + '). Take one out first' }; return { ok: true, id: recipeAdd(gid, me, me, rec, rec.image, '') }; }
     // someone's meal photo: it has to be a meal in this group, posted by someone still in it
-    const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo) && String(x.kind) === 'meal' && String(x.group_ids).split(',').indexOf(gid) >= 0 && inG[String(x.person_id)])[0];
+    const ph = rowsOf('photos').filter((x) => photoKey(x.id) === String(b.photo) && String(x.kind) === 'meal' && String(x.group_ids).split(',').indexOf(gid) >= 0 && inG[String(x.person_id)] && shown(x))[0];
     if (!ph) return { ok: false, error: 'This photo has expired' };
     const had = all.filter((r) => String(r.photo_id) === String(ph.id))[0]; if (had) return { ok: true, id: String(had.id) };
     if (all.length >= RECIPE_MAX) return { ok: false, error: 'Our recipes is full (' + RECIPE_MAX + '). Take one out first' };
@@ -984,7 +1175,8 @@ function missYou() {
   const since = (id) => { const e = lastBreakDay(breaks[id] || [], today); return Math.max(active[id] || 0, e ? Date.parse(e + 'T12:00:00Z') + DAY / 2 : 0); };
   const quiet = Object.keys(active).filter((id) => { const d = (now - since(id)) / DAY; return d >= QUIET_DAYS && d <= QUIET_MAX && !pausedNow(breaks[id] || [], today); });
   if (!quiet.length) return;
-  const live = {}, inGroup = {}, asks = rowsOf('asks'), cheers = rowsOf('cheers'), phones = {}, found = [];
+  const live = {}, inGroup = {}, apart = {}, asks = rowsOf('asks'), cheers = rowsOf('cheers'), phones = {}, found = [];
+  rowsOf('blocks').forEach((r) => { apart[r.from_id + ':' + r.to_id] = apart[r.to_id + ':' + r.from_id] = true; });
   rowsOf('groups').forEach((g) => { live[String(g.id)] = true; });
   rowsOf('group_members').forEach((m) => { const g = String(m.group_id); if (live[g] && String(m.active) === 'yes') (inGroup[g] = inGroup[g] || []).push(m); });
   rowsOf('web_push').forEach((r) => { const id = String(r.person_id), h = hourIn(r.tz); phones[id] = phones[id] || h >= 9 && h < 20; });
@@ -999,7 +1191,7 @@ function missYou() {
       inGroup[g].forEach((m) => {
         const f = String(m.person_id);
         // someone who is around themselves, not on a break, and awake (as far as we know)
-        if (f === id || busy[f] || (now - (active[f] || 0)) / DAY > 2 || pausedNow(breaks[f] || [], today) || phones[f] === false) return;
+        if (f === id || apart[f + ':' + id] || busy[f] || (now - (active[f] || 0)) / DAY > 2 || pausedNow(breaks[f] || [], today) || phones[f] === false) return;
         const close = cheers.filter((c) => (String(c.from_id) === f && String(c.to_id) === id) || (String(c.from_id) === id && String(c.to_id) === f)).length;
         const score = Math.min(5, close) + (phones[f] ? 2 : 0) + Math.random();
         if (!best || score > best.score) best = { score, f, g, name: plain(mine.display_name) || 'A friend' };
@@ -1024,7 +1216,7 @@ function openAsks(me, members, groups) {
   const active = lastActive(), breaks = breaksOf(), today = sheetToday();
   const row = (g, p) => members.filter((m) => String(m.group_id) === g && String(m.person_id) === p && String(m.active) === 'yes')[0];
   return mine.map((a) => ({ a, who: row(String(a.group_id), String(a.to_id)), me: row(String(a.group_id), me), g: groups.filter((g) => String(g.id) === String(a.group_id))[0] }))
-    .filter((x) => x.who && x.me && x.g && (active[String(x.a.to_id)] || 0) < msOf(x.a.asked) && !pausedNow(breaks[String(x.a.to_id)] || [], today));
+    .filter((x) => x.who && visible(x.who) && x.me && x.g && (active[String(x.a.to_id)] || 0) < msOf(x.a.asked) && !pausedNow(breaks[String(x.a.to_id)] || [], today));
 }
 const asksFor = (me, members, groups) => openAsks(me, members, groups).map((x) => ({ id: String(x.a.id), name: plain(x.who.display_name), group_name: plain(x.g.name) }));
 function askReply(b, me, members, groups) {
@@ -1073,7 +1265,7 @@ const buddyLive = (x, breaks, today) => x.status === 'on' && x.end >= today && !
 function buddyList(g, members, me, daysOf, breaks) {
   const rows = buddyRows(g.id); if (!rows.length) return [];
   const today = sheetToday(), days = daysOf(), idx = {}; members.forEach((m, i) => { idx[String(m.person_id)] = i; });
-  const side = (p, x) => { const m = members[idx[p]]; return { id: 'p' + (idx[p] + 1), name: plain(m.display_name), avatar: m.avatar || '', me: p === String(me), days: x.start ? buddySteps(days[p], x.start, x.end) : [] }; };
+  const side = (p, x) => { const m = members[idx[p]]; return { id: m.p, name: plain(m.display_name), avatar: m.avatar || '', me: p === String(me), days: x.start ? buddySteps(days[p], x.start, x.end) : [] }; };
   const out = [];
   rows.filter((x) => idx[x.from] !== undefined && idx[x.to] !== undefined).sort((x, y) => y.updated - x.updated).forEach((x) => {
     const mine = x.from === String(me) || x.to === String(me), fresh = Date.now() - x.updated < 2 * DAY; let status = x.status;
@@ -1102,7 +1294,7 @@ function buddyInbox(me, members, groups) {
   const gids = {}, ids = {}; buddyRows().forEach((x) => { if (x.from === me || x.to === me) { gids[x.gid] = true; ids[x.from] = ids[x.to] = true; } });
   let days = null, breaks = null; const out = [];
   groups.filter((g) => gids[String(g.id)]).forEach((g) => {
-    const act = members.filter((m) => String(m.group_id) === String(g.id) && String(m.active) === 'yes'); if (!act.some((m) => String(m.person_id) === me)) return;
+    const act = members.filter((m) => String(m.group_id) === String(g.id) && String(m.active) === 'yes').map((m, i) => Object.assign({}, m, { p: 'p' + (i + 1) })).filter(visible); if (!act.some((m) => String(m.person_id) === me)) return;
     breaks = breaks || breaksOf();
     buddyList(g, act, me, () => (days = days || buddyDays(ids)), breaks).filter((x) => x.from.me || x.to.me).forEach((x) => out.push(Object.assign({ group: String(g.id), group_name: plain(g.name) }, x)));
   });
@@ -1117,7 +1309,7 @@ function buddyBegin(x, today, act) {
 }
 const pushBuddy = (g, to, body, id) => pushTo({ [to]: true }, { title: plain(g.name) || 'FitBurrow', body, tag: 'buddy:' + id, kind: 'hi', group: String(g.id) }, (h) => { h.hi++; });
 function buddyAsk(b, g, mine, act, me) {
-  const m = act[Number(String(b.member || '').slice(1)) - 1], to = m && String(m.person_id), today = buddyToday(b), breaks = breaksOf(), rows = buddyRows(g.id);
+  const m = act.filter((x) => x.p === String(b.member))[0], to = m && String(m.person_id), today = buddyToday(b), breaks = breaksOf(), rows = buddyRows(g.id);
   if (!m || to === me) return { ok: false, error: 'Member not found' };
   if ((breaks[me] || []).some((x) => x.from <= today && (!x.until || x.until >= today))) return { ok: false, error: 'You\'re on a break. Tap "I\'m back" on Home first' };
   const busy = (p) => rows.some((x) => (x.from === p || x.to === p) && act.some((n) => String(n.person_id) === x.from) && act.some((n) => String(n.person_id) === x.to) && buddyLive(x, breaks, today));
@@ -1134,7 +1326,7 @@ function buddyAsk(b, g, mine, act, me) {
 function buddyAction(b, me, members, groups) {
   const x = buddyRows().filter((r) => r.id === String(b.buddy) && (r.from === me || r.to === me))[0], g = x && groups.filter((y) => String(y.id) === x.gid)[0];
   const act = members.filter((m) => x && String(m.group_id) === x.gid && String(m.active) === 'yes'), row = (p) => act.filter((m) => String(m.person_id) === p)[0];
-  if (!x || !g || !row(x.from) || !row(x.to)) return { ok: true, gone: true };
+  if (!x || !g || !row(x.from) || !row(x.to) || HIDE.who[x.from] || HIDE.who[x.to]) return { ok: true, gone: true };
   const other = x.from === me ? x.to : x.from, my = plain(row(me).display_name) || 'Your buddy', today = buddyToday(b), breaks = breaksOf();
   if (b.action === 'buddy_reply') {
     if (x.to !== me || !buddyWaiting(x)) return { ok: true, gone: true };
@@ -1185,7 +1377,7 @@ function buddyResults() {
 function pushFlush() {
   const q = PUSH_QUEUE; PUSH_QUEUE = []; if (!q.length) return;
   try {
-    const send = (list, empty) => UrlFetchApp.fetchAll(list.map((x) => pushRequest(x.sub, empty ? null : JSON.stringify(x.msg)))).map((r) => r.getResponseCode());
+    const send = (list, empty) => UrlFetchApp.fetchAll(list.map((x) => pushRequest(x.sub, empty ? null : JSON.stringify(x.msg), x.ttl))).map((r) => r.getResponseCode());
     const codes = send(q, false);
     // if a service refuses the encrypted text, still tell the phone that something is waiting
     const again = q.filter((x, i) => [400, 413, 415].indexOf(codes[i]) >= 0), status = {};
@@ -1205,8 +1397,8 @@ function pushResults(status) {
     });
   } finally { lock.releaseLock(); }
 }
-function pushRequest(sub, text) {
-  const req = { url: sub.endpoint, method: 'post', muteHttpExceptions: true, headers: { TTL: '86400', Urgency: 'high', Authorization: 'vapid t=' + vapidToken(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]) + ', k=' + pushKey() } };
+function pushRequest(sub, text, ttl) {
+  const req = { url: sub.endpoint, method: 'post', muteHttpExceptions: true, headers: { TTL: String(ttl || 86400), Urgency: 'high', Authorization: 'vapid t=' + vapidToken(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]) + ', k=' + pushKey() } };
   if (text !== null) { req.headers['Content-Encoding'] = 'aes128gcm'; req.contentType = 'application/octet-stream'; req.payload = signed(pushEncrypt(sub, utf8(text))); }
   return req;
 }
