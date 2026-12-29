@@ -388,7 +388,7 @@ export function buildPlan(p, opt = {}) {
 const EASY_IDS = ['bw-box-squat', 'incline-push-up', 'close-push-up', 'glute-bridge', 'bird-dog', 'dead-bug', 'step-up', 'side-plank-knees', 'wall-slide', 'calf-raise'];
 const PLACE_GEAR = { gym: ['Machine', 'Dumbbell or kettlebell', 'Bodyweight'], dumbbells: ['Dumbbell or kettlebell', 'Bodyweight'], bands: ['Resistance band', 'Bodyweight'], bodyweight: ['Bodyweight'] };
 // Moves that feel alike: a second one is only used when there's nothing fresher
-const KIND = Object.fromEntries(Object.entries({
+export const KIND = Object.fromEntries(Object.entries({
   squat: ['goblet-box-squat', 'bw-box-squat', 'leg-press', 'band-squat'], lunge: ['step-up', 'reverse-lunge', 'band-split-squat'], hinge: ['hip-hinge', 'db-rdl', 'band-rdl'], bridge: ['glute-bridge', 'band-glute-bridge'],
   press: ['chest-press', 'db-floor-press', 'band-chest-press'], incline: ['db-incline-press', 'incline-push-up', 'close-push-up'], overhead: ['half-kneeling-press', 'band-shoulder-press', 'pike-push-up'],
   row: ['chest-supported-row', 'seated-cable-row', 'db-row', 'inverted-row', 'band-row', 'band-bent-row'], pulldown: ['lat-pulldown', 'band-pulldown'], carry: ['farmer-carry', 'suitcase-carry'], twist: ['pallof-press', 'band-pallof-press'],

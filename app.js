@@ -1,4 +1,5 @@
-import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds } from './plan.js';
+import { EXERCISES, buildPlan, buildQuick, quickFits, quickDose, moveMinutes, restSecs, needsDoctor, STEP, META, swapOptions, worked, areasOf, goalsOf, goalKinds } from './plan.js';
+import { withLevel, levelCap, levelKg, levelChanges, LEVEL_NAME } from './levels.js';
 import { bodyMap, AREAS, QUICK_AREAS, areaNames } from './bodymap.js';
 import { calories, extraText } from './calories.js';
 import { askWorn, wornCard, wornText } from './worn.js';
@@ -37,7 +38,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '75';
+export const APP_VERSION = '76';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -170,14 +171,25 @@ const demoImg = (id) => `<img src="demos/${id}.svg" alt="" loading="lazy" onerro
 const dose = (it) => `${it.sets} × ${it.reps}${it.unit === 'reps' ? '' : ' ' + it.unit}${it.each ? ' each' : ''}`;
 
 // Today's plan days plus the quick workout, if one was built today
-const dayOf = (k) => (k === 'quick' ? state.quick : PROGRAM.days[k]);
+const baseDay = (k) => (k === 'quick' ? state.quick : PROGRAM.days[k]);
+// The day as this person does it: the plan, made harder or easier the way they chose
+function dayOf(k) {
+  const d = baseDay(k); if (!d) return d;
+  const s = state.session?.day === k && state.session.date === ymd() ? state.session : null;
+  return withLevel(d, state.profile, s ? s.level || 0 : usualLevel(k), { hold: s?.hold, hasKg: (id) => !bwOnly(id) && topKg(lastTime(id)) > 0,
+    light: d.rest || [], place: k === 'quick' ? d.place : homeToday() ? 'bodyweight' : state.profile.place });
+}
+const levelLimit = () => levelCap(state.profile, { pain: (pastCache?.ss || []).find((s) => s.pain != null && s.date > daysAgo(14))?.pain || 0, today: ymd() });
+const usualLevel = (k) => (k === 'quick' && state.quick?.mins <= 10 ? 0 : Math.min(state.profile?.level || 0, levelLimit().max));
 const quickId = () => ymd() + '-quick';
 async function loadSession(day) {
   const id = ymd() + '-' + day;
   state.session = (await db.get('sessions', id).catch(() => null)) || { id, date: ymd(), day, log: {}, pain: null, notes: '' };
+  if (state.session.pain == null && state.session.level == null && baseDay(day)) state.session.level = usualLevel(day);
 }
 const sessionTitle = (s) => (s.quick ? `${s.quick.title}: ${areaNames(s.quick.areas).toLowerCase()}` : PROGRAM?.days[s.day]?.title);
-const saveSession = () => { const s = state.session; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
+// did: the level and number of sets each move was done at, so the next suggestion compares like with like
+const saveSession = () => { const s = state.session; if (baseDay(s.day)) for (const it of dayOf(s.day).items) if (s.log[it.id]) (s.did ??= {})[it.id] = [it.lvl || 0, it.sets]; sync.session(Object.assign({}, s, { __done: sessionDone(s) }), sessionTitle(s)); return db.put('sessions', s).catch(() => {}); };
 
 // The app was left open overnight: show the new day (and on Monday, the open days)
 function newDay() {
@@ -223,6 +235,7 @@ async function drawToday(run, at) {
     body = `<p class="lead">${esc(d.title)}</p>
       <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(PROGRAM.name)}${PROGRAM.beginner ? '' : ` · block ${blockInfo().block + 1}, week ${blockInfo().week} of 4`}</p>
       ${dayMapHtml(d)}
+      ${levelHtml()}
       ${await blockNote()}
       <div class="note"><b>Warm up:</b> ${esc(PROGRAM.warmup)}</div>
       ${d.items.map(exCard).join('')}
@@ -282,6 +295,8 @@ async function drawToday(run, at) {
     saveSession(); renderToday();
   }));
   view.querySelectorAll('[data-feel]').forEach((b) => b.addEventListener('click', () => { const f = (state.session.feel ??= {}), k = b.dataset.ex; f[k] = f[k] === b.dataset.feel ? undefined : b.dataset.feel; saveSession(); renderToday(); }));
+  view.querySelectorAll('[data-lvl]').forEach((b) => b.addEventListener('click', () => setLevel(+b.dataset.lvl)));
+  $('#lvl-keep')?.addEventListener('click', keepLevel);
   $('#daymap')?.addEventListener('click', () => daySheet(dayOf(state.day)));
   $('#finish')?.addEventListener('click', openFinish);
   $('#stage-ok')?.addEventListener('click', async () => { await db.put('kv', Math.min(2, Math.floor((blockInfo().weeks || 0) / 2)), 'stageSeen'); renderToday(); });
@@ -302,7 +317,7 @@ async function starterHtml() {
     ${acc ? '' : '<div class="note own"><b>Keep your place</b><p class="kv">Pick a name and a PIN, so you stay in your group if you change phones.</p><div class="row"><button class="btn small" id="mkacc">Save my sign-in</button></div></div>'}`;
 }
 function swapSheet(it) {
-  const key = it.swapped || it.id, inQuick = state.day === 'quick' ? state.quick.items.map((x) => x.id) : [];
+  const key = it.swapped || it.id, inQuick = state.day === 'quick' ? dayOf('quick').items.map((x) => x.id) : [];
   const opts = swapOptions(key, state.profile).filter((x) => x !== it.id && !inQuick.includes(x) && (state.day !== 'quick' || quickFits(x, state.profile, state.quick.place)));
   const gear = { Bodyweight: 'No equipment', 'Resistance band': 'Resistance band', 'Dumbbell or kettlebell': 'Dumbbell or kettlebell', Machine: 'Gym machine' };
   sheet(`<div class="sheet-head"><h2>Swap ${esc(EXERCISES[it.id].name)}</h2><button class="btn small" data-close>Close</button></div>
@@ -310,6 +325,7 @@ function swapSheet(it) {
     ${it.swapped ? `<button class="sw-opt orig" data-pick="${esc(key)}"><span class="ex-thumb">${demoImg(key)}</span><span><b>Back to ${esc(EXERCISES[key].name)}</b><small>The original move</small></span></button>` : ''}
     ${opts.map((x) => `<button class="sw-opt" data-pick="${esc(x)}"><span class="ex-thumb">${demoImg(x)}</span><span><b>${esc(EXERCISES[x].name)}</b><small>${esc(gear[META[x].equip] || META[x].equip)} · ${esc(META[x].muscles.join(', '))}</small></span></button>`).join('')}`);
   $('#sheet-body').querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', async () => {
+    if (state.session.hold?.[it.id]) { delete state.session.hold[it.id]; await saveSession(); }
     if (state.day === 'quick') {
       const id = b.dataset.pick, q = state.session.quick;
       q.items = q.items.map((x) => (x.id === it.id ? { ...x, ...quickDose(id), id, swapped: id === key ? undefined : key } : x));
@@ -377,6 +393,39 @@ function setLog(id) {
   return state.session.log[id];
 }
 const bwOnly = (id) => id === 'brisk-walk' || (PROGRAM.beginner && META[id]?.equip === 'Bodyweight');
+/* ---------- Harder or easier: one tap changes today's workout ---------- */
+const moveDir = (it) => { const sg = suggest(it); return sg?.moved || 0; };
+function levelHtml() {
+  const s = state.session, k = s.day, base = baseDay(k); if (!base || s.pain != null || (k === 'quick' && base.mins <= 10)) return '';
+  const n = s.level || 0, usual = state.profile.level || 0, cap = levelLimit(), free = (x) => !s.hold?.[x.id] || s.hold[x.id].extra, c = levelChanges(base.items.filter(free), dayOf(k).items.filter(free), moveDir); // moves already started aren't changing
+  const names = (l) => l.map((id) => esc(EXERCISES[id].name)).join(', ');
+  const rows = [['heavier', 'Heavier'], ['moreSets', 'One more set'], ['more', '5 more minutes'], ['added', 'Added'], ['lighter', 'Lighter'], ['fewerSets', 'One set less'], ['less', 'Shorter'], ['gone', 'Left out']]
+    .filter(([key]) => c[key].length).map(([key, l]) => `<li><b>${l}:</b> ${names(c[key])}</li>`).join('');
+  const keep = n === usual ? (n ? '<p class="kv small">Every workout is like this until you change it here.</p>' : '')
+    : usual > cap.max && n === cap.max ? `<p class="kv small">${esc(cap.why)}</p>`
+    : `<button class="btn small" id="lvl-keep">${n ? 'Do this every workout' : 'Go back to the plan every workout'}</button>`;
+  return `<section class="lvl" aria-label="Make this workout harder or easier"><div class="lvl-row">
+      <button type="button" class="btn" data-lvl="-1" ${n <= -2 ? 'disabled' : ''}>− Easier</button><b role="status">${LEVEL_NAME[n]}</b><button type="button" class="btn" data-lvl="1" ${n >= 2 ? 'disabled' : ''}>+ Harder</button></div>
+    ${rows ? `<ul>${rows}</ul>` : k === 'quick' && n > 0 ? '<p class="kv small">You train these areas the day before or after, so we kept these moves the same.' + (n < cap.max ? ' Tap Harder again to add a move for another area.' : '') + '</p>' : ''}${keep}</section>`;
+}
+async function setLevel(dir) {
+  const s = state.session, was = s.level || 0, n = was + dir, cap = levelLimit();
+  if (n > cap.max && dir > 0) return toast(cap.why);
+  const look = (d) => JSON.stringify(d.items.map((x) => [x.id, x.sets, x.reps, s.hold?.[x.id] ? 0 : suggest(x)?.kg])), before = dayOf(s.day), old = s.hold;
+  // moves already started stay as they are
+  s.hold = { ...old }; for (const it of before.items) if ((s.log[it.id] || []).some((t) => t.done)) s.hold[it.id] ??= it;
+  const from = look(before); s.level = n; const items = dayOf(s.day).items;
+  if (look({ items }) === from && before.items.every((x) => s.hold[x.id])) { s.level = was; s.hold = old; return toast('You\'ve started every move, so there\'s nothing left to change. Tap + Set on a move to do more.'); }
+  for (const id of Object.keys(s.log)) if (!s.hold[id]) {
+    const l = s.log[id], it = items.find((x) => x.id === id); if (!it) { delete s.log[id]; delete s.did?.[id]; continue; }
+    l.length = Math.min(l.length, it.sets); while (l.length < it.sets) l.push({ kg: '', reps: '', done: false });
+  }
+  state.setAt = null; await saveSession(); fun.buzz(); renderToday();
+}
+async function keepLevel() {
+  const n = state.session.level || 0; state.profile = { ...state.profile, level: n }; await db.put('kv', state.profile, 'profile');
+  await saveSession(); toast(n ? `Done. Every workout is now ${LEVEL_NAME[n].toLowerCase()}. Change it here any time.` : 'Done. Every workout is back to your plan.'); renderToday();
+}
 /* ---------- Body map: what a workout or a move works ---------- */
 function dayMapHtml(d) {
   const [m, h] = areasOf(d.items.map((x) => x.id));
@@ -454,19 +503,22 @@ async function nearbyWork() {
 // A new build keeps the moves that already have ticked sets
 async function makeQuick({ areas, mins, place, seed = 0 }) {
   const s = (await db.get('sessions', quickId()).catch(() => null)) || { id: quickId(), date: ymd(), day: 'quick', log: {}, pain: null, notes: '' };
-  const near = mins <= 10 ? { recent: [], nextAreas: [], moves: [] } : await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = (s.quick?.items || []).filter(begun);
+  const near = mins <= 10 ? { recent: [], nextAreas: [], moves: [] } : await nearbyWork(), begun = (x) => (s.log[x.id] || []).some((t) => t.done), keep = ((state.day === 'quick' && s.quick && dayOf('quick')?.items) || s.quick?.items || []).filter(begun).map(({ extra, ...x }) => x);
   const q = buildQuick(state.profile, areas, mins, { place, seed, keep, light: [...new Set([...near.recent, ...near.nextAreas])], avoid: near.moves });
   const was = q.light.filter((a) => near.recent.includes(a)), soon = q.light.filter((a) => near.nextAreas.includes(a) && !was.includes(a));
   const why = [was.length && `you just worked your ${areaNames(was).toLowerCase()}`, soon.length && `${near.next.title} is tomorrow`].filter(Boolean).join(', and ');
   q.why = why ? `Fewer sets today because ${why}.` : '';
+  q.rest = [...new Set([...near.recent, ...near.nextAreas])]; s.hold = Object.fromEntries(keep.map((x) => [x.id, x])); if (mins <= 10) s.level = 0;
   s.quick = q; for (const id of Object.keys(s.log)) if (!q.items.some((x) => x.id === id)) delete s.log[id];
   await db.put('sessions', s); state.day = 'quick'; state.open = null; await renderToday();
 }
+const levelMins = (q) => Math.max(5, Math.round((q.est + [...dayOf('quick').items.map(moveMinutes), ...state.quick.items.map((x) => -moveMinutes(x))].reduce((a, b) => a + b, 0)) / 5) * 5);
 function quickHtml(q) {
   const begun = q.items.some((x) => (state.session.log[x.id] || []).some((t) => t.done)), done = state.session.pain != null;
-  return `<p class="lead" id="q-top">${esc(q.title)}</p><p class="sub">${esc(areaNames(q.areas))} · about ${q.est} min</p>
+  return `<p class="lead" id="q-top">${esc(q.title)}</p><p class="sub">${esc(areaNames(q.areas))} · about ${levelMins(q)} min</p>
     ${done ? '' : `<div class="row q-row"><button class="btn small" data-quick>Change areas or time</button><button class="btn small" id="q-new">${begun ? 'Change the other moves' : 'Give me another workout'}</button></div>`}
     ${dayMapHtml(q)}
+    ${levelHtml()}
     ${q.why ? `<div class="note">${esc(q.why)}</div>` : ''}
     ${q.mins > 10 && q.noMove.length ? `<div class="note">There's no safe move for ${esc(areaNames(q.noMove).toLowerCase())} with what you have today, so that's left out.</div>` : ''}
     ${q.mins > 10 && q.noTime.length ? `<div class="note">There wasn't enough time for ${esc(areaNames(q.noTime).toLowerCase())}. ${q.mins < 60 ? 'Choose a longer workout to add that.' : 'Pick fewer areas to fit that in.'}</div>` : ''}
@@ -535,7 +587,7 @@ function exCard(it) {
       <p class="kv">Film it: ${esc(ex.view)}, phone at hip height, 3 to 4 m away, head to feet in frame.</p>
       ${setsHtml(it, sets, sg, unitLabel)}
       <div class="row"><button class="btn recbtn" data-rec="${it.id}"><span class="dot"></span>Record a set</button>
-      <button class="btn" data-addset="${it.id}">+ Set</button>${state.day !== 'quick' && (PROGRAM.beginner || !PROGRAM.days[state.day]) ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
+      <button class="btn" data-addset="${it.id}">+ Set</button>${it.extra && state.day === 'quick' || state.day !== 'quick' && (PROGRAM.beginner || !PROGRAM.days[state.day]) ? '' : `<button class="btn" data-swap="${it.id}">⇄ Swap</button>`}</div>
       ${it.swapped ? `<p class="kv">Swapped in for ${esc(EXERCISES[it.swapped]?.name || '')}.</p>` : ''}
       <details class="notes exn" ${state.session.exNotes?.[it.id] ? 'open' : ''}><summary>📝 Note for next time <small>tap to add</small></summary>${noteField({ val: state.session.exNotes?.[it.id], groups: NOTE.exercise, attrs: `data-exnote="${it.id}"`, ph: 'e.g. seat height 4', mic: voice.micBtn(), label: 'Exercise note' })}</details>
     </div>` : ''}
@@ -592,13 +644,22 @@ async function loadPast() {
 function lastTime(id) {
   for (const s of pastCache?.ss || []) {
     const sets = (s.log?.[id] || []).filter((t) => t.done || t.kg || t.reps);
-    if (sets.length) return { date: s.date, sets, feel: s.feel?.[id], planned: s.quick?.items.find((x) => x.id === id)?.sets };
+    if (sets.length) return { date: s.date, sets, feel: s.feel?.[id], planned: s.did?.[id]?.[1] ?? s.quick?.items.find((x) => x.id === id)?.sets, lvl: s.did?.[id]?.[0] || 0 };
   }
   return null;
 }
 const stepKg = (id, kg, dir) => nextLift(kg, dir, STEP(id) > 2.5);
+const topKg = (last) => Math.max(0, ...(last?.sets || []).map((t) => num(t.kg) || 0));
+// What to lift today, with the chosen level on top. moved: 1 heavier or -1 lighter than it would have been
 function suggest(it) {
-  const last = lastTime(it.id); if (!last) return null;
+  const last = lastTime(it.id), sg = last && usualSuggest(it, last), top = topKg(last); if (!sg || !top || bwOnly(it.id)) return sg;
+  const now = it.lvl || 0; if (now > last.lvl && sg.form) return sg; // form first, then weight
+  const auto = sg.kg || 0, kg = levelKg({ auto, top, was: last.lvl, now, step: (k, dir) => stepKg(it.id, k, dir) });
+  if (kg === auto) return sg;
+  const say = now > 0 && kg > auto ? 'Harder' : now < 0 && kg < auto ? 'Easier' : 'Back to your plan';
+  return { ...sg, kg: kg || null, moved: Math.sign(kg - auto), why: kg ? `${say}: ${kg === top ? 'stay at' : 'try'} ${wt(kg)}` : `${say}: go without weight` };
+}
+function usualSuggest(it, last) {
   const kgs = last.sets.map((t) => num(t.kg) || 0), top = Math.max(...kgs);
   const allClean = last.sets.length >= Math.min(it.sets, last.planned || it.sets) && last.sets.every((t) => t.done && (num(t.reps) ?? 0) >= it.reps);
   const recent = (pastCache.vids || []).filter((v) => v.ex === it.id && v.summary?.score != null && (Date.now() - v.at) / 864e5 < 21);
@@ -608,7 +669,7 @@ function suggest(it) {
     return { lastTxt: txt, kg: null, why: allClean ? 'Nice work. Same again, or a little more if it felt easy' : 'Do what you can. Every bit counts' };
   }
   const lastTxt = last.sets.map((t) => `${shown(t.kg) || 0}×${t.reps || '?'}`).join(', '), next = stepKg(it.id, top, 1);
-  if (form != null && form < 70) return { lastTxt, kg: top || null, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
+  if (form != null && form < 70) return { lastTxt, kg: top || null, form: true, why: `Same weight: tidy up form first (video score ${Math.round(form)})` };
   if (last.feel === 'heavy' && top) { const kg = stepKg(it.id, top, -1); return { lastTxt, kg: kg || null, why: kg ? `It felt heavy: try ${wt(kg)}` : 'It felt heavy: go without weight' }; }
   if (last.feel === 'easy' && top) return { lastTxt, kg: next, why: `It felt easy: try ${wt(next)}` };
   if (!allClean) return { lastTxt, kg: top || null, why: `Same again: hit ${it.reps} clean reps on every set` };
