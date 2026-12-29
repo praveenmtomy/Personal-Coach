@@ -41,11 +41,17 @@ const TABS = {
   // Buddy weeks between two people in one group. status: asked, on, no (not this time), off (stopped, or never answered).
   // Steps are never stored: they are counted from the "days" tab. done = who did the dare, told = both heard that the week is over
   buddies: ['id', 'group_id', 'from_id', 'to_id', 'dare', 'status', 'start', 'end', 'done', 'told', 'asked', 'updated'],
+  // Plans in a group ("Walk, Saturday 8 am"). at = the moment in milliseconds, off = the planner's minutes from UTC
+  plans: ['id', 'group_id', 'person_id', 'what', 'place', 'at', 'off', 'updated'],
+  // Who can come: answer is yes or no
+  plan_replies: ['id', 'plan_id', 'group_id', 'person_id', 'answer', 'updated'],
+  // Question of the day: q = which question, pick = a or b
+  daily: ['id', 'group_id', 'person_id', 'date', 'q', 'pick', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'webpush_on', 'webpush_off', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -370,7 +376,7 @@ function deleteMe(me) {
     for (let i = v.length - 1; i >= 0; i--) {
       const r = v[i], id = String(r[0]);
       const hit = id === me || id.indexOf(me + ':') === 0 || [col('person_id'), col('from_id'), col('to_id'), col('owner_id')].some((c) => c >= 0 && String(r[c]) === me)
-        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies') && owned[String(r[col('group_id')])]);
+        || (name === 'groups' && owned[id]) || ((name === 'group_members' || name === 'cheers' || name === 'chat' || name === 'asks' || name === 'buddies' || name === 'plans' || name === 'plan_replies' || name === 'daily') && owned[String(r[col('group_id')])]);
       if (hit) { sh.deleteRow(i + 2); n++; }
     }
   });
@@ -529,12 +535,14 @@ function groupAction(b) {
   if (b.action === 'group_board') {
     const r = groupBoard(g, activeIn(g.id), me);
     r.group = { id: g.id, name: g.name, owner };
+    Object.assign(r, togetherBoard(g, activeIn(g.id), me));
     // newest chat message from someone else, so the app can show an unread dot
     r.media_days = PHOTO_DAYS;
     r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
     return r;
   }
   if (b.action.indexOf('chat_') === 0) return chatAction(b, g, me, activeIn(g.id), members);
+  if (b.action.indexOf('plan_') === 0 || b.action === 'daily_answer') return togetherAction(b, g, mine, activeIn(g.id), me, members);
   if (b.action === 'buddy_ask') return buddyAsk(b, g, mine, activeIn(g.id), me);
   if (b.action === 'group_cheer') {
     const act = activeIn(g.id), n = Number(String(b.member || '').slice(1)) - 1, m = act[n], kind = b.kind === 'nudge' ? 'nudge' : 'cheer';
@@ -570,7 +578,7 @@ function groupAction(b) {
 
 function upsert(r) {
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'breaks' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -748,6 +756,7 @@ function pushMorning() {
   morningSummary();
   try { missYou(); } catch (e) { console.error('say hi: ' + e); }
   try { buddyResults(); } catch (e) { console.error('buddy week: ' + e); }
+  try { togetherClean(); } catch (e) { console.error('together: ' + e); }
   pushFlush();
 }
 // People whose night is over get one notification that sums up what they missed
@@ -766,6 +775,80 @@ function morningSummary() {
       if (n || h.hi) PUSH_QUEUE.push({ sub: pushSub(TABS.web_push.map((c) => r[c])), msg: { title: one ? h.chat[gids[0]].name : 'FitBurrow', body: [chat, hi].filter(Boolean).join(' and '), tag: one ? 'chat:' + gids[0] : 'morning', kind: n ? 'chat' : 'hi', group: one ? gids[0] : '', add } });
     });
     if (!left) props.deleteProperty('PUSH_HELD');
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- Together today: plans people can join, and the question of the day ---------- */
+const PLAN_UP = 2 * 36e5;   // a plan stays up for two hours after it starts
+const PLAN_KEEP = 7;        // days until a past plan is deleted
+const DAILY_KEEP = 3;       // days until answers are deleted
+const PLAN_MAX = 10;        // coming plans in one group
+function togetherBoard(g, act, me) {
+  const gid = String(g.id), ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone(), short = {}, name = {}, t = sheetToday();
+  act.forEach((m, i) => { short[String(m.person_id)] = 'p' + (i + 1); name[String(m.person_id)] = plain(m.display_name); });
+  const said = rowsOf('plan_replies').filter((r) => String(r.group_id) === gid && short[String(r.person_id)]);
+  const who = (id, a) => said.filter((r) => String(r.plan_id) === id && String(r.answer) === a).map((r) => short[String(r.person_id)]);
+  return {
+    plans: rowsOf('plans').filter((p) => String(p.group_id) === gid && short[String(p.person_id)] && Number(p.at) > Date.now() - PLAN_UP)
+      .map((p) => ({ id: String(p.id), what: plain(p.what), place: plain(p.place), at: Number(p.at), off: Number(p.off) || 0, by: name[String(p.person_id)], mine: String(p.person_id) === me, yes: who(String(p.id), 'yes'), no: who(String(p.id), 'no') })),
+    // yesterday to tomorrow, because "today" is not the same date everywhere; the phone picks its own day
+    daily: rowsOf('daily').filter((r) => String(r.group_id) === gid && short[String(r.person_id)]).map((r) => ({ who: short[String(r.person_id)], day: ymd2(r.date, tz), q: String(r.q), pick: String(r.pick) }))
+      .filter((r) => r.day >= shiftDay(t, -1) && r.day <= shiftDay(t, 1)),
+  };
+}
+function togetherAction(b, g, mine, act, me, members) {
+  const gid = String(g.id), text = (v, n) => String(v || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n);
+  const tell = () => { if (text(b.text, 300)) chatAction({ action: 'chat_send', text: text(b.text, 300) }, g, me, act, members); };
+  if (b.action === 'daily_answer') {
+    const day = buddyToday(b), q = String(b.q || ''), pick = String(b.pick || '');
+    if (!/^[a-z]{1,12}$/.test(q) || (pick !== 'a' && pick !== 'b')) return { ok: false, error: 'Pick one of the two' };
+    upsertRaw('daily', [gid + ':' + me + ':' + day, gid, me, day, q, pick, new Date()]);
+    return { ok: true };
+  }
+  if (b.action === 'plan_add') {
+    const what = text(b.what, 40), place = text(b.place, 60), at = Math.round(Number(b.at)), off = Math.round(Number(b.off)) || 0;
+    if (!what) return { ok: false, error: 'Say what you want to do' };
+    if (!(at > Date.now() - 36e5 && at < Date.now() + 60 * 864e5) || Math.abs(off) > 900) return { ok: false, error: 'Pick another time' };
+    if (rowsOf('plans').filter((p) => String(p.group_id) === gid && Number(p.at) > Date.now()).length >= PLAN_MAX) return { ok: false, error: 'This group already has ' + PLAN_MAX + ' plans coming up' };
+    const id = Utilities.getUuid();
+    groupSheet('plans').appendRow([id, gid, me, clean(what), clean(place), at, off, new Date()]);
+    upsertRaw('plan_replies', [id + ':' + me, id, gid, me, 'yes', new Date()]);
+    tell(); // the ask is a normal chat message, so notifications and quiet hours work as usual
+    return { ok: true, plan: id };
+  }
+  const p = rowsOf('plans').filter((x) => String(x.id) === String(b.plan) && String(x.group_id) === gid)[0];
+  if (!p) return { ok: true, gone: true };
+  if (b.action === 'plan_off') {
+    if (String(p.person_id) !== me) return { ok: false, error: 'Only the person who made the plan can call it off' };
+    dropPlans((x) => String(x.id) === String(p.id)); tell();
+    return { ok: true };
+  }
+  if (b.action === 'plan_reply') {
+    const id = p.id + ':' + me, was = rowsOf('plan_replies').filter((r) => String(r.id) === id)[0], ans = b.yes === true ? 'yes' : 'no';
+    if (String(p.person_id) === me) return { ok: true };
+    upsertRaw('plan_replies', [id, String(p.id), gid, me, ans, new Date()]);
+    // tell the planner about a yes, and about someone who drops out
+    if (ans !== (was ? String(was.answer) : 'no') && act.some((m) => String(m.person_id) === String(p.person_id)))
+      pushTo({ [String(p.person_id)]: true }, { title: plain(g.name) || 'FitBurrow', body: (ans === 'yes' ? '🙌 ' : '') + (plain(mine.display_name) || 'Someone') + (ans === 'yes' ? ' is in for your plan' : ' can\'t make your plan after all'), tag: 'plan:' + p.id, kind: 'hi', group: gid }, (h) => { h.hi++; });
+    return { ok: true };
+  }
+  return { ok: false, error: 'Unknown action' };
+}
+function dropRows(name, hit) {
+  const rows = rowsOf(name).filter(hit); if (!rows.length) return;
+  const sh = groupSheet(name); rows.reverse().forEach((r) => sh.deleteRow(r._row));
+}
+function dropPlans(hit) {
+  dropRows('plans', hit); const left = {}; rowsOf('plans').forEach((p) => { left[String(p.id)] = true; });
+  dropRows('plan_replies', (r) => !left[String(r.plan_id)]);
+}
+// Runs on the 30-minute timer
+function togetherClean() {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), old = shiftDay(sheetToday(), -DAILY_KEEP);
+    dropPlans((p) => Number(p.at) < Date.now() - PLAN_KEEP * 864e5);
+    dropRows('daily', (r) => ymd2(r.date, tz) < old);
   } finally { lock.releaseLock(); }
 }
 

@@ -148,6 +148,11 @@ export const buddyReply = (buddy, yes) => gcall('buddy_reply', { buddy, yes, tod
 export const buddyOff = (buddy) => gcall('buddy_off', { buddy, today: localDay() });
 export const buddyDone = (buddy) => gcall('buddy_done', { buddy, today: localDay() });
 export const buddySay = (buddy, note) => gcall('buddy_say', { buddy, note, today: localDay() });
+// Together today: plans people can join, and the question of the day
+export const planAdd = (group, plan) => gcall('plan_add', { group, ...plan });
+export const planReply = (group, plan, yes) => gcall('plan_reply', { group, plan, yes });
+export const planOff = (group, plan, text) => gcall('plan_off', { group, plan, text });
+export const dailyAnswer = (group, q, pick) => gcall('daily_answer', { group, q, pick, today: localDay() });
 // Removes everything about this phone from the Sheet and the Drive backup
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
