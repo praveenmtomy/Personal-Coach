@@ -704,5 +704,6 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .lvl-row{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}.lvl-row b{text-align:center;line-height:1.2}.lvl-row .btn{min-height:48px;padding:8px 14px;margin:0}.lvl-row .btn:disabled{opacity:.4}
 .lvl ul{list-style:none;margin:10px 4px 0;padding:0}.lvl li{margin:3px 0}.lvl>.btn{width:100%;margin-top:10px}.lvl>.kv{margin:8px 4px 0}
 @container (max-width:19em){.lvl-row{grid-template-columns:1fr 1fr}.lvl-row b{grid-row:1;grid-column:1/-1}}
+.easier{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:10px 0}.easier .kv{margin:0 0 8px}.easier .btn{min-height:44px}.sw-opt small .tough{display:inline;color:var(--teal-ink)}
 /* Gym or home, and what you have at home */
 .home-g{margin:-2px 0 14px}.home-g .lbl{margin:0 0 6px}.home-g .row,.set-place .row{flex-wrap:wrap}.set-place{display:grid;gap:14px;margin:12px 0 8px}

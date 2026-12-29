@@ -1,10 +1,11 @@
 // Harder or easier: changes one day of moves without touching the plan itself.
-// Harder = a step heavier where we know the weight, one more set where we don't, and at "much harder" one more move.
+// Harder = a step heavier where we know the weight, a tougher version of a move without equipment, one more set for the rest, and at "much harder" one more move.
 // Easier is the mirror image. Runs on the phone, from the same rules every time.
-import { quickFits, quickDose, worked, KIND } from './plan.js';
+import { quickFits, quickDose, worked, KIND, TOUGHER } from './plan.js';
 
 export const LEVEL_NAME = { '-2': 'Much easier', '-1': 'Easier', 0: 'As planned', 1: 'Harder', 2: 'Much harder' };
-const SLOTS = 3, MOST_SETS = 4; // how many moves gain or lose a set, and the most sets a move can reach
+const SLOTS = 3, MOST_SETS = 4; // how many moves change, and the most sets a move can reach
+const TOUGH_MOVES = { 1: 2, 2: 3 }; // how many of those can be a tougher version
 
 // How hard this person may go right now, and why it stops there. pain: from their latest workout, 0 to 10
 export function levelCap(p, { pain = 0, today = '' } = {}) {
@@ -32,19 +33,25 @@ const ALL = ['goblet-box-squat', 'band-squat', 'bw-box-squat', 'step-up', 'db-ro
 /* day: { items, finisher }; level: -2 to 2
    hasKg(id): a weight is known, so the weight changes instead of the sets (the app suggests it from item.lvl)
    hold: { id: item } moves already started when the level was changed: they stay as they were
+   ready(item, id): is this person ready for the tougher version id of this move? It carries easier: the plan's own move
+   plain: moves kept at the easier version today
    light: areas that need an easier day, never made harder; place: what they train with */
-export function withLevel(day, p, level, { hasKg = () => false, hold = {}, light = [], place = p.place } = {}) {
-  const held = (x) => hold[x.id], rest = (x) => level > 0 && worked(x.id)[0].some((a) => light.includes(a));
+export function withLevel(day, p, level, { hasKg = () => false, ready = () => false, plain = [], hold = {}, light = [], place = p.place } = {}) {
+  const held = (x) => hold[x.id] || Object.values(hold).find((h) => h.easier === x.id), rest = (x) => level > 0 && worked(x.id)[0].some((a) => light.includes(a));
   const late = Object.values(hold).filter((x) => x.extra && !day.items.some((y) => y.id === x.id)); // an added move that was started stays
   if (!level && !Object.keys(hold).length) return day;
-  let slots = SLOTS;
+  let slots = SLOTS, tough = levelCap(p).max >= 2 ? TOUGH_MOVES[level] || 0 : 0;
+  const taken = new Set([...day.items.flatMap((x) => [x.id, x.swapped]), ...Object.keys(hold)]);
   const change = (x) => {
-    if (held(x)) return hold[x.id];
+    if (held(x)) { if (held(x).easier) tough--; return held(x); }
     if (!level || rest(x)) return x;
     const it = { ...x, lvl: level };
     if (hasKg(x.id)) return level < -1 && x.sets > 2 ? { ...it, sets: x.sets - 1 } : it;
     if (x.unit === 'min') return { ...it, reps: Math.max(5, x.reps + (level > 0 ? 5 : -5)) };
     if (slots < 1) return x;
+    const up = TOUGHER[x.id];
+    if (plain.includes(x.id)) tough--; // no other move gets tougher in its place
+    if (tough > 0 && up && !taken.has(up) && ready(x, up)) { tough--; slots--; taken.add(up); return { ...it, ...quickDose(up), id: up, easier: x.id }; }
     if (level > 0) { if (x.sets >= MOST_SETS) return x; slots--; return { ...it, sets: x.sets + 1 }; }
     slots--;
     return x.sets > 1 ? { ...it, sets: x.sets - 1 } : { ...it, reps: Math.min(x.reps, Math.max(3, Math.round(x.reps * 0.6))) };
@@ -69,14 +76,15 @@ export function levelKg({ auto, top, was = 0, now = 0, step }) {
 
 // What is different from the plan, in groups of move ids. dir(item): 1 heavier, -1 lighter, 0 the same weight
 export function levelChanges(base, now, dir) {
-  const out = { heavier: [], lighter: [], moreSets: [], fewerSets: [], more: [], less: [], added: [], gone: [] };
+  const out = { heavier: [], lighter: [], moreSets: [], fewerSets: [], more: [], less: [], added: [], gone: [], tougher: [] };
   for (const x of now) {
     const was = base.find((y) => y.id === x.id), d = dir(x);
+    if (x.easier && base.some((y) => y.id === x.easier)) { out.tougher.push([x.easier, x.id]); continue; }
     if (!was) { out.added.push(x.id); continue; }
     if (x.sets !== was.sets) out[x.sets > was.sets ? 'moreSets' : 'fewerSets'].push(x.id);
     else if (d) out[d > 0 ? 'heavier' : 'lighter'].push(x.id);
     if (x.reps !== was.reps) out[x.reps > was.reps ? 'more' : 'less'].push(x.id);
   }
-  out.gone = base.filter((x) => !now.some((y) => y.id === x.id)).map((x) => x.id);
+  out.gone = base.filter((x) => !now.some((y) => y.id === x.id || y.easier === x.id)).map((x) => x.id);
   return out;
 }

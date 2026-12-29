@@ -129,6 +129,37 @@ export const EXERCISES = {
     cues: ['Hands on the floor, hips high like an upside-down V', 'Bend the elbows and lower your head toward the floor', 'Push the floor away. Stop if you feel dizzy'], track: { pattern: 'core' } },
   'wall-slide': { name: 'Wall slide', view: 'Side-on',
     cues: ['Stand with your forearms on a wall', 'Slide the arms up as high as is comfortable', 'Ribs down, slide back slowly'], track: { pattern: 'core' } },
+  // tougher versions that need no equipment (see TOUGHER)
+  'push-up': { name: 'Push-up', view: 'Side-on, camera low',
+    cues: ['Hands on the floor, a little wider than your shoulders', 'Body in one straight line, chest just off the floor', 'Push the floor away, hips and chest rise together'],
+    track: { joint: 'elbow', mode: 'flex', reach: 100, back: 150, pattern: 'press', work: 'hi', point: 'wrist' } },
+  'feet-up-push-up': { name: 'Feet-up push-up', view: 'Side-on, camera low',
+    cues: ['Feet on a sturdy chair or step, hands on the floor', 'Squeeze belly and glutes so your back doesn\'t sag', 'Lower slowly, then push the floor away'],
+    track: { joint: 'elbow', mode: 'flex', reach: 100, back: 150, pattern: 'press', work: 'hi', point: 'wrist' } },
+  'floor-close-push-up': { name: 'Close-hands push-up', view: 'Side-on, camera low',
+    cues: ['Hands on the floor under your shoulders', 'Elbows brush your ribs as you lower', 'Body in one straight line, push away'],
+    track: { joint: 'elbow', mode: 'flex', reach: 100, back: 150, pattern: 'press', work: 'hi', point: 'wrist' } },
+  'slow-squat': { name: 'Slow squat', view: 'Side-on, 45° from the front',
+    cues: ['No chair this time, arms forward for balance', 'Take 3 seconds down, until your thighs are level', 'Hold for 1 second, then stand tall'],
+    track: { joint: 'knee', mode: 'flex', reach: 110, back: 155, lean: true, pattern: 'squat', work: 'hi', point: 'hip' } },
+  'bulgarian-split-squat': { name: 'Back-foot-up split squat', view: 'Side-on',
+    cues: ['Top of your back foot on a chair or sofa, front foot well forward', 'Lower the back knee toward the floor, chest tall', 'Push up through the front heel. Hold a wall if you wobble'],
+    track: { joint: 'knee', mode: 'flex', reach: 115, back: 155, pattern: 'squat', work: 'hi', point: 'hip' } },
+  'single-leg-bridge': { name: 'Single-leg glute bridge', view: 'Side-on, camera low',
+    cues: ['On your back, one foot flat, the other leg straight', 'Push through the heel, keep the hips level', 'Stop at a straight line, lower slowly'],
+    track: { joint: 'hip', mode: 'extend', reach: 165, back: 140, pattern: 'bridge', work: 'hi', point: 'hip' } },
+  'single-leg-hinge': { name: 'Single-leg hip hinge', view: 'Side-on',
+    cues: ['Stand on one leg, knee soft', 'Tip forward as the other leg goes back, back flat', 'Squeeze the glute to stand. Touch a wall for balance'],
+    track: { joint: 'hip', mode: 'flex', reach: 130, back: 160, lean: true, pattern: 'hinge', work: 'hi', point: 'wrist' } },
+  'single-leg-calf-raise': { name: 'Single-leg calf raise', view: 'Side-on, camera low',
+    cues: ['Stand on one foot, fingertips on a wall', 'Rise as high as you can, pause at the top', 'Lower the heel slowly'], track: { pattern: 'core' } },
+  'side-plank': { name: 'Full side plank', view: 'Front-on',
+    cues: ['Elbow under your shoulder, legs straight, feet stacked', 'Hips up, one straight line', 'Breathe, stop before the hips sag'], track: { pattern: 'core' } },
+  'plank-shoulder-tap': { name: 'Plank with shoulder taps', view: 'Side-on',
+    cues: ['Top of a push-up, feet a little wider than your hips', 'Tap one shoulder with the opposite hand, then swap', 'Keep the hips still, go slowly'], track: { pattern: 'core' } },
+  'feet-up-row': { name: 'Feet-up table row', view: 'Side-on',
+    cues: ['Under a heavy table or low bar that can\'t tip, heels on a chair', 'Body in one straight line, pull your chest to the edge', 'Lower slowly until the arms are long'],
+    track: { joint: 'elbow', mode: 'flex', reach: 105, back: 150, pattern: 'pull', work: 'lo', point: 'wrist' } },
   'plank': { name: 'Plank', view: 'Side-on', cues: ['Elbows under shoulders', 'Squeeze glutes, ribs down', 'Breathe, hold 20 to 30 s'], track: { pattern: 'core' } },
 };
 
@@ -180,9 +211,12 @@ const TEMPLATES = {
 };
 // Swaps when an area hurts. First match that isn't already in the day wins.
 const SWAPS = {
-  back: { 'band-rdl': ['band-glute-bridge', 'hip-hinge'], 'band-bent-row': ['band-row', 'band-pulldown'], 'band-split-squat': ['band-squat', 'step-up'], 'db-rdl': ['hip-hinge', 'glute-bridge'], 'reverse-lunge': ['step-up', 'goblet-box-squat'], plank: ['dead-bug', 'bird-dog'] },
-  knee: { 'band-squat': ['band-glute-bridge', 'hip-hinge'], 'band-split-squat': ['band-glute-bridge', 'band-rdl'], 'step-up': ['glute-bridge', 'hip-hinge'], 'reverse-lunge': ['glute-bridge', 'hip-hinge'], 'leg-press': ['hamstring-curl', 'glute-bridge'] },
-  shoulder: { 'pike-push-up': ['wall-slide'], 'band-shoulder-press': ['band-chest-press', 'incline-push-up'], 'band-pulldown': ['band-row', 'band-bent-row'], 'half-kneeling-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'db-incline-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'lat-pulldown': ['seated-cable-row', 'chest-supported-row'], plank: ['dead-bug'] },
+  back: { 'band-rdl': ['band-glute-bridge', 'hip-hinge'], 'band-bent-row': ['band-row', 'band-pulldown'], 'band-split-squat': ['band-squat', 'step-up'], 'db-rdl': ['hip-hinge', 'glute-bridge'], 'reverse-lunge': ['step-up', 'goblet-box-squat'], plank: ['dead-bug', 'bird-dog'],
+    'bulgarian-split-squat': ['step-up', 'bw-box-squat'], 'single-leg-hinge': ['hip-hinge', 'glute-bridge'], 'single-leg-bridge': ['glute-bridge'], 'feet-up-push-up': ['incline-push-up'], 'feet-up-row': ['inverted-row'], 'plank-shoulder-tap': ['dead-bug', 'bird-dog'] },
+  knee: { 'band-squat': ['band-glute-bridge', 'hip-hinge'], 'band-split-squat': ['band-glute-bridge', 'band-rdl'], 'step-up': ['glute-bridge', 'hip-hinge'], 'reverse-lunge': ['glute-bridge', 'hip-hinge'], 'leg-press': ['hamstring-curl', 'glute-bridge'],
+    'slow-squat': ['bw-box-squat', 'glute-bridge'], 'bulgarian-split-squat': ['glute-bridge', 'hip-hinge'], 'single-leg-hinge': ['hip-hinge', 'glute-bridge'] },
+  shoulder: { 'pike-push-up': ['wall-slide'], 'band-shoulder-press': ['band-chest-press', 'incline-push-up'], 'band-pulldown': ['band-row', 'band-bent-row'], 'half-kneeling-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'db-incline-press': ['chest-press', 'db-floor-press', 'incline-push-up'], 'lat-pulldown': ['seated-cable-row', 'chest-supported-row'], plank: ['dead-bug'],
+    'push-up': ['incline-push-up'], 'feet-up-push-up': ['incline-push-up'], 'floor-close-push-up': ['close-push-up'], 'side-plank': ['side-plank-knees', 'dead-bug'], 'plank-shoulder-tap': ['dead-bug'], 'feet-up-row': ['inverted-row'] },
 };
 const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', true], 'goblet-box-squat': [10], 'hamstring-curl': [12], 'chest-press': [10],
   'db-floor-press': [10], 'incline-push-up': [10], 'seated-cable-row': [12], 'chest-supported-row': [12], 'dead-bug': [6, 'reps', true], 'bird-dog': [5, 'reps', true],
@@ -191,7 +225,14 @@ const DOSE = { 'hip-hinge': [8], 'glute-bridge': [12], 'step-up': [8, 'reps', tr
   'band-squat': [12], 'band-split-squat': [8, 'reps', true], 'band-chest-press': [12], 'band-shoulder-press': [10], 'band-row': [12], 'band-bent-row': [12],
   'band-pulldown': [12], 'band-rdl': [10], 'band-glute-bridge': [15], 'band-pallof-press': [10, 'reps', true],
   'calf-raise': [15], 'db-curl': [12], 'band-curl': [12], 'close-push-up': [8], 'pike-push-up': [6], 'wall-slide': [10],
+  'push-up': [8], 'feet-up-push-up': [6], 'floor-close-push-up': [6], 'slow-squat': [10], 'bulgarian-split-squat': [6, 'reps', true], 'single-leg-bridge': [8, 'reps', true], 'single-leg-hinge': [6, 'reps', true],
+  'single-leg-calf-raise': [10, 'reps', true], 'side-plank': [20, 's', true], 'plank-shoulder-tap': [8, 'reps', true], 'feet-up-row': [6],
   'pallof-press': [10, 'reps', true], 'farmer-carry': [30, 'm'], 'suitcase-carry': [20, 'm', true] };
+// The next step up for a move without equipment. "Harder" puts these in, nothing else adds them on its own.
+export const TOUGHER = { 'incline-push-up': 'push-up', 'push-up': 'feet-up-push-up', 'close-push-up': 'floor-close-push-up', 'bw-box-squat': 'slow-squat', 'slow-squat': 'bulgarian-split-squat',
+  'step-up': 'bulgarian-split-squat', 'reverse-lunge': 'bulgarian-split-squat', 'glute-bridge': 'single-leg-bridge', 'hip-hinge': 'single-leg-hinge', 'calf-raise': 'single-leg-calf-raise',
+  'side-plank-knees': 'side-plank', plank: 'plank-shoulder-tap', 'inverted-row': 'feet-up-row' };
+export const isTough = (id) => Object.values(TOUGHER).includes(id);
 const BAND_IDS = ['band-squat', 'band-split-squat', 'band-chest-press', 'band-shoulder-press', 'band-row', 'band-bent-row', 'band-pulldown', 'band-rdl', 'band-glute-bridge', 'band-pallof-press', 'band-curl'];
 const NO_GEAR = ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl', 'db-floor-press', 'db-incline-press', 'db-row', 'db-rdl', 'half-kneeling-press', 'chest-supported-row', 'farmer-carry', 'suitcase-carry', 'goblet-box-squat', 'db-curl'];
 const MACHINES = ['chest-press', 'seated-cable-row', 'lat-pulldown', 'pallof-press', 'leg-press', 'hamstring-curl'];
@@ -213,21 +254,22 @@ const VARIANTS = {
 };
 // What each move works on the body map: [main areas, areas that help]
 const WORK = Object.fromEntries([
-  [['goblet-box-squat', 'bw-box-squat', 'step-up', 'reverse-lunge', 'leg-press', 'band-squat', 'band-split-squat'], ['legs', 'glutes'], ['core', 'calves']],
+  [['goblet-box-squat', 'bw-box-squat', 'step-up', 'reverse-lunge', 'leg-press', 'band-squat', 'band-split-squat', 'slow-squat', 'bulgarian-split-squat'], ['legs', 'glutes'], ['core', 'calves']],
   [['hamstring-curl'], ['legs'], ['calves']],
-  [['glute-bridge', 'band-glute-bridge'], ['glutes'], ['legs', 'core']],
-  [['hip-hinge', 'db-rdl', 'band-rdl'], ['glutes', 'legs'], ['back', 'core']],
-  [['chest-press', 'db-incline-press', 'db-floor-press', 'incline-push-up', 'band-chest-press'], ['chest'], ['arms', 'shoulders']],
+  [['glute-bridge', 'band-glute-bridge', 'single-leg-bridge'], ['glutes'], ['legs', 'core']],
+  [['hip-hinge', 'db-rdl', 'band-rdl', 'single-leg-hinge'], ['glutes', 'legs'], ['back', 'core']],
+  [['chest-press', 'db-incline-press', 'db-floor-press', 'incline-push-up', 'band-chest-press', 'push-up', 'feet-up-push-up'], ['chest'], ['arms', 'shoulders']],
   [['half-kneeling-press', 'band-shoulder-press'], ['shoulders'], ['arms', 'core']],
-  [['chest-supported-row', 'seated-cable-row', 'lat-pulldown', 'db-row', 'inverted-row', 'band-row', 'band-bent-row', 'band-pulldown'], ['back'], ['arms', 'shoulders']],
-  [['pallof-press', 'band-pallof-press', 'dead-bug', 'plank', 'side-plank-knees', 'curl-up'], ['core'], []],
+  [['chest-supported-row', 'seated-cable-row', 'lat-pulldown', 'db-row', 'inverted-row', 'band-row', 'band-bent-row', 'band-pulldown', 'feet-up-row'], ['back'], ['arms', 'shoulders']],
+  [['pallof-press', 'band-pallof-press', 'dead-bug', 'plank', 'side-plank-knees', 'curl-up', 'side-plank'], ['core'], []],
+  [['plank-shoulder-tap'], ['core'], ['shoulders', 'arms']],
   [['bird-dog'], ['core', 'back'], ['glutes', 'shoulders']],
   [['cat-cow'], ['back'], ['core']],
   [['farmer-carry', 'suitcase-carry'], ['core'], ['arms', 'shoulders', 'legs']],
   [['brisk-walk'], ['legs', 'calves'], ['glutes']],
-  [['calf-raise'], ['calves'], []],
+  [['calf-raise', 'single-leg-calf-raise'], ['calves'], []],
   [['db-curl', 'band-curl'], ['arms'], []],
-  [['close-push-up'], ['arms'], ['chest', 'shoulders']],
+  [['close-push-up', 'floor-close-push-up'], ['arms'], ['chest', 'shoulders']],
   [['pike-push-up'], ['shoulders'], ['arms', 'core']],
   [['wall-slide'], ['shoulders'], ['back']],
 ].flatMap(([ids, main, help]) => ids.map((id) => [id, [main, help]])));
@@ -259,11 +301,13 @@ export const START_WEEKS = 8;
 
 // Alternatives for the Swap button: same main muscle, sorted by least equipment, never one that's risky for a sore area
 const GEAR = ['Bodyweight', 'Resistance band', 'Dumbbell or kettlebell', 'Machine'];
+// Tougher versions aren't offered to someone just starting or with a health condition
+const mayTough = (p) => p.exp !== 'starting' && p.conditions !== true;
 export function swapOptions(id, p = {}) {
   const main = META[id]?.muscles?.[0]; if (!main) return [];
   const risky = new Set((p.injuries || []).flatMap((a) => Object.keys(SWAPS[a] || {})));
   const group = main === 'Glutes' ? ['Glutes', 'Legs'] : main === 'Legs' ? ['Legs', 'Glutes'] : [main];
-  return Object.keys(META).filter((x) => x !== id && x !== 'cat-cow' && x !== 'brisk-walk' && EXERCISES[x] && group.includes(META[x].muscles[0]) && !risky.has(x))
+  return Object.keys(META).filter((x) => x !== id && x !== 'cat-cow' && x !== 'brisk-walk' && EXERCISES[x] && group.includes(META[x].muscles[0]) && !risky.has(x) && !(isTough(x) && !mayTough(p)))
     .sort((a, b) => GEAR.indexOf(META[a].equip) - GEAR.indexOf(META[b].equip));
 }
 function startPlan(p, week) {
@@ -406,13 +450,13 @@ const PLACE_GEAR = { gym: ['Machine', 'Dumbbell or kettlebell', 'Bodyweight'], d
 const gearRank = (place, equip) => (place === 'dumbbells+bands' ? +(equip === 'Bodyweight') : PLACE_GEAR[place].indexOf(equip));
 // Moves that feel alike: a second one is only used when there's nothing fresher
 export const KIND = Object.fromEntries(Object.entries({
-  squat: ['goblet-box-squat', 'bw-box-squat', 'leg-press', 'band-squat'], lunge: ['step-up', 'reverse-lunge', 'band-split-squat'], hinge: ['hip-hinge', 'db-rdl', 'band-rdl'], bridge: ['glute-bridge', 'band-glute-bridge'],
-  press: ['chest-press', 'db-floor-press', 'band-chest-press'], incline: ['db-incline-press', 'incline-push-up', 'close-push-up'], overhead: ['half-kneeling-press', 'band-shoulder-press', 'pike-push-up'],
-  row: ['chest-supported-row', 'seated-cable-row', 'db-row', 'inverted-row', 'band-row', 'band-bent-row'], pulldown: ['lat-pulldown', 'band-pulldown'], carry: ['farmer-carry', 'suitcase-carry'], twist: ['pallof-press', 'band-pallof-press'],
-  curl: ['db-curl', 'band-curl'] }).flatMap(([k, ids]) => ids.map((id) => [id, k])));
+  squat: ['goblet-box-squat', 'bw-box-squat', 'leg-press', 'band-squat', 'slow-squat'], lunge: ['step-up', 'reverse-lunge', 'band-split-squat', 'bulgarian-split-squat'], hinge: ['hip-hinge', 'db-rdl', 'band-rdl', 'single-leg-hinge'], bridge: ['glute-bridge', 'band-glute-bridge', 'single-leg-bridge'],
+  press: ['chest-press', 'db-floor-press', 'band-chest-press'], incline: ['db-incline-press', 'incline-push-up', 'close-push-up', 'push-up', 'feet-up-push-up', 'floor-close-push-up'], overhead: ['half-kneeling-press', 'band-shoulder-press', 'pike-push-up'],
+  row: ['chest-supported-row', 'seated-cable-row', 'db-row', 'inverted-row', 'band-row', 'band-bent-row', 'feet-up-row'], pulldown: ['lat-pulldown', 'band-pulldown'], carry: ['farmer-carry', 'suitcase-carry'], twist: ['pallof-press', 'band-pallof-press'],
+  curl: ['db-curl', 'band-curl'], calf: ['calf-raise', 'single-leg-calf-raise'], side: ['side-plank-knees', 'side-plank'], plank: ['plank', 'plank-shoulder-tap'] }).flatMap(([k, ids]) => ids.map((id) => [id, k])));
 // When time is short, the big areas go first
 const BIG_FIRST = ['legs', 'back', 'chest', 'glutes', 'shoulders', 'core', 'arms', 'calves'];
-const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slide'];
+const SMALL = ['calf-raise', 'db-curl', 'band-curl', 'close-push-up', 'wall-slide', 'single-leg-calf-raise', 'floor-close-push-up'];
 const orderOf = (id) => (worked(id)[0][0] === 'core' ? 3 : SMALL.includes(id) ? 2 : 1); // big moves first, core last
 // Rest after a set, in line with the plan's own note: 2 min for strength, otherwise 60 to 90 s
 export const restSecs = (id, p) => (wantsStrength(p) ? 120 : orderOf(id) === 1 ? 90 : 60);
@@ -425,7 +469,7 @@ export function moveMinutes(it) {
 const isCareful = (p) => p.exp !== 'regular' || p.age >= 45 || (p.injuries || []).length > 0;
 // Does a move suit this person with the equipment they have today?
 export const quickFits = (id, p, place) => !!(META[id] && DOSE[id]) && PLACE_GEAR[place].includes(META[id].equip) && !(p.injuries || []).some((a) => SWAPS[a]?.[id])
-  && (p.exp !== 'starting' || EASY_IDS.includes(id)) && !(id === 'pike-push-up' && (isCareful(p) || p.conditions));
+  && (p.exp !== 'starting' || EASY_IDS.includes(id)) && !(id === 'pike-push-up' && (isCareful(p) || p.conditions)) && !(isTough(id) && !mayTough(p));
 export const quickDose = (id) => { const [reps, unit = 'reps', each = false] = DOSE[id]; return { reps, unit, each }; };
 /* areas: what to train; minutes: 30, 45 or 60, or 10 for an easy way back in after a break (one set of a few simple moves)
    opt.place: what they have today; opt.light: areas trained yesterday or planned tomorrow (fewer sets);
@@ -465,7 +509,7 @@ export function buildQuick(p, areas, minutes, opt = {}) {
     }
     return false;
   };
-  const all = Object.keys(WORK), full = () => items.length >= Math.max(maxMoves, (opt.keep || []).length);
+  const all = Object.keys(WORK).filter((id) => !isTough(id)), full = () => items.length >= Math.max(maxMoves, (opt.keep || []).length);
   // the picked area with the fewest sets goes next, so every one gets its share
   const open = new Set(picked);
   while (!full() && open.size) {
@@ -537,5 +581,8 @@ export const META = {
   'band-rdl': M(['Glutes', 'Legs', 'Back'], 'Resistance band'), 'band-glute-bridge': M(['Glutes'], 'Resistance band'), 'band-pallof-press': M(['Core'], 'Resistance band'),
   'calf-raise': M(['Calves'], 'Bodyweight'), 'db-curl': M(['Arms'], 'Dumbbell or kettlebell'), 'band-curl': M(['Arms'], 'Resistance band'), 'close-push-up': M(['Arms', 'Chest'], 'Bodyweight'),
   'pike-push-up': M(['Shoulders', 'Arms'], 'Bodyweight'), 'wall-slide': M(['Shoulders'], 'Bodyweight'),
+  'push-up': M(['Chest', 'Arms'], 'Bodyweight'), 'feet-up-push-up': M(['Chest', 'Arms'], 'Bodyweight'), 'floor-close-push-up': M(['Arms', 'Chest'], 'Bodyweight'),
+  'slow-squat': M(['Legs', 'Glutes'], 'Bodyweight'), 'bulgarian-split-squat': M(['Legs', 'Glutes'], 'Bodyweight'), 'single-leg-bridge': M(['Glutes'], 'Bodyweight'), 'single-leg-hinge': M(['Glutes', 'Back'], 'Bodyweight'),
+  'single-leg-calf-raise': M(['Calves'], 'Bodyweight'), 'side-plank': M(['Core'], 'Bodyweight'), 'plank-shoulder-tap': M(['Core'], 'Bodyweight'), 'feet-up-row': M(['Back', 'Arms'], 'Bodyweight'),
   'plank': M(['Core'], 'Bodyweight'), 'side-plank-knees': M(['Core'], 'Bodyweight'), 'curl-up': M(['Core'], 'Bodyweight'), 'cat-cow': M(['Mobility'], 'Bodyweight'),
 };
