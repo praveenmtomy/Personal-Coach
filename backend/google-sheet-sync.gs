@@ -1530,8 +1530,8 @@ const CLOUD_WAIT = 35000; // the new server reads its keys again every 30 second
 const TIME_COLS = ['updated', 'asked', 'added'], NUM_COLS = ['steps', 'exercise_min', 'at', 'off', 'fails', 'locked_until'];
 const isNumCol = (t, c) => NUM_COLS.indexOf(c) >= 0 || (t === 'health' && c === 'workouts');
 function cloudState() {
-  const p = PropertiesService.getScriptProperties();
-  return { on: p.getProperty('CLOUD') === '1', moving: Date.now() - Number(p.getProperty('MOVING') || 0) < 7 * 60e3 }; // Google stops a script after 6 minutes
+  const p = PropertiesService.getScriptProperties(), at = Number(p.getProperty('MOVING') || 0);
+  return { on: p.getProperty('CLOUD') === '1', moving: at > 0 && Date.now() - at < 7 * 60e3 }; // Google stops a script after 6 minutes
 }
 function cloudFetch(path, headers, o) {
   const r = UrlFetchApp.fetch(CLOUD_HOME + path, { method: 'post', contentType: 'application/json', headers: headers, payload: JSON.stringify(o), muteHttpExceptions: true });
