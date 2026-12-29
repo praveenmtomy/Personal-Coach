@@ -1805,6 +1805,7 @@ async function chatSheet(g, onDone) {
 }
 const CHAT_PICKS = ['I\'m in 👍', 'Great work! 💪', 'Not this time', 'What time?'], CM_PICKS = ['Great work! 💪', 'Love this ❤️', 'Looking strong 🔥'];
 const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
+const MEAL_PICKS = ['Looks delicious! 😋', 'Recipe please! 🙏', 'Save me some! 🍽️'];
 async function viewPhoto(key, mine, caption, name, group) {
   sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`, () => renderFriends());
   let j, q = Promise.resolve(); // send reactions and comments one after another, in order
@@ -1815,7 +1816,7 @@ async function viewPhoto(key, mine, caption, name, group) {
       <div class="prot ph-view ph-bg" style="background-image:url(&quot;${j.image}&quot;)"></div>${caption ? `<p class="ph-cap">${esc(caption)}</p>` : ''}
       <div class="reacts">${REACTS.map((e) => `<button class="rx ${(j.mine || []).includes(e) ? 'on' : ''}" data-rx="${e}" aria-pressed="${(j.mine || []).includes(e)}">${e}${j.reacts?.[e] ? `<small>${j.reacts[e]}</small>` : ''}</button>`).join('')}</div>
       <div class="cms">${cm || '<p class="kv">No comments yet. Say something nice!</p>'}</div>
-      <div class="qreply">${CM_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="qreply">${(j.meal ? MEAL_PICKS : CM_PICKS).map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
       ${j.meal ? `<button class="btn wide" id="ph-rc">${j.recipe ? '📖 See it in Our recipes' : '📖 Save to Our recipes'}</button>` : ''}
       ${mine ? '<button class="btn danger wide" id="ph-del" style="margin-top:10px">Delete photo</button>' : ''}`;
