@@ -11,6 +11,7 @@ import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
 import * as bud from './buddy.js';
+import * as tog from './together.js';
 import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
@@ -35,7 +36,7 @@ function weightField({ val, min, max, lo, hi, start, base, step, by, ...rest }) 
   return numField({ ...rest, unit: unit(), step: step ?? 0.5, by, val: s(val), min: s(min), max: s(max), lo: s(lo), hi: s(hi), start: s(start), base: s(base) });
 }
 const view = $('#view');
-export const APP_VERSION = '70';
+export const APP_VERSION = '71';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1958,7 +1959,7 @@ async function renderFriends() {
     const keep = $('.note.push'); // stays as it is while the board reloads
     view.innerHTML = groupHtml(g, tags[g.id], b, err, buddyCard(g, b, myDays, seenB)); bindBuddy(b);
     if (offer && (keep || !offered)) { offered = true; $('.g-act').insertAdjacentHTML('afterend', offer); if (keep) $('.note.push').replaceWith(keep); else bindPushNote(); }
-    paintUnread();
+    paintUnread(); bindTogether(g, () => b, draw);
     $('#g-back').addEventListener('click', () => (history.state?.g ? history.back() : showGroups()));
     $('#g-week')?.addEventListener('click', () => weekSheet(g, b));
     $('#g-chal')?.addEventListener('click', () => (chalInfo(b) ? challengeView(g, b) : challengeSheet(g, b)));
@@ -2019,7 +2020,7 @@ function groupCard(g, tag, b) {
   const line = !b ? (navigator.onLine ? 'Loading…' : 'Open it when you\'re online') : ppl.length <= 1 ? 'Just you so far. Tap to invite someone.'
     : !now ? `${ppl.length} people` : on === ppl.length ? `Everyone is active today 🎉` : on ? `${on} of ${ppl.length} active today` : 'No one active yet today';
   return `<span class="gl-t"><span class="gl-r"><b class="gl-n">${esc(tag || g.name)}</b><span data-un="${esc(g.id)}">${newMsgs(unread[g.id])}</span></span>
-    <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span>${chalLine(b)}</span><i class="chev" aria-hidden="true">›</i>`;
+    <span class="gl-r2">${ppl.length > 1 ? `<span class="gl-f" aria-hidden="true">${faces.map((x) => `<span class="gl-a ${now && x.activeToday ? 'on' : ''}">${avatarHtml(x.avatar, x.name)}</span>`).join('')}</span>` : ''}<span class="gl-s">${line}</span></span>${planLine(b)}${chalLine(b)}</span><i class="chev" aria-hidden="true">›</i>`;
 }
 async function renderGroupList(groups, tags, live) {
   const here = () => live() && !fr.group, boards = {};
@@ -2056,6 +2057,7 @@ function groupHtml(g, tag, b, msg, buddy = '') {
     <div class="g-act"><button class="btn primary" id="g-chat">💬 Chat${b?.chatUnread ? '<i class="dot" aria-label="new messages"></i>' : ''}</button><button class="btn" id="g-photo">📸 Share photo</button></div>
     ${!b ? `<p class="empty">${navigator.onLine ? 'Loading your group…' : 'Connect to the internet to see this group.'}</p>` : ''}
     ${ppl.length === 1 ? `<div class="invite-empty"><p><b>👋 Invite your first friend.</b> Groups are more fun together.</p><button class="btn primary small" id="g-invite2">Invite friends</button></div>` : ''}
+    ${ppl.length > 1 ? togetherCard(b) : ''}
     ${ppl.length > 1 && now ? burrowHtml(b) : ''}
     ${ppl.length > 1 ? chalCard(g, b) + buddy : ''}
     ${ppl.length > 1 && now ? cheerHtml(ppl) : ''}
@@ -2137,6 +2139,76 @@ function challengeView(g, b) {
     const x = e.target; if (!x.dataset.sure) { x.dataset.sure = '1'; x.textContent = 'Tap again to end it for everyone'; return; }
     x.disabled = true; x.textContent = 'Ending…';
     sync.groupEdit(g.id, { challenge: null }).then(() => { closeSheet(true); toast('Challenge ended'); renderFriends(); }).catch((er) => { x.disabled = false; x.textContent = 'End this challenge'; $('#cv-err').textContent = `Didn't end: ${er.message}`; });
+  });
+}
+/* ---------- Together today: the next plan and the question of the day (together.js) ---------- */
+const meIn = (b) => b?.people?.find((x) => x.me)?.id || '';
+const togetherCard = (b) => tog.cardHtml(b, meIn(b), ymd(), raceParts);
+const planLine = (b) => { const t = b?.people?.length > 1 ? tog.askLine(b, meIn(b)) : ''; return t ? `<span class="gl-c">${esc(t)}</span>` : ''; };
+// get = the newest board: it may reload while an answer is on its way
+function bindTogether(g, get, draw, root = view) {
+  root.querySelectorAll('[data-tg]').forEach((x) => x.addEventListener('click', () => togetherTap(x, g, get, draw)));
+}
+async function togetherTap(x, g, get, draw) {
+  const a = x.dataset.tg, b = get(), me = meIn(b), find = () => get()?.plans?.find((p) => p.id === x.dataset.id), p = find();
+  if (a === 'add') return planSheet(g, get, draw);
+  if (a === 'all') return plansSheet(g, get, draw);
+  // show it straight away, tell the server, and put it back if that didn't work
+  const change = async (apply, undo, call, done) => {
+    fun.buzz(); apply(); draw();
+    try { const res = await call(); apply(); await db.put('kv', get(), 'gboard:' + g.id); done?.(res); draw(); }
+    catch (er) { undo(); draw(); toast(`Didn't send: ${er.message}`); }
+  };
+  if (a === 'pick') {
+    const day = ymd(), q = tog.question(day).id, k = x.dataset.k, was = b.daily.find((y) => y.who === me && y.day === day)?.pick; if (was === k) return;
+    return change(() => tog.pickAnswer(get(), me, day, q, k), () => tog.pickAnswer(get(), me, day, q, was), () => sync.dailyAnswer(g.id, q, k));
+  }
+  if (!p) return;
+  if (a === 'off') {
+    if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to call it off'; return; }
+    x.disabled = true; x.textContent = 'One moment…';
+    try {
+      await sync.planOff(g.id, p.id, `${tog.icon(p)} ${tog.title(p, p.by)} is off, sorry! Another time.`);
+      const c = get(); c.plans = c.plans.filter((y) => y.id !== p.id); await db.put('kv', c, 'gboard:' + g.id); toast('Called off. The group has been told in the chat.'); draw();
+    } catch (er) { x.disabled = false; x.textContent = 'Call it off'; delete x.dataset.sure; toast(`Didn't work: ${er.message}`); }
+    return;
+  }
+  const was = tog.mineSays(p, me), set = (v) => { const y = find(); if (y) tog.say(y, me, v); };
+  return change(() => set(a), () => set(was), () => sync.planReply(g.id, p.id, a === 'yes'), (res) => {
+    if (res.gone) { const c = get(); c.plans = c.plans.filter((y) => y.id !== p.id); toast('That plan was called off.'); }
+    else toast(a === 'yes' ? `🙌 You're in! ${tog.first(p.by)} has been told.` : 'OK. The group can see you can\'t make it.');
+  });
+}
+function plansSheet(g, get, draw) {
+  const show = () => {
+    const b = get(), l = tog.coming(b);
+    sheet(`<div class="sheet-head"><h2>Plans</h2><button class="btn small" data-close>Close</button></div>${l.map((p) => `<div class="tg">${tog.planHtml(p, b, meIn(b), raceParts)}</div>`).join('') || '<p>No plans right now.</p>'}
+      <button class="btn wide" data-tg="add">＋ Plan something else</button>`);
+    bindTogether(g, get, () => { draw(); if ($('#sheet').open && $('#sheet h2')?.textContent === 'Plans') show(); }, $('#sheet-body'));
+  };
+  show();
+}
+function planSheet(g, get, draw) {
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return [ymd(d), i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short' })]; });
+  sheet(`<div class="sheet-head"><h2>Plan something</h2><button class="btn small" data-close>Close</button></div><form class="form" id="plf">
+    <div><p class="lbl">What?</p>${pickField({ name: 'what', label: 'What', val: 'walk', opts: Object.entries(tog.WHAT).map(([k, v]) => [k, v.join(' ')]), own: 'Something else', max: 40, ph: 'Such as bowling' })}</div>
+    <div><p class="lbl">Which day?</p>${pickField({ name: 'day', label: 'Which day', val: days[1][0], opts: days, own: '' })}</div>
+    <div><p class="lbl">What time?</p><div class="tg-t"><button type="button" class="btn" data-m="-30" aria-label="30 minutes earlier">−</button><input type="time" name="time" value="08:00" required aria-label="Time"><button type="button" class="btn" data-m="30" aria-label="30 minutes later">＋</button></div></div>
+    <div><p class="lbl">Where?</p>${pickField({ name: 'place', label: 'Where', val: 'park', opts: Object.entries(tog.WHERE).map(([k, v]) => [k, v[0]]), own: 'Somewhere else', max: 60, ph: 'Such as the pool' })}</div>
+    <p class="err" id="pl-err" role="alert"></p><button class="btn primary big wide">Ask the group</button></form>`);
+  const f = $('#plf'), t = f.time;
+  f.querySelectorAll('[data-m]').forEach((x) => x.addEventListener('click', () => { const [h, m] = (t.value || '08:00').split(':').map(Number), n = (h * 60 + m + +x.dataset.m + 1440) % 1440; t.value = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; }));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); const go = f.querySelector('.big'), bad = (m) => { $('#pl-err').textContent = m; }, what = f.what.value.trim(), place = f.place.value.trim(); bad('');
+    if (!what) return bad('Say what you want to do.'); if (!place) return bad('Say where, or tap "Decide in chat".'); if (!t.value) return bad('Pick a time.');
+    const at = new Date(`${f.day.value}T${t.value}`); if (at < Date.now()) return bad('That time has already gone. Pick a later one.');
+    const plan = { what, place, at: +at, off: -at.getTimezoneOffset() }, b = get(), by = b.people.find((x) => x.me)?.name || '';
+    go.disabled = true; go.textContent = 'Sending…';
+    try {
+      const res = await sync.planAdd(g.id, { ...plan, text: tog.chatLine(plan, by) }), c = get();
+      if (!c.plans.some((x) => x.id === res.plan)) c.plans.push({ id: res.plan, ...plan, by, mine: true, yes: [meIn(c)], no: [] });
+      await db.put('kv', c, 'gboard:' + g.id); closeSheet(true); fun.confetti(); toast('📣 The group has been asked. It\'s in the chat too.'); draw();
+    } catch (er) { go.disabled = false; go.textContent = 'Ask the group'; bad(er.message); }
   });
 }
 /* ---------- Buddy week: two people race home, 5 active days in 7 (buddy.js) ---------- */
@@ -3241,7 +3313,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Photos</h3><p>A post-workout photo is seen only by the groups you pick, inside the app. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
