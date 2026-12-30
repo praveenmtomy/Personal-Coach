@@ -89,7 +89,9 @@ export async function activeDay(date, workout, activity, setActivity = false) {
   if (!on('days')) return;
   const k = 'dayShared:' + date, prev = (await db.get('kv', k).catch(() => null)) || {};
   if (setActivity && !activity && !prev.activity) return;
-  const next = { workout: !!(workout || prev.workout), activity: setActivity ? (activity || '') : (activity || prev.activity || '') };
+  // s = a workout from the app's plan, p = one the person logged. Kept apart, so taking back a logged one also takes it off the group's page
+  const s = (prev.s ?? !!prev.workout) || (!setActivity && !!workout), p = setActivity ? !!workout : !!prev.p;
+  const next = { workout: s || p, s, p, activity: setActivity ? (activity || '') : (activity || prev.activity || '') };
   await db.put('kv', next, k).catch(() => {});
   return enqueue('days', { id: device + ':' + date, person_id: device, date, workout: next.workout ? 'yes' : '', activity: next.activity });
 }
