@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '107';
+export const APP_VERSION = '108';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -285,7 +285,7 @@ async function drawToday(run, at) {
     : isDraft() ? '' : `<div class="day-pick">${chips}</div>${homeBtn}`;
   const buddies = mood.brk ? '' : await buddyNotes(['live'], mood.st.days), buddyNews = mood.brk ? '' : await buddyNotes(['invite', 'result'], mood.st.days);
   const remindCard = isDraft() ? '' : await remindNote(mood), ask = await askCard(mood, remindCard);
-  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalCardHtml())}${remindCard}${ask}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan + restCard : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body + restCard}`;
+  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalRowHtml())}${remindCard}${ask}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan + restCard : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body + restCard}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -294,7 +294,7 @@ async function drawToday(run, at) {
   $('#own-off')?.addEventListener('click', () => setOwnCoach(false));
   bindStarter(); bindAskCard(); view.querySelectorAll('[data-myplan]').forEach((b) => b.addEventListener('click', myPlanSheet));
   $('#mkacc')?.addEventListener('click', () => drawCreateAccount());
-  bindGoalCard(view); bindRenameNote(); bindBreak(); bindRemindNote(); keepReminder().catch(() => {});
+  $('#goal-row')?.addEventListener('click', goalView); $('#goal-set')?.addEventListener('click', () => goalSheet()); bindRenameNote(); bindBreak(); bindRemindNote(); keepReminder().catch(() => {});
   if (!mood.brk && !mood.back && !noPlan() && !state.profile.wants && !goalsOf(state.profile).length && !(await db.get('kv', 'goalAsked').catch(() => null))) { await db.put('kv', 1, 'goalAsked'); setTimeout(() => { if (state.tab === 'today' && !$('#sheet').open) goalSheet(); }, 600); }
   $('#home-t')?.addEventListener('click', async () => {
     state.settings = { ...state.settings, homeDay: homeToday() ? null : ymd() }; await db.put('kv', state.settings, 'settings');
@@ -1988,7 +1988,7 @@ async function goalSheet(after) {
   };
   draw();
 }
-// progress towards each goal, for the Home card and the check-in
+// progress towards each goal, for the Home line, the goals sheet and the check-in
 async function goalStatus() {
   const goals = goalsOf(state.profile); if (!goals.length) return [];
   const today = ymd(), lw = await latestWeight(), a = goals.some((t) => t.kind !== 'weight') ? await fun.activeDays(sessionDone) : null, tgt = weeklyTarget();
@@ -2015,18 +2015,35 @@ async function goalStatus() {
 // one status for the whole card: whatever needs attention first, and "reached" only when every goal is
 const mainStatus = (list) => ['behind', 'weigh', 'on', 'start', 'reached'].map((s) => list.find((g) => g.status === s)).find(Boolean) || null;
 const GOAL_STATUS = { on: ['✅', 'On track'], behind: ['⚠️', 'A bit behind. One more active day this week gets you back on track.'], weigh: ['⚖️', 'Weigh in under Me → Progress to see if you\'re on track'], start: ['🚀', 'Just started. Keep showing up.'], reached: ['🎉', 'Goal reached!'] };
-async function goalCardHtml(inCheckin) {
+const GOAL_SHORT = { on: 'On track', behind: 'A bit behind', weigh: 'Weigh in', start: 'Just started', reached: '🎉 Reached!' };
+const NO_GOALS = `<div class="goal-card empty"><div><b>🎯 Set your goals</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goals</button></div>`;
+const goalBar = (x) => `<div class="gc-bar" role="img" aria-label="${Math.round(x.pct * 100)}% of the way"><i style="width:${Math.round(x.pct * 100)}%"></i></div>`;
+// Home gives the goals one slim line: the goal that needs attention first and how it's going. The rest opens on a tap.
+async function goalRowHtml() {
   if (!state.profile || noPlan()) return '';
-  const list = await goalStatus(), g = mainStatus(list), many = list.length > 1;
+  const list = await goalStatus(), g = mainStatus(list), more = list.length - 1;
   if (!g && state.profile.wants) return ''; // new people are asked on a later visit (askCard)
-  if (!g) return `<div class="goal-card empty"><div><b>🎯 Set your goals</b><small>A clear target and a date keeps you going.</small></div><button class="btn small primary" id="goal-set">Set goals</button></div>`;
-  const [ic, label] = GOAL_STATUS[g.status], steps = state.plan?.targets?.steps, { t } = g, habit = list.filter((x) => x.weeks && !x.reached).sort((a, b) => b.weeks - a.weeks)[0] || list.find((x) => x.weeks);
-  const bar = (x) => `<div class="gc-bar" role="img" aria-label="${Math.round(x.pct * 100)}% of the way"><i style="width:${Math.round(x.pct * 100)}%"></i></div>`;
+  if (!g) return NO_GOALS;
+  return `<button class="goal-row ${g.status}" id="goal-row" aria-haspopup="dialog"><span class="gr-t"><span aria-hidden="true">🎯</span><b>${esc(goalText(g.t))}</b>${more ? `<small>+${more} more</small>` : ''}<em>${GOAL_SHORT[g.status]}</em><i class="gr-go" aria-hidden="true">›</i></span>${g.t.kind === 'weight' ? goalBar(g) : ''}</button>`;
+}
+// Everything about the goals: opened from the line on Home, and part of the 2-week check-in
+async function goalView() {
+  const card = await goalCardHtml(), left = goalsOf(state.profile).some((t) => t.kind === 'weight') && (await goalStatus()).some((x) => x.t.kind === 'weight' && !x.reached), n = goalsOf(state.profile).length;
+  sheet(`<div class="sheet-head"><h2>${n > 1 ? 'Your goals' : 'Your goal'}</h2><button class="btn small" data-close>Close</button></div>${card}
+    ${left ? '<button class="btn primary wide" id="goal-weigh">⚖️ Log my weight</button>' : ''}<button class="btn wide" id="goal-edit" style="margin-top:8px">Change my goal${n > 1 ? 's' : ''}</button>`);
+  bindGoalCard($('#sheet-body'));
+  $('#goal-weigh')?.addEventListener('click', () => weighSheet(() => { if (state.tab === 'today') renderToday(); }));
+}
+async function goalCardHtml(inCheckin) {
+  const list = await goalStatus(), g = mainStatus(list), many = list.length > 1;
+  if (noPlan()) return '';
+  if (!g) return state.profile.wants ? '' : NO_GOALS;
+  const [ic, label] = g.status === 'weigh' && !inCheckin ? ['⚖️', 'Log your weight to see if you\'re on track'] : GOAL_STATUS[g.status], steps = state.plan?.targets?.steps, { t } = g, habit = list.filter((x) => x.weeks && !x.reached).sort((a, b) => b.weeks - a.weeks)[0] || list.find((x) => x.weeks);
   const left = g.reached ? '' : g.daysLeft ? `${Math.ceil(g.daysLeft / 7)} week${Math.ceil(g.daysLeft / 7) > 1 ? 's' : ''} left · ${esc(fmtDate(t.date))}` : 'Target date today';
   const weeksOn = habit ? `${habit.hit} of ${habit.weeks} week${habit.weeks > 1 ? 's' : ''} on target` : '';
-  const rows = !many ? '' : list.map((x) => `<div class="gc-g"><div class="gc-h"><span>${esc(goalText(x.t))}</span>${x.reached ? '<small>🎉 Done</small>' : x.t.kind === 'weight' ? `<small>Now ${wt(x.now)}</small>` : inCheckin ? '' : `<button class="linkish" data-gdone="${x.t.kind}" aria-label="I did it: ${esc(goalText(x.t))}">I did it!</button>`}</div>${x.t.kind === 'weight' ? bar(x) : ''}</div>`).join('');
-  return `<div class="goal-card ${g.status}"><div class="gc-h"><b>🎯 ${many ? 'Your goals' : esc(goalText(t))}</b><button class="linkish" id="goal-edit">Edit</button></div>
-    ${many ? rows : bar(g)}
+  const rows = !many ? '' : list.map((x) => `<div class="gc-g"><div class="gc-h"><span>${esc(goalText(x.t))}</span>${x.reached ? '<small>🎉 Done</small>' : x.t.kind === 'weight' ? `<small>Now ${wt(x.now)}</small>` : inCheckin ? '' : `<button class="linkish" data-gdone="${x.t.kind}" aria-label="I did it: ${esc(goalText(x.t))}">I did it!</button>`}</div>${x.t.kind === 'weight' ? goalBar(x) : ''}</div>`).join('');
+  return `<div class="goal-card ${g.status}">${many && !inCheckin ? '' : `<div class="gc-h"><b>🎯 ${many ? 'Your goals' : esc(goalText(t))}</b>${inCheckin ? '<button class="linkish" id="goal-edit">Edit</button>' : ''}</div>`}
+    ${many ? rows : goalBar(g)}
     <div class="gc-m"><span>${!many && t.kind === 'weight' ? `Now ${wt(g.now)}` : weeksOn}</span><span>${left}</span></div>
     <p class="gc-s">${ic} ${esc(many && g.reached ? 'All goals reached!' : label)}</p>${steps && !g.reached ? `<p class="gc-why" style="font-style:normal">👟 Aim for ${steps.toLocaleString()} steps a day</p>` : ''}
     ${t.why ? `<p class="gc-why">“${esc(t.why)}”</p>` : ''}
@@ -2039,7 +2056,8 @@ function bindGoalCard(root) {
   root.querySelector('#goal-new')?.addEventListener('click', async () => { state.profile = withGoals(state.profile, []); await db.put('kv', state.profile, 'profile'); goalSheet(); });
   root.querySelectorAll('[data-gdone]').forEach((b) => b.addEventListener('click', async () => {
     state.profile = withGoals(state.profile, goalsOf(state.profile).map((x) => (x.kind === b.dataset.gdone ? { ...x, reached: ymd() } : x)));
-    await db.put('kv', state.profile, 'profile'); fun.confetti(); fun.buzz([20, 40, 20]); go(state.tab);
+    await db.put('kv', state.profile, 'profile'); closeSheet(true); fun.confetti(); fun.buzz([20, 40, 20]); go(state.tab);
+    toast('🎉 Goal reached!', [['Share with my group', goalShareSheet]]);
   }));
   root.querySelector('#goal-share')?.addEventListener('click', () => goalShareSheet());
 }
