@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '100';
+export const APP_VERSION = '102';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2081,10 +2081,18 @@ function protMedia(data) {
     sh.addEventListener('click', () => { if (v.paused) { v.play().catch(() => {}); sh.classList.add('on'); } else { v.pause(); sh.classList.remove('on'); } });
     return w;
   }
-  const w = document.createElement('div'); w.className = 'prot ch-pic'; w.style.backgroundImage = `url("${data}")`;
+  const w = document.createElement('button'); w.type = 'button'; w.className = 'prot ch-pic'; w.setAttribute('aria-label', 'See the photo full screen'); w.addEventListener('click', () => bigPhoto(data)); w.style.backgroundImage = `url("${data}")`;
   const im = new Image(); im.onload = () => { w.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`; }; im.src = data;
   return w;
 }
+// A chat photo on the whole screen, over the chat. Tap anywhere, Close, Esc or Android's back button closes it.
+// Still a background, not an <img>, so there is nothing to press and save.
+function bigPhoto(data) {
+  const d = $('#big-photo'); d.querySelector('.prot').style.backgroundImage = `url("${data}")`;
+  if (!d.open) { d.showModal(); d.focus({ preventScroll: true }); }
+}
+$('#big-photo').addEventListener('click', (e) => e.currentTarget.close());
+$('#big-photo').addEventListener('close', (e) => { e.currentTarget.querySelector('.prot').style.backgroundImage = ''; });
 document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.prot')) e.preventDefault(); });
 document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.prot')) e.preventDefault(); });
 async function chatSheet(g, onDone) {
@@ -4023,7 +4031,7 @@ function sheetBack() {
 // Also covers the Android back button and Esc, which close the sheet without closeSheet().
 $('#sheet').addEventListener('close', () => voice.stop());
 function closeSheet(silent) {
-  const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause());
+  const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause()); $('#big-photo').close();
   voice.stop(); if (d.open) { d.close(); settleBars(); }
   if (!silent) onSheetClose?.(); onSheetClose = null;
 }
