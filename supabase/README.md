@@ -19,8 +19,8 @@ Going back: first release the app with the Google address in `config.js`, give p
 
 ## Free and Pro (built, switched off)
 All of it does nothing until `fb.props` has `PRO_MODE` = `on`: no limits, no Pro screens, no payments.
-- People per group, number of groups and prices: the one line `const PRO` in `backend/google-sheet-sync.gs` (then `node tools/cloud/build.mjs`). Stripe needs no products or prices set up; it is told the price each time. People who already pay keep the price they started with.
-- Free: 5 people in the first group someone starts, 2 in the second (themselves included). Joining is always free. Pro belongs to the person who starts a group. Groups made while it was off have no new limit, but do count as one of the two free ones. When Pro ends nobody is taken out.
+- People per group and prices: the one line `const PRO` in `backend/google-sheet-sync.gs` (then `node tools/cloud/build.mjs`). Stripe needs no products or prices set up; it is told the price each time. People who already pay keep the price they started with.
+- Free: 5 people in the first group someone starts, 2 in the second (themselves included). Joining is always free. With Pro: as many groups as they want. Pro belongs to the person who starts a group. Groups made while it was off have no new limit, but do count as one of the two free ones. When Pro ends nobody is taken out.
 - `functions/api/pay.js` talks to Stripe. In the vault: `fb_STRIPE_KEY` (a test key, `sk_test_` or `rk_test_`) and `fb_STRIPE_HOOK` (the signing secret of a webhook to `<function address>/stripe` with `checkout.session.completed` and `customer.subscription.*`). A key for real money is refused until `fb_PAY_LIVE` is `1`. Never use the Stripe account of another business.
 - Order for a release: migration `20261231000012_pro.sql` first, then the functions, then the app. The Sheet's own script has to be pasted again before Pro is switched on, or the nightly copy in the Sheet leaves out who has Pro.
 - Try it on a separate test database, not on the real one: `PRO_MODE` is for everyone at once.

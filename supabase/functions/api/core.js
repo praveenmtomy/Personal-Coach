@@ -79,7 +79,9 @@ function sheets(seen, opts) {
 // Requests about one group only read that group
 const ONE = new Set(['group_board', 'group_leave', 'group_edit', 'group_remove', 'group_cheer', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'chal_mark', 'buddy_ask',
   'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off']);
-const learned = {}; // which tables an action turned out to need, so the next request reads them in one go
+// Which tables an action turned out to need, so the next request reads them in one go.
+// These two count places in a plan, so theirs are read at the same instant from the start: otherwise someone else's change could fall in between
+const learned = { group_create: ['groups', 'group_members', 'pro'], group_join: ['groups', 'group_members', 'pro'] };
 let ACTIONS = null;
 
 /* db.load(p) and db.save(p) call the two database functions. opts: { db, secrets, Date?, uuid?, Math? }

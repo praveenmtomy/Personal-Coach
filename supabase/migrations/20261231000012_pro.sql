@@ -20,9 +20,10 @@ create table if not exists fb.pro (
 );
 alter table fb.pro enable row level security;
 create index if not exists pro_person_id on fb.pro ("person_id");
--- The same as before, plus one line: the plan of the person asking, and of whoever made the group
+-- The same as before, plus one line: the plan of the person asking, and of whoever made the group.
+-- And now "stable": all tables in one call are read as they were at the same instant
 create or replace function public.fb_load(p jsonb) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+language plpgsql stable security definer set search_path = '' as $$
 declare
   me text := coalesce(p->>'me', ''); mode text := p->>'mode'; usr text := coalesce(p->>'user', '');
   ids text[] := array(select jsonb_array_elements_text(coalesce(p->'ids', '[]')));

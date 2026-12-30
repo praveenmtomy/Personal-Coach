@@ -25,7 +25,7 @@ function sellHtml(p, plan, why) {
   const o = p.offer, m = (k) => money(o[k], o.currency), year = plan === 'year', save = Math.round((1 - o.year / (o.month * 12)) * 100);
   return `${why ? `<p>${why}</p>` : ''}
     <table class="pro-t"><thead><tr><th></th><th>Free</th><th>Pro</th></tr></thead><tbody>
-      ${row('First group you start', total(o.first), total(o.people))}${row('Second group', total(o.second), total(o.people))}${row('More groups', '–', `Up to ${o.groups}`)}${row('Join friends\' groups', '✓', '✓')}</tbody></table>
+      ${row('First group you start', total(o.first), total(o.people))}${row('Second group', total(o.second), total(o.people))}${row('More groups', '–', 'As many as you want')}${row('Join friends\' groups', '✓', '✓')}</tbody></table>
     <p class="kv">Only you pay. Everyone you invite joins for free.</p>
     ${shop() ? `<div class="seg" role="radiogroup" aria-label="How to pay">${[['year', 'Yearly'], ['month', 'Monthly']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${plan === k}" class="${plan === k ? 'on' : ''}" data-plan="${k}">${l}</button>`).join('')}</div>
     <p class="pro-p"><b>${m(plan)}</b> a ${plan}${year && save > 0 ? `<small>${save}% less than paying monthly</small>` : '<small>&nbsp;</small>'}</p>
@@ -33,7 +33,7 @@ function sellHtml(p, plan, why) {
     <p class="kv small">Renews every ${plan} until you stop it, which you can do here any time. You pay on Stripe's secure page, so FitBurrow never sees your card.</p>`
     : '<p class="note">Pro can\'t be bought in this app yet.</p>'}`;
 }
-const haveHtml = (p) => `<p class="lead">You have Pro ✓</p><p>Start up to ${p.offer.groups} groups, with up to ${p.offer.people} people in each.</p>
+const haveHtml = (p) => `<p class="lead">You have Pro ✓</p><p>Start as many groups as you want, with up to ${p.offer.people} people in each.</p>
     <p class="note">${p.status === 'past_due' ? '<b>Your last payment didn\'t go through.</b> Check your card so you don\'t lose Pro.' : p.ends ? `<b>Pro stops on ${day(p.renews)}.</b> You won't be charged again. Everyone stays in your groups, but new people only fit where Free has room.` : `Your ${p.plan === 'year' ? 'yearly' : 'monthly'} plan renews on ${day(p.renews)}.`}</p>
     <p class="err" id="pro-err" role="alert"></p>${shop() ? '<button class="btn wide" id="pro-man">Change card, see receipts or stop Pro</button>' : ''}`;
 // ui: { sheet, toast, signin(then), changed() }. why: one line on what brought them here

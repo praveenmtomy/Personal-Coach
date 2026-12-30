@@ -499,7 +499,7 @@ function cleanAvatar(v) {
 /* ---------- Free and Pro ----------
    Everything about the two plans is in this one line: people in the first and second free group and in a Pro group (the person who made it counts too), and the prices in cents.
    It is all switched off until the property PRO_MODE is 'on' (supabase/README.md): then nothing here changes anything. */
-const PRO = { first: 5, second: 2, people: 30, groups: 20, month: 399, year: 2999, currency: 'AUD' };
+const PRO = { first: 5, second: 2, people: 30, month: 399, year: 2999, currency: 'AUD' };
 const NEED_PRO = 'The free plan has 2 groups. Go Pro to start another one';
 const proOn = () => PropertiesService.getScriptProperties().getProperty('PRO_MODE') === 'on';
 const proRow = (id) => rowsOf('pro').filter((r) => String(r.person_id) === String(id))[0];
@@ -540,7 +540,7 @@ function groupAction(b) {
   if (b.action === 'group_create') {
     const name = cleanName(b.name), dn = cleanName(b.display_name);
     if (!name || !dn) return { ok: false, error: 'Add a group name and your display name' };
-    if (groups.filter((g) => String(g.owner_id) === me).length >= PRO.groups) return { ok: false, error: 'You already run ' + PRO.groups + ' groups' };
+    if (!proOn() && groups.filter((g) => String(g.owner_id) === me).length >= 20) return { ok: false, error: 'You already run 20 groups' }; // with Free and Pro on, the plan decides
     let slot = '';
     if (proOn()) {
       slot = freeSlot(me, groups, members, '') || 'pro';
