@@ -14,6 +14,12 @@ export function text({ days, time }) {
   const at = new Date(2024, 0, 7, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return `${l.length === 7 ? 'Every day' : l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]} at ${at}`;
 }
+// "today", "tomorrow" or the weekday of the next reminder, so a wrong day is noticed before saving (easy just after midnight)
+export function next({ days, time }, now = new Date()) {
+  const [h, m] = time.split(':').map(Number);
+  for (let i = 0; i < 8; i++) { const d = new Date(now); d.setDate(d.getDate() + i); d.setHours(h, m, 0, 0); if (d > now && days.includes(d.getDay())) return `${i === 0 ? 'today' : i === 1 ? 'tomorrow' : i === 7 ? 'a week from today' : 'on ' + dayName(d.getDay(), 'long')}`; }
+  return '';
+}
 // Can this phone get reminders? The script says so once it has been updated; until then the app doesn't offer them.
 export const ready = async () => push.supported() && !!(await get('pushKey')) && !!(await get('remindOk'));
 // Reminders are on here only if this phone also gets notifications (settings can come from another phone)

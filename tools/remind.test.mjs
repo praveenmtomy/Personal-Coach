@@ -55,4 +55,8 @@ call('chat_send', maya, { group: fam, text: 'hi' }); assert.equal(sent.length, 0
 for (const bad of [{ days: [], at: 5 }, { days: [9], at: 5 }, { days: [1], at: 1440 }, { days: [1], at: -1 }, { days: [1], at: 1.5 }, { days: [1] }, { days: 'x', at: 5 }]) assert.equal(call('remind_set', sam, { tz: 'UTC', ...bad }).ok, false, JSON.stringify(bad));
 post({ type: 'reminders', row: { id: sam, person_id: sam, days: 'd1', at: 5 } }); assert(!row(sam));
 assert(call('remind_set', jon, { off: true }).ok); assert(!row(jon)); assert(call('remind_set', jon, { off: true }).ok); assert(row(maya)); call('delete_me', maya); assert(!row(maya));
+// 11. in the app: which day comes next (just after midnight it's easy to pick the wrong one)
+const src = fs.readFileSync(new URL('../remind.js', import.meta.url), 'utf8').replace(/^import.*$/mg, ''), { next } = await import('data:text/javascript,' + encodeURIComponent(src));
+const n = (days, time, now) => next({ days, time }, new Date(now)), wed = '2026-12-30T01:57';
+assert.deepEqual([n([4], '02:05', wed), n([3], '02:05', wed), n([3], '01:00', wed), n([1, 6], '18:00', wed)], ['tomorrow', 'today', 'a week from today', 'on Saturday']);
 console.log('reminders: all checks passed');
