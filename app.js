@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '111';
+export const APP_VERSION = '112';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2193,7 +2193,7 @@ async function chatSheet(g, onDone, reply = null) {
     box.innerHTML = reply ? `<div class="ch-rb"><div class="ch-q"><b>Replying to ${reply.mine ? 'yourself' : esc(reply.name)}</b><span>${icon(reply)}${esc(what(reply))}</span></div><button type="button" class="btn small" aria-label="Don't reply to this message">✕</button></div>` : '';
     box.querySelector('button')?.addEventListener('click', () => { reply = null; paintReply(); });
   };
-  const replyTo = (key) => { const m = msgs.find((y) => y.key === key); if (!m) return; reply = m; paintReply(); $('#chf').t.focus({ preventScroll: true }); };
+  const replyTo = (key) => { const m = msgs.find((y) => y.key === key); if (!m) return; reply = m; paintReply(); $('#chf').t.focus(); chatFit(); };
   // Swiping a message to the right answers it, like the Reply link. Up and down still scrolls (touch-action in styles.css),
   // and the left edge of the screen is left to the phone's own "back"
   let drag = null;
@@ -4184,6 +4184,7 @@ function sheet(html, onClose) {
   box.innerHTML = html; box.classList.remove('wn-busy'); onSheetClose = onClose || null;
   if (name() !== was) box.scrollTop = 0; // a new sheet starts at its top; the same one redrawn stays where it was
   d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet()));
+  chatFit();
   if (!d.open) { d.showModal(); box.focus({ preventScroll: true }); } // not the Close button: iPhone draws a ring around it
 }
 // Keeps what the sheet shows now, and returns a function that puts it back as it was
@@ -4195,7 +4196,7 @@ function sheetBack() {
 $('#sheet').addEventListener('close', () => voice.stop());
 function closeSheet(silent) {
   const d = $('#sheet'); d.querySelectorAll('video').forEach((v) => v.pause()); $('#big-photo').close();
-  voice.stop(); if (d.open) { d.close(); settleBars(); }
+  voice.stop(); if (d.open) { d.close(); settleBars(); } chatFit();
   if (!silent) onSheetClose?.(); onSheetClose = null;
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
@@ -4243,6 +4244,23 @@ function settleBars() {
   setTimeout(() => { if ($('#sheet').open || document.body.classList.contains('kb')) return; const y = scrollY; scrollTo(scrollX, y + 1); scrollTo(scrollX, y); }, 160);
 }
 
+// Typing in the chat: phones lay the keyboard over the page instead of making the page shorter, so the text box at the
+// bottom of the sheet ended up behind it. While the keyboard is up, the sheet sits on top of it and only uses the space left.
+function chatFit() {
+  const d = $('#sheet'), vv = window.visualViewport, el = document.activeElement, list = $('#ch-list'), was = d.classList.contains('typing');
+  const up = !!vv && d.open && !!el?.matches?.('#chf input[name=t]') && vv.scale < 1.05 && document.documentElement.clientHeight - vv.height > 120;
+  if (!up && !was) return;
+  const room = list?.clientHeight || 0, y = list?.scrollTop || 0;
+  d.classList.toggle('typing', up);
+  if (up) {
+    // where the sheet would end without us, compared with where the part you can see ends (iPhone may also have moved the page up)
+    const end = d.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(d).marginBottom) || 0);
+    d.style.setProperty('--kb-b', Math.max(0, Math.round(end - vv.offsetTop - vv.height)) + 'px'); d.style.setProperty('--kb-h', Math.round(vv.height) + 'px');
+    $('#sheet-body').scrollTop = 1e6;
+  } else { d.style.removeProperty('--kb-b'); d.style.removeProperty('--kb-h'); }
+  if (list) list.scrollTop = y + room - list.clientHeight; // the newest message you were looking at stays in view
+}
+
 // iPhone keyboard fix: while typing, hide the tab bar (it would float above the keyboard), and when the
 // keyboard closes, nudge the page so iOS puts fixed and sticky bars back where they belong.
 {
@@ -4252,13 +4270,14 @@ function settleBars() {
     clearTimeout(kbT);
     kbT = setTimeout(() => {
       if (typing(document.activeElement)) return;
-      document.body.classList.remove('kb');
+      document.body.classList.remove('kb'); chatFit();
       const y = window.scrollY; window.scrollTo(window.scrollX, y + 1); window.scrollTo(window.scrollX, y);
     }, 120);
   };
-  document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); } });
+  document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); chatFit(); } });
   document.addEventListener('focusout', (e) => { if (typing(e.target)) settle(); }); // not for buttons: the nudge would stop a scroll that Start has just begun
-  window.visualViewport?.addEventListener('resize', () => { if (!typing(document.activeElement)) settle(); });
+  window.visualViewport?.addEventListener('resize', () => { chatFit(); if (!typing(document.activeElement)) settle(); });
+  window.visualViewport?.addEventListener('scroll', chatFit);
 }
 
 boot();
