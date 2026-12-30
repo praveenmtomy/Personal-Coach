@@ -777,3 +777,9 @@ button.ch-q{min-height:44px;cursor:pointer}.ch-q b{display:block;font-size:.8125
 #bs1 .chip,#hs .chip{flex:0 1 auto;white-space:normal;text-align:left}#hs .warnbox label span{color:inherit;font-size:1rem}
 .wt-s{list-style:none;counter-reset:w;padding:0;margin:14px 0;display:grid;gap:14px}.wt-s>li{counter-increment:w;background:var(--card);border:1.5px solid var(--line);border-radius:22px;padding:14px 16px}.wt-s>li>b::before{content:counter(w) '. '}.wt-s p{margin:4px 0 12px;color:var(--mute)}.wt-s summary,.wt-d summary{min-height:44px;display:flex;align-items:center;color:var(--teal-ink);font-weight:800;cursor:pointer}a.btn{text-decoration:none;box-sizing:border-box}#wt a.btn:not(.primary){color:inherit}#wt>.btn{margin:0 0 12px}
 .wt-ok{border-color:var(--teal)}.wt-t{font:600 1.375rem/1.2 var(--head);color:var(--teal-ink)}.wt-n{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.wt-n span{color:var(--mute);font-size:.875rem}.wt-n b{display:block;font:600 1.375rem/1.2 var(--head);color:var(--ink)}
+
+/* v112 typing in the chat: the sheet sits on top of the keyboard (chatFit in app.js), and the messages get the space that is left */
+#sheet.typing{margin-bottom:var(--kb-b);max-height:calc(var(--kb-h) - var(--safe-t) - 20px)}
+#sheet.typing #sheet-body{display:flex;flex-direction:column;padding-bottom:12px}#sheet.typing #sheet-body>*{flex:none}
+#sheet.typing #ch-list{flex:1 1 auto;min-height:80px;max-height:none}
+#sheet.typing .qreply,#sheet.typing #chf~.kv{display:none}#sheet.typing .ch-pv{max-height:120px;overflow:hidden}
