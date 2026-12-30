@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '100';
+export const APP_VERSION = '101';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2743,9 +2743,9 @@ function challengeView(g, b) {
     sync.groupEdit(g.id, { challenge: null }).then(() => { closeSheet(true); toast('Challenge ended'); renderFriends(); }).catch((er) => { x.disabled = false; x.textContent = 'End this challenge'; $('#cv-err').textContent = `Didn't end: ${er.message}`; });
   });
 }
-/* ---------- Together today: the next plan and the question of the day (together.js) ---------- */
+/* ---------- Together today: the next plan (together.js) ---------- */
 const meIn = (b) => b?.people?.find((x) => x.me)?.id || '';
-const togetherCard = (b) => tog.cardHtml(b, meIn(b), ymd(), raceParts);
+const togetherCard = (b) => tog.cardHtml(b, meIn(b), raceParts);
 const planLine = (b) => { const t = b?.people?.length > 1 ? tog.askLine(b, meIn(b)) : ''; return t ? `<span class="gl-c">${esc(t)}</span>` : ''; };
 // get = the newest board: it may reload while an answer is on its way
 function bindTogether(g, get, draw, root = view) {
@@ -2761,10 +2761,6 @@ async function togetherTap(x, g, get, draw) {
     try { const res = await call(); apply(); await db.put('kv', get(), 'gboard:' + g.id); done?.(res); draw(); }
     catch (er) { undo(); draw(); toast(`Didn't send: ${er.message}`); }
   };
-  if (a === 'pick') {
-    const day = ymd(), q = tog.question(day).id, k = x.dataset.k, was = b.daily.find((y) => y.who === me && y.day === day)?.pick; if (was === k) return;
-    return change(() => tog.pickAnswer(get(), me, day, q, k), () => tog.pickAnswer(get(), me, day, q, was), () => sync.dailyAnswer(g.id, q, k));
-  }
   if (!p) return;
   if (a === 'off') {
     if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to call it off'; return; }
