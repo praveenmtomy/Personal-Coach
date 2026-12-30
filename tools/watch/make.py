@@ -14,22 +14,27 @@ out = lambda n: {'Type': 'ActionOutput', 'OutputUUID': uid(n), 'OutputName': n}
 whole = lambda v: {'Value': v, 'WFSerializationType': 'WFTextTokenAttachment'}
 def text(s, v=None): return {'Value': {'string': s, 'attachmentsByRange': {'{0, 1}': v} if v else {}}, 'WFSerializationType': 'WFTextTokenString'}
 var = lambda n: text('\ufffc', out(n))
+var2 = lambda n, name: text('\ufffc', {**out(n), 'OutputName': name})
 def post(**f):
     items = [{'WFItemType': 0, 'WFKey': text(k), 'WFValue': v if isinstance(v, dict) else text(v)} for k, v in [('type', 'watch'), ('code', var('Code')), ('date', var('Day')), *f.items()]]
     act('downloadurl', WFURL=URL, ShowHeaders=False, Advanced=True, WFHTTPMethod='POST', WFHTTPBodyType='JSON', WFJSONValues={'Value': {'WFDictionaryFieldValueItems': items}, 'WFSerializationType': 'WFDictionaryFieldValue'})
 def total(kind, field):
     act('filter.health.quantity', UUID=uid(kind), CustomOutputName=kind, WFContentItemFilter={'WFSerializationType': 'WFContentPredicateTableTemplate', 'Value': {'WFActionParameterFilterPrefix': 1, 'WFContentPredicateBoundedDate': False, 'WFActionParameterFilterTemplates': [
         {'Property': 'Type', 'Operator': 4, 'Bounded': True, 'Removable': False, 'Values': {'Enumeration': {'Value': kind, 'WFSerializationType': 'WFStringSubstitutableState'}}},
-        {'Property': 'Start Date', 'Operator': 1002, 'Bounded': True, 'Removable': True, 'Values': {'Unit': 4, 'Number': '7'}}]}})
-    act('statistics', UUID=uid(field + ' sum'), CustomOutputName=field + ' sum', WFStatisticsOperation='Sum', Input=whole(out(kind)))
-    act('round', UUID=uid(field), CustomOutputName=field, WFInput=whole(out(field + ' sum')))
+        {'Property': 'Start Date', 'Operator': 1002, 'Bounded': True, 'Removable': True, 'Values': {'Unit': 16, 'Number': '7'}}]}})
+    act('statistics', UUID=uid(field + ' sum'), CustomOutputName=field + ' sum', WFStatisticsOperation='Sum', Input=whole(out(kind)), WFInput=whole(out(kind))) # other people's files use either name for the input, so both are given
+    act('round', UUID=uid(field), CustomOutputName=field, WFInput=whole(out(field + ' sum')), WFRoundMode='Normal')
     post(**{field: var(field)})
 
 act('comment', WFCommentActionText='Sends today\'s steps, exercise minutes and "workout done" to FitBurrow. Nothing else.')
 code_at = len(acts); act('gettext', UUID=uid('Code'), CustomOutputName='Code', WFTextActionText='')
 act('format.date', UUID=uid('Day'), CustomOutputName='Day', WFDate=text('\ufffc', {'Type': 'CurrentDate'}), WFDateFormatStyle='Custom', WFDateFormat='yyyy-MM-dd')
 g = uid('if')
-act('conditional', GroupingIdentifier=g, WFControlFlowMode=0, WFCondition=4, WFConditionalActionString='test', WFInput={'Type': 'Variable', 'Variable': whole({'Type': 'ExtensionInput'})})
+# iOS 27 empties a typed "is ..." value when it can't tell that the input is text, and stops with "Please choose a value for each parameter". So the word is looked for
+# with Match Text, in a text that is never empty, and the If only asks "has any value".
+act('gettext', UUID=uid('Started'), CustomOutputName='Started by', WFTextActionText={'Value': {'string': 'from:\ufffc', 'attachmentsByRange': {'{5, 1}': {'Type': 'ExtensionInput'}}}, 'WFSerializationType': 'WFTextTokenString'})
+act('text.match', UUID=uid('Is test'), CustomOutputName='Is test', WFMatchTextPattern='^from:test$', WFMatchTextCaseSensitive=False, text=var2('Started', 'Started by'))
+act('conditional', GroupingIdentifier=g, WFControlFlowMode=0, WFCondition=100, WFInput={'Type': 'Variable', 'Variable': whole(out('Is test'))})
 act('conditional', GroupingIdentifier=g, WFControlFlowMode=1)
 post(workout='1')
 act('conditional', GroupingIdentifier=g, WFControlFlowMode=2, UUID=uid('if end'))
