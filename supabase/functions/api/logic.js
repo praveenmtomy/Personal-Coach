@@ -1595,6 +1595,10 @@ function sheetRows(t, tz) {
       : x instanceof Date ? Utilities.formatDate(x, tz, c === 'sent' || c === 'consent_at' ? "yyyy-MM-dd'T'HH:mm:ssXXX" : 'yyyy-MM-dd') : String(x).replace(/^'/, ''); }); return o; })
     .filter((o) => o.id && !ids[o.id] && (ids[o.id] = true));
 }
+// New requests don't take the lock any more once MOVING is set, so the queue of those that were already waiting runs out
+function getLock(lock) {
+  for (const end = Date.now() + 110e3; ;) { if (lock.tryLock(10000)) return; if (Date.now() > end) throw new Error('The script stayed busy for almost 2 minutes'); }
+}
 function moveToCloud() {
   const ui = SpreadsheetApp.getUi(), p = PropertiesService.getScriptProperties(), ss = SpreadsheetApp.getActiveSpreadsheet();
   if (cloudState().on) { ui.alert('FitBurrow has already moved.'); return; }
@@ -1604,11 +1608,11 @@ function moveToCloud() {
   if (ask.getSelectedButton() !== ui.Button.OK) return;
   const user = ask.getResponseText().trim().toLowerCase(), acc = user ? findAccount(accountSheet(), user, 0) : null;
   if (user && !acc) { ui.alert('There is no sign-in called "' + user + '". Nothing has changed. Please try again, or leave it empty.'); return; }
-  const start = Date.now(), send = (o) => { if (Date.now() - start > 4.5 * 60e3) throw new Error('It took too long'); return cloudFetch('/import', { 'x-import': MOVE_KEY }, o).counts; };
+  const start = Date.now(), send = (o) => { if (Date.now() - start > 4.8 * 60e3) throw new Error('It took too long'); return cloudFetch('/import', { 'x-import': MOVE_KEY }, o).counts; };
   p.setProperty('MOVING', String(start)); // from here records are kept aside
   const lock = LockService.getScriptLock(); let open = false, error = '';
   try {
-    lock.waitLock(30000); // the last one in the middle of something finishes first
+    getLock(lock); // whoever is in the middle of something finishes first
     const tz = ss.getSpreadsheetTimeZone(), want = {}, key = p.getProperty('EXPORT') || Utilities.getUuid() + Utilities.getUuid();
     p.setProperty('EXPORT', key); send({ start: true }); open = true;
     send(Object.assign({ secrets: { PEPPER: p.getProperty('PEPPER') || '', PUSH_PUBLIC: p.getProperty('PUSH_PUBLIC') || '', PUSH_PRIVATE: p.getProperty('PUSH_PRIVATE') || '', EXPORT: key } }, acc ? { admin: String(acc.person_id) } : {}));
@@ -1669,7 +1673,7 @@ function moveBack() {
   const stop = (on) => cloudFetch('/export', { 'x-export': p.getProperty('EXPORT') }, { stop: on }), lock = LockService.getScriptLock(); let error = '';
   p.setProperty('MOVING', String(Date.now()));
   try {
-    lock.waitLock(30000); cloudHeld(true); stop(true); Utilities.sleep(CLOUD_WAIT); // nothing new arrives there any more
+    getLock(lock); cloudHeld(true); stop(true); Utilities.sleep(CLOUD_WAIT); // nothing new arrives there any more
     cloudCopy(); p.deleteProperty('CLOUD'); p.setProperty('PUSH_HELD', '1'); p.deleteProperty('MOVING'); cloudHeld(false);
   } catch (e) { error = e.message; if (cloudState().on) try { stop(false); } catch (x) { error += ' / ' + x.message; } p.deleteProperty('MOVING'); } finally { lock.releaseLock(); }
   const last = Number(p.getProperty('COPIED') || 0);
