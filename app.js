@@ -1569,15 +1569,20 @@ async function heroHtml(mood, goalCard = '') {
     <div class="quick"><p class="hero-k">${brk ? 'Moved a little anyway?' : 'Walk, sport or class today?'}</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
 const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+// Logs something in one tap, and offers to add details or take it back
+async function tapLog(d, item, icon) {
+  const load = async () => (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
+  const rec = await load(), idx = (rec.extra || []).length, name = item.pt ? 'Workout' : item.what;
+  rec.extra = [...(rec.extra || []), item];
+  await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
+  const far = !item.pt && (await chalFor(item.what)).length > 0;
+  const undo = async () => { const r = await load(); if (r.extra?.[idx]?.what !== item.what) return; r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); if (state.tab === 'friends') renderFriends(); else renderToday(); };
+  toast(far ? `${icon} ${name} logged. Add how far, so it counts in your challenge` : `${icon} ${name} logged · ${item.mins} min`, [[far ? 'Add how far' : 'Add details', () => (item.pt ? ptSheet(d, idx) : activitySheet(d, idx))], ['Undo', undo]]);
+}
 async function quickLog(i, short) {
   const [e, what, usual] = QUICK[i], mins = short || usual, d = ymd();
   if (what === 'My workout') return ptSheet();
-  const rec = (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
-  rec.extra = [...(rec.extra || []), { what, mins, note: '' }];
-  await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
-  const idx = rec.extra.length - 1;
-  const far = (await chalFor(what)).length > 0;
-  toast(far ? `${e} ${what} logged. Add how far, so it counts in your challenge` : `${e} ${what} logged · ${mins} min`, [[far ? 'Add how far' : 'Add details', () => activitySheet(d, idx)], ['Undo', async () => { const r = await db.get('kv', dayKey(d)); if (r?.extra?.[idx]) { r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); renderToday(); } }]]);
+  await tapLog(d, { what, mins, note: '' }, e);
   badgeCheckQuiet(); await renderToday(); await wornDraw;
   $('#worn-home .wn-ask')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -1724,20 +1729,42 @@ const howParts = () => ({ esc, mic: voice.micBtn() });
 // which photo ({ photo: { group: message } }), so deleting the photo deletes it from the chats too.
 const photoLinks = async () => (await db.get('kv', 'photoChat').catch(() => null)) || {};
 let toChats = Promise.resolve(); // one photo after another; deleting waits for it
-const photoToChats = (photo, groups, img, text, quiet) => (toChats = toChats.then(async () => {
+// after: a question on screen; a message would be hidden behind it, so it waits
+const photoToChats = (photo, groups, img, text, quiet, after) => (toChats = toChats.then(async () => {
   const done = {}, missed = []; let why = '';
   await Promise.all(groups.map((g) => sync.chatSend(g, text, img).then((j) => { done[g] = j.key; }, (er) => { missed.push(g); why = er.message; })));
   const all = await photoLinks(); all[photo] = { ...all[photo], ...done };
   await db.put('kv', Object.fromEntries(Object.entries(all).slice(-40)), 'photoChat').catch(() => {}); // photos only live a few days
   if (missed.length) {
     const tags = await groupTags(), names = (await myGroups()).filter((g) => missed.includes(g.id)).map((g) => tags[g.id] || g.name).join(', ');
-    toast(`Your photo is in What's new, but not in the chat${names ? ' of ' + names : ''}: ${why}`, [['Try again', () => photoToChats(photo, missed, img, text)]]);
+    Promise.resolve(after).then(() => toast(`Your photo is in What's new, but not in the chat${names ? ' of ' + names : ''}: ${why}`, [['Try again', () => photoToChats(photo, missed, img, text)]]));
   } else if (!quiet) toast('📸 Your photo is in the chat and in What\'s new.');
 }).catch(() => {}));
 async function photoGone(photo) {
   await toChats; const all = await photoLinks(), l = all[photo]; if (!l) return;
   for (const [g, key] of Object.entries(l)) { await sync.chatDelete(g, key).catch((er) => { if (!/only delete your own/.test(er.message)) throw er; }); delete l[g]; await db.put('kv', all, 'photoChat'); } // "only your own" = already gone
   delete all[photo]; await db.put('kv', all, 'photoChat');
+}
+// Someone who shares a workout photo thinks the workout is in, but a photo alone lights up nothing. So ask, once it is posted.
+// d = the person's own day when they posted. Resolves once the answer, and the Undo message after it, have had their time.
+const PHOTO_WALK = 'Morning walk';
+function countPhoto(d, cap) {
+  const walk = cap === PHOTO_WALK, name = walk ? 'walk' : 'workout';
+  return new Promise((done) => {
+    const box = $('#sheet'); let yes = false;
+    const shut = () => { if (box.open) return; box.removeEventListener('close', shut); if (!yes) done(); }; // also the back button and Esc
+    sheet(`<div class="celebrate"><div class="big-emoji">${walk ? '🚶' : '💪'}</div><h2>Count this as today's ${name}?</h2>
+      <p>Your photo is posted, but no ${name} is logged for today yet. Count it, and your room lights up for your groups.</p>
+      <button class="btn primary wide big" id="cp-yes">Yes, count it</button>
+      <button class="btn wide" data-close style="margin-top:8px">No, it's just a photo</button></div>`);
+    box.addEventListener('close', shut);
+    $('#cp-yes').addEventListener('click', async (e) => {
+      e.currentTarget.disabled = yes = true; closeSheet(true);
+      await tapLog(d, walk ? { what: 'Walk', mins: 30, note: '' } : { what: 'My workout', pt: 1, areas: [], focus: '', mins: 60, effort: '', note: '' }, walk ? '🚶' : '💪');
+      badgeCheckQuiet(); if (state.tab === 'friends') renderFriends(); else if (state.tab === 'today') renderToday();
+      setTimeout(done, 6200);
+    });
+  });
 }
 async function photoSheet(only, start = {}) {
   const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = start.img || '', cap = start.cap || '', shown = false, sent = false, picked = start.picked || groups.map((g) => g.id).filter((id) => !only || id === only);
@@ -1753,7 +1780,7 @@ async function photoSheet(only, start = {}) {
       ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="${s.meal ? 'environment' : 'user'}" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
       <form class="form" id="phf">${s.meal ? `<div>${rcp.dishHtml(s.dish, { esc })}</div>
       <label class="check"><input type="checkbox" id="ph-save" ${s.save ? 'checked' : ''}> <span><b>📖 Save it in Our recipes too</b></span></label>${s.save ? rcp.howHtml(s, howParts()) : ''}`
-    : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', 'Morning walk', 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
+    : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', PHOTO_WALK, 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
       <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
       <p class="kv small">Only the groups you tick see it, in their chat and in What's new. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
       <div class="q-go"><p class="err" id="ph-err" role="alert"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></div></form>`);
@@ -1774,7 +1801,9 @@ async function photoSheet(only, start = {}) {
       try {
         const extra = s.meal ? { meal: true, ...(s.save ? { recipe: { title: dish, how: s.how.trim(), how_image: s.howImg, thumb: await thumbOf(img) } } : {}) } : {};
         const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti();
-        photoToChats(res.photo, picked, img, s.meal ? `🍲 ${dish || 'My meal'}` : cap.trim(), !!extra.recipe);
+        const d = ymd(), ask = !s.meal && !(await myStats().catch(() => null))?.days.has(d) && !$('#sheet').open;
+        const asked = ask ? countPhoto(d, cap.trim()) : null;
+        photoToChats(res.photo, picked, img, s.meal ? `🍲 ${dish || 'My meal'}` : cap.trim(), !!extra.recipe || ask, asked);
         if (extra.recipe) toast(res.full ? 'Posted. Our recipes is full, so it wasn\'t saved there.' : '📖 Posted, and saved in Our recipes.');
         if (state.tab === 'friends') renderFriends();
       } catch (er) { sent = false; if (!btn.isConnected || !$('#sheet').open) return lost(); bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
