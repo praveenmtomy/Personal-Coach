@@ -26,4 +26,4 @@ Workout reminders: `remind.js` in the app, "Workout reminders" in the Google scr
 ## Coach backup to Google Sheets (optional)
 1. Create a Google Sheet, open Extensions → Apps Script, paste `backend/google-sheet-sync.gs`, save.
 2. Deploy → New deployment → type Web app, Execute as Me, Who has access Anyone. Copy the URL.
-3. Put the URL in `config.js` as `SYNC_URL` and release. Each person must tick the backup box (setup or Settings) before anything is sent; videos never leave the phone.
+3. Put the URL in `config.js` as `SYNC_URL` and release. Each person must tick the backup box (Settings, or when saving a sign-in) before anything is sent; videos never leave the phone.
