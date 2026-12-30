@@ -1,0 +1,55 @@
+// Free and Pro on the cloud server's code, with a test database and a pretend Stripe: node tools/cloud/pro.test.mjs   (DB and PG_FROM as in parity.test.mjs)
+import crypto from 'node:crypto'; import assert from 'node:assert'; import { createRequire } from 'node:module';
+import { handlePost, transact } from '../../supabase/functions/api/core.js'; import { stripeNews, signed, form } from '../../supabase/functions/api/pay.js'; import { fakeStripe } from './fake-stripe.mjs';
+const pg = createRequire(process.env.PG_FROM || import.meta.url)('postgres'), sql = (pg.default || pg)(process.env.DB, { onnotice() {} }), one = async (n, p) => (await sql`select ${sql.unsafe('public.' + n)}(${sql.json(p)}) r`)[0].r;
+let shift = 0; class Clock extends Date { constructor(...a) { super(...(a.length ? a : [Clock.now()])); } static now() { return Date.now() + shift; } } const day = 864e5;
+const HOOK = 'whsec_test', secrets = { PEPPER: 'p', PUSH_PUBLIC: '', PUSH_PRIVATE: '', STRIPE_KEY: 'sk_test_x', STRIPE_HOOK: HOOK };
+const sign = (t, at = Clock.now(), k = HOOK) => { const s = Math.floor(at / 1000); return `t=${s},v1=${crypto.createHmac('sha256', k).update(`${s}.${t}`).digest('hex')}`; };
+const S = await fakeStripe((t) => stripeNews(t, sign(t), opts, transact)), opts = { db: { load: (p) => one('fb_load', p), save: (p) => one('fb_save', p) }, secrets, Date: Clock, stripeHost: S.host, from: 'https://app.example/' };
+const post = async (action, person_id, o = {}, x = {}) => (await handlePost({ action, person_id, ...o }, { ...opts, ...x })).res, ok = async (...a) => { const r = await post(...a); assert(r.ok, a[0] + ': ' + r.error); return r; }, no = async (re, ...a) => { const r = await post(...a); assert.equal(r.ok, false, a[0]); assert.match(r.error, re); return r; };
+const who = (n) => n + '-0000-0000', make = async (p, name = 'G') => (await ok('group_create', p, { name, display_name: 'Me' })).group.id, join = (p, g) => post('group_join', p, { group: g, display_name: p }), fill = async (g, n, tag) => { const r = []; for (let i = 0; i < n; i++) r.push((await join(who(`${tag}${i}`), g)).ok); return r.filter(Boolean).length; };
+const info = async (p) => (await ok('group_mine', p)).pro, room = async (p, g) => (await ok('group_board', p, { group: g })).room, [ana, ben, cat, dan, eve, fay] = ['anaa', 'benn', 'catt', 'dann', 'evee', 'fayy'].map(who), count = async (t) => (await sql.unsafe(`select count(*)::int n from fb.${t}`))[0].n;
+const real = console.error; let logged = []; console.error = (...a) => logged.push(a.join(' '));
+
+// 1. switched off: nothing is different, and nobody hears about it
+const old = [await make(ana), await make(ana), await make(ana)]; assert.equal(await fill(old[0], 8, 'offf'), 8); assert.equal(await info(ana), undefined); assert.equal(await room(ana, old[0]), undefined); await no(/isn't open/, 'pro_status', ana); await no(/isn't open/, 'pro_start', ana); assert.equal(await count('pro'), 0);
+await sql`insert into fb.props values ('PRO_MODE', 'on')`;
+// 2. people from before keep what they have: three groups, and theirs still grow
+assert.equal(await fill(old[0], 4, 'more'), 4); assert.equal((await room(ana, old[0])).max, 100); assert.equal((await info(ana)).next, 0); assert.equal((await no(/free plan/, 'group_create', ana, { name: 'x', display_name: 'A' })).pro, true);
+// 3. free: 5 in the first group, 2 in the second, no third. The person who made it counts
+const g1 = await make(ben), g2 = await make(ben); assert.equal(await fill(g1, 6, 'frst'), 4); assert.equal(await fill(g2, 3, 'scnd'), 1); assert.deepEqual(await room(ben, g1), { n: 5, max: 5 }); assert.deepEqual(await room(ben, g2), { n: 2, max: 2 });
+await no(/full right now/, 'group_join', who('late'), { group: g1, display_name: 'L' }); await no(/free plan/, 'group_create', ben, { name: 'x', display_name: 'B' });
+assert((await join(who('frst0'), g1)).ok, 'someone already in it can join again'); await ok('group_remove', ben, { group: g1, member: 'p2' }); assert((await join(who('late'), g1)).ok, 'a place that came free');
+for (let i = 0; i < 6; i++) { const g = await make(who('hhst' + i)); assert((await join(cat, g)).ok, 'joining friends is always free'); }
+// 4. leaving and coming back is no way around it
+await ok('group_leave', ben, { group: g1 }); const g3 = await make(ben); assert.equal((await room(ben, g3)).max, 5); assert.equal((await no(/free plan/, 'group_join', ben, { group: g1, display_name: 'B' })).pro, true); await ok('group_leave', ben, { group: g3 }); assert.equal((await join(ben, g1)).ok, true);
+// 5. many at the same moment
+for (let k = 0; k < 12; k++) { const r = await Promise.all([...Array(8)].map(() => post('group_create', who('dann' + k), { name: 'Race', display_name: 'D' }))); assert.equal(r.filter((x) => x.ok).length, 2, 'groups at once'); const g = r.find((x) => x.ok).group.id, max = (await room(who('dann' + k), g)).max, j = await Promise.allSettled([...Array(12)].map((_, i) => join(who(`race${k}x${i}`), g))); assert.equal(j.filter((x) => x.value?.ok).length, max - 1, 'places at once'); }
+// 6. nobody can make themselves Pro
+for (const row of [{ id: ben, person_id: ben, until: 9e15 }]) { await handlePost([{ type: 'pro', row }, { type: ['pro'], row }], opts); } assert.equal((await info(ben)).active, false);
+{ const t = JSON.stringify({ type: 'customer.subscription.updated', livemode: false, data: { object: { id: 'sub_fake' } } }); for (const h of ['', 't=1,v1=ab', sign(t, Clock.now(), 'other'), sign(t, Clock.now() - 6 * 60e3), sign(t + ' ')]) assert.equal((await stripeNews(t, h, opts, transact)).status, 400); assert.equal((await stripeNews(t, sign(t), { ...opts, secrets: { ...secrets, STRIPE_HOOK: '' } }, transact)).status, 400); assert.equal(signed(t, sign(t) + ',v1=00', HOOK), true); }
+// 7. paying: a sign-in first, the right PIN, one payment page at a time, and never with a key for real money
+await no(/sign in first/, 'pro_start', ben, { plan: 'year' }); await ok('signup', ben, { user: 'ben', pin_hash: 'h' }); await no(/Wrong/, 'pro_start', ben, { plan: 'year', pin_hash: 'x' }); await no(/isn't open/, 'pro_start', ben, { pin_hash: 'h' }, { secrets: { ...secrets, STRIPE_KEY: 'sk_live_x' } });
+const a = await ok('pro_start', ben, { plan: 'month', pin_hash: 'h' }), b = await ok('pro_start', ben, { plan: 'year', pin_hash: 'h' }), id = (r) => r.url.split('/').pop(); assert.equal(S.sessions[id(a)].status, 'expired'); assert.equal(S.sessions[id(b)].status, 'open');
+{ const p = S.sessions[id(b)].p.line_items[0].price_data; assert.deepEqual([p.unit_amount, p.currency, p.recurring.interval], ['2999', 'aud', 'year']); assert(!JSON.stringify(S.sessions).includes(ben), 'the phone id never goes to Stripe'); }
+assert.equal((await ok('pro_status', ben, { fresh: true })).pro.active, false); const sub = await S.pay(id(b)); let p = await info(ben); assert.deepEqual([p.active, p.plan, p.next, p.ends], [true, 'year', 30, false]);
+await no(/already have/, 'pro_start', ben, { pin_hash: 'h' }); assert.match((await ok('pro_manage', ben, { pin_hash: 'h' })).url, /portal/); await no(/Wrong/, 'pro_manage', ben, { pin_hash: 'x' }); await ok('pro_manage', ben, { pin_hash: 'h' }); assert.equal(S.calls.filter((x) => /configurations/.test(x)).length, 1);
+// 8. with Pro: more people, more groups
+assert.equal((await room(ben, g1)).max, 30); assert.equal(await fill(g1, 8, 'prop'), 8); const g4 = await make(ben), g5 = await make(ben); assert.equal((await room(ben, g5)).max, 30); assert.equal(await fill(g5, 40, 'bigg'), 29);
+assert.equal((await room(who('prop1'), g1)).max, 30, 'members see the owner\'s room'); assert.equal((await info(who('prop1'))).active, false);
+for (let i = 0; i < 22; i++) await make(ben); // as many groups as they want
+// 9. a failed card keeps Pro for two weeks, news twice or out of order does no harm, Stripe being down says "try again"
+await S.change(sub.id, { status: 'past_due' }); assert.equal((await info(ben)).active, true); await S.change(sub.id, { status: 'active' });
+S.down = true; { const t = JSON.stringify({ type: 'customer.subscription.updated', livemode: false, data: { object: { id: sub.id } } }); assert.equal((await stripeNews(t, sign(t), opts, transact)).status, 500); } assert.equal((await ok('pro_status', ben, { fresh: true })).pro.active, true); await no(/try again/i, 'pro_manage', ben, { pin_hash: 'h' }); assert.match((await post('delete_me', ben)).error, /couldn't stop/); assert.equal((await info(ben)).active, true); S.down = false;
+// 10. renewing without any news from Stripe: the phone's question is enough
+shift = 367 * day; S.clock = Clock.now(); Object.assign(S.subs[sub.id].items.data[0], { current_period_start: Math.floor((Clock.now() - 2 * day) / 1000), current_period_end: Math.floor((Clock.now() + 363 * day) / 1000) }); shift = 370 * day; assert.equal((await info(ben)).active, false); assert.equal((await ok('pro_status', ben)).pro.active, true);
+// 11. stopping: Pro until the end of what was paid, then nobody is taken out, but nobody new fits
+await S.change(sub.id, { cancel_at_period_end: true }); p = await info(ben); assert.deepEqual([p.active, p.ends], [true, true]); const n = (await room(ben, g1)).n; shift = 732 * day; await S.change(sub.id, { status: 'canceled' }, 'customer.subscription.deleted'); assert.equal((await info(ben)).active, false); assert.deepEqual(await room(ben, g1), { n, max: 5 });
+await no(/full right now/, 'group_join', who('newp'), { group: g1, display_name: 'N' }); assert.equal(await fill(g4, 2, 'xtra'), 1); await no(/free plan/, 'group_create', ben, { name: 'x', display_name: 'B' }); assert.equal((await ok('group_mine', ben)).groups.length, 26);
+// 12. again, monthly, and Stripe's message never arrives. Late news about the old payment changes nothing
+S.clock = Clock.now(); const c = await ok('pro_start', ben, { plan: 'month', pin_hash: 'h' }); assert.equal(S.sessions[id(c)].p.customer, sub.customer); const sub2 = await S.pay(id(c), false); assert.equal((await info(ben)).active, false); assert.equal((await ok('pro_status', ben, { fresh: true })).pro.plan, 'month'); await S.change(sub.id, {}, 'customer.subscription.deleted'); assert.equal((await info(ben)).active, true);
+// 13. deleting everything stops the payment first
+await ok('delete_me', ben); assert.equal(S.subs[sub2.id].status, 'canceled'); assert.equal((await sql`select 1 from fb.pro where id = ${ben}`).length, 0); await S.change(sub2.id, {}); await ok('delete_me', eve); await ok('delete_me', ana);
+{ await ok('signup', fay, { user: 'fay', pin_hash: 'f' }); const s = await ok('pro_start', fay, { pin_hash: 'f' }); await ok('delete_me', fay); assert.equal(S.sessions[id(s)].status, 'expired', 'a payment page left open'); }
+assert.equal(form({ a: { b: [{ c: 1 }] }, d: '', e: 'x y' }), 'a%5Bb%5D%5B0%5D%5Bc%5D=1&e=x%20y'); assert(!logged.some((x) => x.includes('twice') || x.includes('sk_')));
+console.error = real; console.log('pro OK: limits, races, paying, renewing, stopping, deleting;', S.calls.length, 'calls to the pretend Stripe'); S.close(); await sql.end();

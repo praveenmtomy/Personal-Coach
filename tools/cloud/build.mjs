@@ -13,7 +13,8 @@ ${gs}
 usersSoon = () => {}; pushFlush = () => {}; reportMail = () => {}; remindTimer = () => {};
 blobPut = env.blobPut; blobGet = env.blobGet; blobDel = env.blobDel;
 return { TABS, GROUP_ACTIONS, groupAction, account, upsert, healthFor, pushKey, decideReport, morningSummary, remindDue, missYou, buddyResults, togetherClean, cleanPhotos, cleanChat,
-  check, accountSheet, findAccount, rowsOf, plain, blobGet,
+  check, accountSheet, findAccount, rowsOf, plain, blobGet, groupSheet, PRO, proOn, proRow, proNew, proInfo,
+  portal: (v) => { const p = PropertiesService.getScriptProperties(); if (v) p.setProperty('PRO_PORTAL', v); return v || p.getProperty('PRO_PORTAL') || ''; }, // Stripe's page for cancelling (pay.js)
   takePush: () => PUSH_QUEUE, newReport: () => REPORT_NEW };
 }
 `;

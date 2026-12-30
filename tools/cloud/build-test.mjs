@@ -1,15 +1,14 @@
 // Makes the test version of the app: same code, pointed at the cloud test database, and marked TEST everywhere.
 // node tools/cloud/build-test.mjs <empty folder>      Host the folder at an address of its own. NEVER under praveenmtomy.github.io: the live app's data on the phone belongs to that address.
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module';
-const root = new URL('../../', import.meta.url).pathname, out = path.resolve(process.argv[2] || ''), HOST = 'dqengrfthwaatfsvstpy.supabase.co', KEY = 'sb_publishable_o46PMTXCio2oa0Fx6dZBjg_LBzF25T9'; // both are public by design
+const root = new URL('../../', import.meta.url).pathname, out = path.resolve(process.argv[2] || ''), HOST = 'lthofgwcbrmqczboqdwi.supabase.co', KEY = 'sb_publishable_540nSY2QGweautUSJ3JuNQ_ZhtcZMoX'; // the project "FitBurrow TEST", which has no real people in it. Both are public by design
+if (fs.readFileSync(path.join(root, 'config.js'), 'utf8').includes(HOST)) throw new Error('That is the real database');
 if (!process.argv[2] || (fs.existsSync(out) && fs.readdirSync(out).length)) throw new Error('Give an empty folder');
 // vendor/ (the camera check, one file of 14 MB) is left out: simple hosts can choke on files over 10 MB
 const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter((f) => !/^(native|tools|supabase|backend|vendor|\.github)\/|^\.|^README/.test(f));
 for (const f of files) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.copyFileSync(path.join(root, f), path.join(out, f)); }
 const edit = (f, ...subs) => { const p = path.join(out, f); let t = fs.readFileSync(p, 'utf8'); for (const [a, b] of subs) { if (t.split(a).length < 2) throw new Error(`${f}: "${a}" not found`); t = t.replaceAll(a, b); } fs.writeFileSync(p, t); };
-fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cloud/build-test.mjs\nexport const SYNC_URL = 'https://${HOST}/functions/v1/api';\nexport const LIVE = { url: 'wss://${HOST}/realtime/v1/websocket', key: '${KEY}' };\nexport const BACKUP_URL = location.origin + '/api';\n`);
-// the second address, for where supabase.co is blocked: Netlify passes /api on to the same server
-fs.writeFileSync(path.join(out, '_redirects'), `/api https://${HOST}/functions/v1/api 200!\n`);
+fs.writeFileSync(path.join(out, 'config.js'), `// TEST VERSION. Made by tools/cloud/build-test.mjs\nexport const SYNC_URL = 'https://${HOST}/functions/v1/api';\nexport const LIVE = { url: 'wss://${HOST}/realtime/v1/websocket', key: '${KEY}' };\nexport const BACKUP_URL = null;\nexport const WATCH_LINK = '';\n`);
 // a different name for what is kept on the phone too, in case it is ever hosted next to the live app
 const dbName = fs.readFileSync(path.join(root, 'db.js'), 'utf8').match(/DB = '([^']+)'/)[1]; edit('db.js', [`DB = '${dbName}'`, `DB = '${dbName}-test'`]);
 const list = [...files].filter((f) => f !== 'sw.js').sort();
