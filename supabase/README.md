@@ -23,7 +23,7 @@ All of it does nothing until `fb.props` has `PRO_MODE` = `on`: no limits, no Pro
 - Free: 5 people in the first group someone starts, 2 in the second (themselves included). Joining is always free. With Pro: as many groups as they want. Pro belongs to the person who starts a group. Groups made while it was off have no new limit, but do count as one of the two free ones. When Pro ends nobody is taken out.
 - `functions/api/pay.js` talks to Stripe. In the vault: `fb_STRIPE_KEY` (a test key, `sk_test_` or `rk_test_`) and `fb_STRIPE_HOOK` (the signing secret of a webhook to `<function address>/stripe` with `checkout.session.completed` and `customer.subscription.*`). A key for real money is refused until `fb_PAY_LIVE` is `1`. Never use the Stripe account of another business.
 - Order for a release: migration `20261231000012_pro.sql` first, then the functions, then the app. The Sheet's own script has to be pasted again before Pro is switched on, or the nightly copy in the Sheet leaves out who has Pro.
-- Try it on a separate test database, not on the real one: `PRO_MODE` is for everyone at once.
+- Try it on the separate project "FitBurrow TEST" (`tools/cloud/build-test.mjs` makes the app for it), not on the real one: `PRO_MODE` is for everyone at once. There, `fb_APP_URL` in the vault is the test page's address, so Stripe sends people back to it and not to the real app.
 - Tests: `tools/cloud/pro.test.mjs` (rules and payments), `tools/cloud/pro-flow.test.mjs` (the app), both with a pretend Stripe (`fake-stripe.mjs`).
 
 ## Second address

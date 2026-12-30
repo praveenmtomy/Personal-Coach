@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
     if (url.pathname.endsWith('/stripe')) { // Stripe tells us about a payment. Any answer but 200 and it tries again later
       if (req.method !== 'POST' || moving || s.STOPPED) return json({ ok: false }, 503);
       const text = await req.text(); if (text.length > 1_000_000) return json({ ok: false }, 413);
-      const r = await stripeNews(text, req.headers.get('stripe-signature') || '', { db, secrets: s, from: FROM }, transact); return json({ ok: r.ok }, r.status);
+      const r = await stripeNews(text, req.headers.get('stripe-signature') || '', { db, secrets: s, from: s.APP_URL || FROM }, transact); return json({ ok: r.ok }, r.status);
     }
     if (s.STOPPED && !/\/(timer|backup|restore|import)$/.test(url.pathname)) return json({ ok: false, error: 'FitBurrow is moving. Please try again in a few minutes' });
     if (req.method === 'GET') return json(await handleGet(Object.fromEntries(url.searchParams), { db, secrets: s }));
@@ -88,7 +88,7 @@ Deno.serve(async (req: Request) => {
     }
     if (Number(req.headers.get('content-length') || 0) > MAX) return json({ ok: false, error: 'That is too big' }, 413);
     const text = await req.text(); if (text.length > MAX) return json({ ok: false, error: 'That is too big' }, 413);
-    const body = JSON.parse(text), who = whoIs(req, s), out = await limited(body, text.length, (p_add: unknown, p_max: unknown) => rpc('fb_hit', { p_who: who, p_add, p_max }), (b: unknown) => handlePost(b, { db, secrets: s, from: FROM }), who === 'sheet');
+    const body = JSON.parse(text), who = whoIs(req, s), out = await limited(body, text.length, (p_add: unknown, p_max: unknown) => rpc('fb_hit', { p_who: who, p_add, p_max }), (b: unknown) => handlePost(b, { db, secrets: s, from: s.APP_URL || FROM }), who === 'sheet');
     if (out.res?.ok && (body.action === 'group_board' || body.action === 'chat_list')) out.res.live = 'g:' + live(String(body.group).trim().toLowerCase(), s);
     // the channels of all my groups, for the red badge
     if (out.res?.ok && body.action === 'chat_unread') out.res.live = Object.fromEntries((out.seen.tables.group_members || []).filter((m: Record<string, string>) => m.person_id === String(body.person_id) && m.active === 'yes').map((m: Record<string, string>) => [m.group_id, 'g:' + live(m.group_id, s)]));
