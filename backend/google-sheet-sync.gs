@@ -21,7 +21,8 @@ const TABS = {
   // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
   accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated'],
   // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
-  groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
+  // slot: which of the owner's groups it is, for the free plan: 1, 2, or 'pro' for any more. Empty = made before Free and Pro existed: no new limit
+  groups: ['id', 'name', 'owner_id', 'challenge', 'updated', 'slot'],
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
   // High-fives and nudges between members of one group (one of each per person per day). A high-five can carry a one-line note the group sees.
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated', 'note'],
@@ -63,6 +64,8 @@ const TABS = {
   blocks: ['id', 'from_id', 'to_id', 'name', 'updated'],
   // Reports about something in a group, for the owner of this Sheet: menu Fitkin > Look at reports. A copy of the photo or video is in "blobs" until it's decided
   reports: ['id', 'sent', 'status', 'reason', 'about_name', 'group_name', 'kind', 'text', 'media', 'from_name', 'from_id', 'about_id', 'group_id', 'item', 'updated'],
+  // Pro: who pays, until when it counts, and Stripe's own names for the customer and the payment. No card details, ever. ref = a made-up name for the person at Stripe
+  pro: ['id', 'person_id', 'ref', 'status', 'plan', 'until', 'renews', 'ends', 'customer', 'sub', 'session', 'checked', 'updated'],
 };
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
@@ -493,6 +496,30 @@ function cleanAvatar(v) {
   if (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length < 40000) return v;
   return '';
 }
+/* ---------- Free and Pro ----------
+   Everything about the two plans is in this one line: people in the first and second free group and in a Pro group (the person who made it counts too), and the prices in cents.
+   It is all switched off until the property PRO_MODE is 'on' (supabase/README.md): then nothing here changes anything. */
+const PRO = { first: 5, second: 2, people: 30, groups: 20, month: 399, year: 2999, currency: 'AUD' };
+const NEED_PRO = 'The free plan has 2 groups. Go Pro to start another one';
+const proOn = () => PropertiesService.getScriptProperties().getProperty('PRO_MODE') === 'on';
+const proRow = (id) => rowsOf('pro').filter((r) => String(r.person_id) === String(id))[0];
+const isPro = (id) => { const r = proRow(id); return !!r && Number(r.until) > Date.now(); };
+// The lowest free place (1 or 2) among the groups this person made and is still in, or 0. Older groups take a place too
+function freeSlot(me, groups, members, except) {
+  const mine = groups.filter((g) => String(g.owner_id) === me && String(g.id) !== except && members.some((m) => String(m.group_id) === String(g.id) && String(m.person_id) === me && String(m.active) === 'yes'));
+  if (mine.length >= 2) return 0;
+  return mine.length && ['', '1'].indexOf(plain(mine[0].slot)) >= 0 ? 2 : 1;
+}
+// How many people fit in a group. When Pro ends nobody is taken out, but nobody new fits until there is room
+function roomIn(g) {
+  const s = plain(g.slot); if (!proOn() || !s) return 100;
+  return isPro(g.owner_id) ? PRO.people : s === '1' ? PRO.first : PRO.second;
+}
+const proNew = (me) => [me, me, Utilities.getUuid(), '', '', 0, 0, '', '', '', '', 0, new Date()];
+function proInfo(me, groups, members) {
+  const r = proRow(me) || {}, active = Number(r.until) > Date.now(), slot = freeSlot(me, groups, members, '');
+  return { active, plan: active ? String(r.plan) : '', status: String(r.status || ''), renews: Number(r.renews) || 0, ends: String(r.ends) === 'yes', next: active ? PRO.people : slot === 1 ? PRO.first : slot === 2 ? PRO.second : 0, offer: PRO };
+}
 const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30);
 function groupAction(b) {
   const me = String(b.person_id || '');
@@ -513,9 +540,15 @@ function groupAction(b) {
   if (b.action === 'group_create') {
     const name = cleanName(b.name), dn = cleanName(b.display_name);
     if (!name || !dn) return { ok: false, error: 'Add a group name and your display name' };
-    if (groups.filter((g) => String(g.owner_id) === me).length >= 20) return { ok: false, error: 'You already run 20 groups' };
+    if (groups.filter((g) => String(g.owner_id) === me).length >= PRO.groups) return { ok: false, error: 'You already run ' + PRO.groups + ' groups' };
+    let slot = '';
+    if (proOn()) {
+      slot = freeSlot(me, groups, members, '') || 'pro';
+      if (slot === 'pro' && !isPro(me)) return { ok: false, pro: true, error: NEED_PRO };
+      const r = proRow(me); if (r) groupSheet('pro').getRange(r._row, TABS.pro.indexOf('updated') + 1).setValue(new Date()); else groupSheet('pro').appendRow(proNew(me)); // two at the same moment: the second one starts again and sees the first
+    }
     const id = newCode();
-    gs.appendRow([id, clean(name), me, '', new Date()]);
+    gs.appendRow([id, clean(name), me, '', new Date(), slot]);
     ms.appendRow([id + ':' + me, id, me, clean(dn), 'yes', new Date(), cleanAvatar(b.avatar)]);
     return { ok: true, group: { id, name, owner: true } };
   }
@@ -547,7 +580,7 @@ function groupAction(b) {
       const g = groups.filter((x) => String(x.id) === String(m.group_id))[0];
       return g ? { id: String(g.id), name: g.name, owner: String(g.owner_id) === me } : null;
     }).filter(Boolean);
-    return { ok: true, groups: list };
+    return Object.assign({ ok: true, groups: list }, proOn() ? { pro: proInfo(me, groups, members) } : {});
   }
   if (b.action === 'set_avatar') {
     const av = cleanAvatar(b.avatar); if (b.avatar && !av) return { ok: false, error: 'That picture is too big' };
@@ -632,7 +665,14 @@ function groupAction(b) {
     const dn = cleanName(b.display_name);
     if (!dn) return { ok: false, error: 'Add a display name' };
     if (mine && String(mine.active) === 'removed') return { ok: false, error: 'The group owner removed you from this group' };
-    if (!inGroup && activeIn(g.id).length >= 100) return { ok: false, error: 'This group is full' };
+    if (!inGroup && proOn() && plain(g.slot)) {
+      if (owner) { // coming back to a group of their own takes a place again
+        const s = freeSlot(me, groups, members, String(g.id)); if (!s && !isPro(me)) return { ok: false, pro: true, error: NEED_PRO };
+        g.slot = String(s || 'pro');
+      }
+      gs.getRange(g._row, 5, 1, 2).setValues([[new Date(), g.slot]]); // two people for the last place: the second one starts again
+    }
+    if (!inGroup && activeIn(g.id).length >= roomIn(g)) return { ok: false, error: roomIn(g) === 100 ? 'This group is full' : 'This group is full right now. Ask the person who started it to make room' };
     setMember(g.id, dn, true);
     return { ok: true, group: { id: g.id, name: g.name, owner } };
   }
@@ -646,6 +686,7 @@ function groupAction(b) {
     r.safety = 1; // the app shows Report and Block once this script knows them
     if (owner) r.members = activeIn(g.id).filter((m) => String(m.person_id) !== me).map((m) => ({ id: m.p, name: plain(m.display_name) }));
     // newest chat message from someone else, so the app can show an unread dot
+    if (proOn()) r.room = { n: activeIn(g.id).length, max: roomIn(g) };
     r.media_days = PHOTO_DAYS;
     r.chat_last = rowsOf('chat').filter((c) => String(c.group_id) === String(g.id) && String(c.person_id) !== me && shown(c)).reduce((t, c) => Math.max(t, msOf(c.updated)), 0);
     return r;
@@ -692,7 +733,7 @@ function groupAction(b) {
 function upsert(r) {
   if (typeof r.type !== 'string') return; // a list with one name in it would get past the checks below
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports' || r.type === 'pro') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;
@@ -1565,7 +1606,7 @@ function aesGcm(key, nonce, data) {
 const CLOUD_HOME = 'https://dqengrfthwaatfsvstpy.supabase.co/functions/v1/live', NEAR = 'forceFunctionRegion=ap-southeast-2'; // the server runs next to the database
 const MOVE_KEY = ''; // works once. Never put it in the public code
 const CLOUD_WAIT = 35000; // the new server reads its keys again every 30 seconds
-const TIME_COLS = ['updated', 'asked', 'added'], NUM_COLS = ['steps', 'exercise_min', 'at', 'off', 'fails', 'locked_until'];
+const TIME_COLS = ['updated', 'asked', 'added'], NUM_COLS = ['steps', 'exercise_min', 'at', 'off', 'fails', 'locked_until', 'until', 'renews', 'checked'];
 const isNumCol = (t, c) => NUM_COLS.indexOf(c) >= 0 || (t === 'health' && c === 'workouts');
 function cloudState() {
   const p = PropertiesService.getScriptProperties(), at = Number(p.getProperty('MOVING') || 0);

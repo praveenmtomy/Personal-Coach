@@ -20,6 +20,7 @@ import * as bud from './buddy.js';
 import * as tog from './together.js';
 import * as rcp from './recipes.js';
 import * as safe from './safety.js';
+import * as pro from './pro.js';
 import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
 import * as voice from './voice.js';
@@ -126,10 +127,18 @@ async function boot() {
     state.pendingJoin = join.trim().toLowerCase().slice(0, 20); history.replaceState(null, '', location.pathname + '#friends');
   }
   try { if (state.pendingJoin) localStorage.setItem('pendingJoin', state.pendingJoin); else state.pendingJoin = localStorage.getItem('pendingJoin') || null; } catch { /* none */ }
+  const paid = new URLSearchParams(location.search).get('pro');
+  if (paid) { history.replaceState(null, '', location.pathname + '#today'); if (!state.profile) return backFromStripe(paid); setTimeout(() => pro.check(proUi, paid === 'done'), 300); }
   if (!state.profile) return renderSetup();
   if (state.pendingJoin) return go('friends');
   if (/^#((chat|group)=|workout$)/.test(location.hash)) return openFromNotification(location.hash.slice(1));
   go(location.hash.slice(1) || 'today');
+}
+// iPhone may open Stripe's way back in Safari, where the Home Screen app's data isn't
+function backFromStripe(paid) {
+  document.body.classList.add('setup');
+  view.innerHTML = `<p class="lead">${paid === 'done' ? 'Thank you! 🎉' : 'All done'}</p><p class="sub">Close this page and open FitBurrow from your Home Screen.</p><button class="linkish" id="bs-go">I use FitBurrow in this browser</button>`;
+  $('#bs-go').addEventListener('click', renderSetup);
 }
 // A tapped notification: "chat=<group>", "group=<group>", "workout" (a reminder) or "today"
 async function openFromNotification(to) {
@@ -2447,7 +2456,7 @@ async function drawPushSettings() {
       ${on ? `<label class="check"><input type="checkbox" id="push-quiet" ${quiet ? 'checked' : ''}> <span>Quiet at night<br><small class="kv">No messages from 10 pm to 7 am. You get one summary in the morning.</small></span></label>` : ''}
       <p class="kv" id="push-st" role="status"></p>
       ${canRemind ? `<h2>Workout reminders</h2><p class="kv">${reminding ? '⏰ ' + esc(rem.text(state.settings.remind)) : 'Get a reminder on your workout days, at the time you pick.'}</p><button type="button" class="btn wide" id="set-remind">${reminding ? 'Change or turn off' : '⏰ Set a reminder'}</button>` : ''}`}`;
-  $('#set-remind')?.addEventListener('click', () => remindSheet(async () => { openSettings(); await drawPushSettings(); $('#set-remind')?.scrollIntoView({ block: 'center' }); }));
+  $('#set-remind')?.addEventListener('click', () => remindSheet(async () => { await openSettings(); await drawPushSettings(); $('#set-remind')?.scrollIntoView({ block: 'center' }); }));
   const change = (id, busy, fn) => $(id)?.addEventListener('change', async (e) => {
     const v = e.target.checked; e.target.disabled = true; $('#push-st').textContent = busy; let msg;
     try { msg = await fn(v); } catch (er) { msg = er.message + '.'; }
@@ -2464,7 +2473,7 @@ async function chatNote() {
   return `<div class="note chatnote"><p>💬 <b>${t} new message${t > 1 ? 's' : ''}</b> in ${ids.length > 1 ? `${ids.length} of your groups` : nm(ids[0])}</p>
     <div class="row">${ids.slice(0, 3).map((id) => `<button class="btn small primary" data-readchat="${esc(id)}">Read${ids.length > 1 ? ` ${nm(id)}` : ''} ${cnt(unread[id])}</button>`).join('')}</div></div>`;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); newDay(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); newDay(); if (state.profile) pro.returned(proUi); } });
 setInterval(() => refreshUnread(), 60000);
 // Cloud version: the badge changes as soon as someone writes
 const badgeLive = {}; let badgeT = 0;
@@ -3213,13 +3222,17 @@ function joinCodeSheet() {
     state.pendingJoin = code; try { localStorage.setItem('joinNow', code); localStorage.removeItem('pendingTo'); } catch { /* none */ } closeSheet(true); go('friends');
   });
 }
+// Free and Pro (pro.js)
+const proUi = { sheet: (h) => sheet(h), toast: (t) => toast(t), signin: (then, why) => drawCreateAccount(then, why), changed: () => { if (state.tab === 'friends' && !$('#sheet').open) renderFriends(); } };
+const bindPro = (why) => $('#sheet-body').querySelectorAll('[data-pro]').forEach((b) => b.addEventListener('click', () => pro.open(proUi, why)));
+const NO_PLACE = 'You\'ve started your 2 free groups. With Pro you can start more.';
 const GROUP_NAMES = ['Our family', 'School friends', 'Work crew', 'Walking group', 'Tennis', 'Gym mates', 'Neighbours'];
-function createGroupSheet() {
-  const p = state.profile;
+async function createGroupSheet() {
+  const p = state.profile, plan = await pro.get(); if (plan && !plan.next) return pro.open(proUi, NO_PLACE);
   sheet(`<div class="sheet-head"><h2>New group</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="gc"><div><p class="lbl">Tap a name <small>you can change it later</small></p>${pickField({ name: 'name', label: 'Group name', opts: GROUP_NAMES, max: 30, ph: 'e.g. Saturday crew' })}</div>
     ${revealField({ name: 'dn', val: p.community?.name || p.name || '', before: 'Friends will see you as', label: 'Your name in this group', max: 24 })}
-    ${SHARED_NOTE}<p class="err" id="gc-err"></p><button class="btn primary wide">Create group</button></form>`);
+    ${pro.newNote(plan)}${SHARED_NOTE}<p class="err" id="gc-err"></p><button class="btn primary wide">Create group</button></form>`); bindPro();
   $('#gc').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, btn = f.querySelector('.primary');
     const name = f.elements.name.value.trim(), dn = f.dn.value.trim();
@@ -3228,15 +3241,17 @@ function createGroupSheet() {
     try {
       const j = await sync.groupCreate(name, dn, state.profile.avatar || '');
       await saveGroups([...(await myGroups()), j.group]);
-      fr.group = j.group.id; await shareActiveDays(); closeSheet(true); go('friends'); inviteSheet(j.group);
-    } catch (er) { $('#gc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Create group'; }
+      fr.group = j.group.id; await shareActiveDays(); closeSheet(true); go('friends'); inviteSheet(j.group); refreshMyGroups(true);
+    } catch (er) { if (er.more?.pro) { await refreshMyGroups(true); return pro.open(proUi, NO_PLACE); } $('#gc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Create group'; }
   });
 }
-function inviteSheet(g) {
+async function inviteSheet(g) {
+  const b = await db.get('kv', 'gboard:' + g.id).catch(() => null), room = b?.room, note = pro.roomNote(room, g.owner, room && await pro.get());
+  if (pro.isFull(room)) { sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>${note}`); bindPro(); return; }
   const url = `${sync.inviteLink(g.id)}#to=${encodeURIComponent(g.name)}`;
   const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → My groups → Join a friend's group. Code: ${g.id}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
-    <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
+    ${note}<p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
     <p class="kv">Your friend taps the link, or enters the code in FitBurrow (Together → My groups → Join a friend's group, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
     <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
@@ -4021,8 +4036,8 @@ async function backfill() {
 
 /* ---------- Sign-in ---------- */
 const pinField = (name, label) => `<label>${label}<span class="field"><input class="pinf" name="${name}" type="password" inputmode="none" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
-function drawCreateAccount() {
-  const html = `<p class="lead">Save your sign-in</p>
+function drawCreateAccount(then, why) {
+  const html = `<p class="lead">Save your sign-in</p>${why ? `<p class="note">${why}</p>` : ''}
     <p class="sub">Pick a name and a 6-digit PIN. Then you can open your plan and history on a new phone, or if this phone's data is cleared.</p>
     <form class="form" id="acf">
       <label>Sign-in name<span class="field"><input name="user" value="${esc((state.profile?.name || '').toLowerCase())}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
@@ -4032,7 +4047,7 @@ function drawCreateAccount() {
       <div class="row"><button class="btn primary" style="flex:1">Save sign-in</button></div>
     </form>`;
   sheet(`<div class="sheet-head"><h2>Sign-in</h2><button class="btn small" data-close>Close</button></div>${html}`);
-  const done = () => { closeSheet(); go(state.tab); };
+  const done = () => { closeSheet(); go(state.tab); then?.(); };
   $('#acf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, err = $('#err'), user = f.user.value.trim();
     if (!/^[A-Za-z0-9 ._-]{2,24}$/.test(user)) return (err.textContent = 'Use 2 to 24 letters or numbers for the name.');
@@ -4064,7 +4079,8 @@ function openSignin() {
 /* ---------- Settings ---------- */
 // The person's own plan, also on a day they switched to home moves
 const planLabel = () => (homeToday() ? `${buildPlan(state.profile, { block: blockInfo().block, week: blockInfo().weeks || 0 }).name} (home moves today)` : state.plan.name);
-function openSettings() {
+async function openSettings() {
+  const plan = await pro.get();
   const s = state.settings;
   sheet(`<div class="sheet-head"><h2>Settings</h2><button class="btn small" data-close>Close</button></div>
     <form class="form" id="setf">
@@ -4092,6 +4108,7 @@ function openSettings() {
     <h2>Rest between sets</h2><p class="kv">A countdown starts when you finish a set, and beeps when it's time to go again. Suggested gives big moves a little longer.</p>
     ${pickField({ name: 'rest', label: 'Rest between sets', val: s.rest ?? 'auto', opts: REST, own: '', attrs: 'id="set-rest"' })}
     ${account.enabled() ? `<h2>Sign-in</h2><p class="kv" id="accst">…</p><div class="row" id="accbtns"></div>` : ''}
+    ${pro.rowHtml(plan)}
     <h2>Your data</h2>
     <p class="kv">Your logs and videos are stored on this phone. ${sync.enabled() ? 'Only what you chose above is backed up. Videos never leave the phone.' : 'Nothing is uploaded.'} You can also save a copy as a file.</p>
     <div class="row"><button class="btn" id="exp">Back up logs</button><label class="btn">Restore<input type="file" id="imp" accept="application/json" hidden></label></div>
@@ -4106,12 +4123,12 @@ function openSettings() {
     ${sync.isOwner() ? '<button class="btn wide" id="set-owner">Look after FitBurrow</button>' : ''}
     ${safe.on() ? '<button class="btn wide" id="set-blocked" style="margin-top:10px">People I blocked</button>' : ''}
     <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
-  $('#set-blocked')?.addEventListener('click', blockedSheet);
+  $('#set-blocked')?.addEventListener('click', blockedSheet); $('#set-pro')?.addEventListener('click', () => pro.open(proUi));
   $('#set-owner')?.addEventListener('click', async () => (await import('./owner.js')).ownerSheet({ sheet, esc, toast }));
   $('#delme').addEventListener('click', deleteEverything); drawPushSettings();
   $('#sheet-body').querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.unit === unit()) return;
-    const at = $('#sheet-body').scrollTop; await setUnitTo(b.dataset.unit); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
+    const at = $('#sheet-body').scrollTop; await setUnitTo(b.dataset.unit); go(state.tab); await openSettings(); $('#sheet-body').scrollTop = at;
   }));
   $('#sheet-body').querySelectorAll('[data-setfar]').forEach((b) => b.addEventListener('click', async () => {
     await setFarTo(b.dataset.setfar); $('#sheet-body').querySelectorAll('[data-setfar]').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
@@ -4119,7 +4136,7 @@ function openSettings() {
   }));
   $('#sheet-body').querySelectorAll('[data-settall]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.settall === tallUnit()) return;
-    const at = $('#sheet-body').scrollTop; await setTallTo(b.dataset.settall); go(state.tab); openSettings(); $('#sheet-body').scrollTop = at;
+    const at = $('#sheet-body').scrollTop; await setTallTo(b.dataset.settall); go(state.tab); await openSettings(); $('#sheet-body').scrollTop = at;
   }));
   $('#set-rest').addEventListener('change', async (e) => { state.settings = { ...state.settings, rest: e.target.value }; await db.put('kv', state.settings, 'settings'); if (e.target.value === 'off') rest.stop(); });
   $('#set-worn').addEventListener('change', async (e) => { state.settings = { ...state.settings, wornAsk: e.target.checked }; await db.put('kv', state.settings, 'settings'); if (state.tab === 'today') renderToday(); });
@@ -4201,7 +4218,8 @@ function closeSheet(silent) {
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-privacy]'); if (a) { e.preventDefault(); openPrivacy(); } });
-function openPrivacy() {
+async function openPrivacy() {
+  const plan = await pro.get();
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private database run by the person who shared this app with you. They can see that data. Other people who use the app can't. The database is in Sydney, on a hosting service called Supabase, and a copy is put in a private Google Sheet of the same person every night. If your network blocks Supabase, the app reaches it through another service, Netlify. You can turn backup off any time in Settings.</p>
@@ -4210,12 +4228,14 @@ function openPrivacy() {
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
     <h3>Recovery near me</h3><p>FitBurrow doesn't ask for your location or record what you tap. Each button opens a search in Google Maps, which may use your location to find places close to you. Google's own privacy rules apply there.</p>
+    ${plan ? `<h3>Free and Pro</h3><p>If you go Pro, you pay on a page of Stripe, a payment company. Stripe sees your card, email and country; FitBurrow doesn't. We keep only whether you have Pro, until when, and Stripe's number for your payments. Stripe knows you by a made-up reference, not by your groups or anything you log. Stripe has to keep payment records by law, also after you delete your data here.</p>` : ''}
     <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the database and this phone straight away. The safety copies we make every night are kept for up to 14 nights, so your data is gone from those after that. Google may keep older versions of the Sheet for longer.</p>
     <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Calorie figures are rough estimates. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {
+  const plan = await pro.get();
   sheet(`<div class="sheet-head"><h2>Delete my data</h2><button class="btn small" data-close>Cancel</button></div>
-    <p>This removes you from every friends group, deletes your photos, sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them. This can't be undone.</p>
+    <p>This removes you from every friends group, deletes your photos, sign-in and backup, and wipes the app on this phone, including videos. Groups you created are deleted for everyone in them.${plan?.active ? ' Your Pro payments stop too.' : ''} This can't be undone.</p>
     <p class="err" id="del-err"></p><button type="button" class="btn danger wide hold" id="del-go">Press and hold for 3 seconds to delete everything</button>`);
   bindHold($('#del-go'), 3000, async () => {
     const btn = $('#del-go'); btn.disabled = true; btn.textContent = 'Deleting…';

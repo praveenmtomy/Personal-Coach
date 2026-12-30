@@ -5,6 +5,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { makeLogic } from './logic.js';
 import { TIMES, NUMBERS } from './types.js';
+import { payAction, stopPaying } from './pay.js';
 
 class Need extends Error { constructor(what) { super('needs ' + what); } }
 const fmts = {};
@@ -76,14 +77,14 @@ function sheets(seen, opts) {
 }
 
 // Requests about one group only read that group
-const ONE = new Set(['group_board', 'group_join', 'group_leave', 'group_edit', 'group_remove', 'group_cheer', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'chal_mark', 'buddy_ask',
+const ONE = new Set(['group_board', 'group_leave', 'group_edit', 'group_remove', 'group_cheer', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'chal_mark', 'buddy_ask',
   'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off']);
 const learned = {}; // which tables an action turned out to need, so the next request reads them in one go
 let ACTIONS = null;
 
 /* db.load(p) and db.save(p) call the two database functions. opts: { db, secrets, Date?, uuid?, Math? }
    run(logic) does the work and returns the answer. Returns { res, push, report, changed } */
-async function transact(opts, scope, key, run, check) {
+export async function transact(opts, scope, key, run, check) {
   for (let clash = 0; clash < 8; clash++) {
     const seen = { tables: {}, blobs: {}, props: {} };
     let want = { tables: learned[key] || [], blobs: [] };
@@ -136,6 +137,8 @@ export async function handlePost(body, opts) {
   opts = { Date, ...opts };
   if (body && body.type === 'watch' && !body.action) { const w = watchRecord(body, opts.Date.now()); if (w.error) return { ...none, res: { ok: false, error: w.error } }; body = { type: 'health', row: w.row }; }
   if (!ACTIONS) { const s = sheets({ tables: {}, blobs: {}, props: {} }, opts); ACTIONS = makeLogic(s.env).GROUP_ACTIONS; }
+  if (body && typeof body.action === 'string' && /^pro_/.test(body.action)) return { ...none, res: await payAction(body, opts, transact) };
+  if (body?.action === 'delete_me') { const err = await stopPaying(String(body.person_id || ''), opts, transact); if (err) return { ...none, res: { ok: false, error: err } }; }
   if (body && typeof body.action === 'string' && ACTIONS.includes(body.action)) {
     const me = String(body.person_id || ''), group = body.group ? String(body.group).trim().toLowerCase() : null, one = ONE.has(body.action) && group;
     const out = await transact(opts, { mode: one ? 'group' : 'mine', me, group, all: body.action === 'delete_me' }, body.action, (l) => l.groupAction(body));

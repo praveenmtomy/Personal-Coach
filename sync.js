@@ -122,7 +122,7 @@ async function gcall(action, extra = {}) {
   if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
   const r = await ask('', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
   const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'Something went wrong');
+  if (!j.ok) throw Object.assign(new Error(j.error || 'Something went wrong'), { more: j });
   return j;
 }
 export const groupCreate = (name, display_name, avatar) => gcall('group_create', { name, display_name, avatar });
@@ -201,7 +201,12 @@ export const photoGet = (photo, group) => gcall('photo_get', { photo, group });
 export const photoReact = (photo, group, emoji) => gcall('photo_react', { photo, group, emoji });
 export const photoComment = (photo, group, text) => gcall('photo_comment', { photo, group, text });
 export const photoDelete = (photo) => gcall('photo_delete', { photo });
-export const groupMine = () => gcall('group_mine');
+// Free or Pro comes along with my groups, and is forgotten again when the server doesn't mention it
+const keepPro = async (p) => { await db.put('kv', p || null, 'pro'); return p || null; };
+export async function groupMine() { const j = await gcall('group_mine'); await keepPro(j.pro); return j; }
+export const proStatus = async (fresh) => keepPro((await gcall('pro_status', { fresh: !!fresh })).pro);
+export const proStart = (plan, pin_hash) => gcall('pro_start', { plan, pin_hash });
+export const proManage = (pin_hash) => gcall('pro_manage', { pin_hash });
 // Report and block. Hidden until the Sheet script knows them
 const knowsSafety = (j) => { try { localStorage.setItem('safety', j.safety ? '1' : ''); } catch { /* none */ } };
 export const reportSend = (group, kind, item, reason, block) => gcall('report_send', { group, kind, item, reason, block });

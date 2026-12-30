@@ -783,3 +783,6 @@ button.ch-q{min-height:44px;cursor:pointer}.ch-q b{display:block;font-size:.8125
 #sheet.typing #sheet-body{display:flex;flex-direction:column;padding-bottom:12px}#sheet.typing #sheet-body>*{flex:none}
 #sheet.typing #ch-list{flex:1 1 auto;min-height:80px;max-height:none}
 #sheet.typing .qreply,#sheet.typing #chf~.kv{display:none}#sheet.typing .ch-pv{max-height:120px;overflow:hidden}
+/* Free and Pro */
+.pro-t{margin:0 0 12px}.pro-t th:not(:first-child),.pro-t td:not(:first-child){text-align:center;width:30%}.pro-t td:last-child,.pro-t th:last-child{background:color-mix(in srgb,var(--teal) 12%,transparent);font-weight:600}
+.pro-p{margin:0 0 10px;text-align:center}.pro-p b{font-size:1.75rem}.pro-p small{display:block;color:var(--mute)}.linkish.pro-in{display:inline;width:auto;margin:0;padding:0}
