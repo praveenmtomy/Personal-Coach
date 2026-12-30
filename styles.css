@@ -675,7 +675,7 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .bd-b .on{border:0;background:light-dark(#5a412f,#140d08)}.bd-how{margin:14px 0}.bd-how summary{font-weight:800;min-height:44px;display:flex;align-items:center;color:var(--teal-ink)}
 @media (prefers-reduced-motion:reduce){.bd-a.walk{animation:none}}
 
-/* ---------- together today: the next plan and the question of the day on one card ---------- */
+/* ---------- together today: the next plan on a card ---------- */
 .tg{background:var(--card);border:1.5px solid var(--teal);border-radius:22px;padding:14px 16px;margin:0 0 14px}
 .tg h3{font-size:1.25rem;margin:0;overflow-wrap:anywhere}
 .tg-k{font-size:.875rem;color:var(--mute);font-weight:700;margin:2px 0 0}
@@ -684,11 +684,7 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .tg-2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.tg-2 .btn{margin:0;padding:10px 8px}
 .tg-y{background:color-mix(in srgb,var(--teal) 16%,var(--card));border-radius:14px;padding:11px;margin:10px 0 0;text-align:center;font-weight:800;color:var(--teal-ink)}
 .tg .linkish{display:block;width:100%;min-height:44px;text-align:center}
-.tg-m{display:block;width:100%;min-height:44px;margin:6px 0 0;border:0;background:none;color:var(--teal-ink);font-weight:800}
-.tg-q{border-top:1.5px solid var(--line);margin-top:8px;padding-top:12px}.tg-n{margin-top:10px}
-.tg-a{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:48px;margin:10px 0 0;padding:7px 12px;border:1.5px solid var(--line);border-radius:14px;background:none;text-align:left;font-weight:800}
-.tg-a.on{border-color:var(--teal);background:color-mix(in srgb,var(--teal) 12%,var(--card))}
-.tg-w{display:flex;align-items:center;flex:none;gap:4px}.tg-w .av{width:30px;height:30px}
+.tg-m{display:block;width:100%;min-height:44px;margin:6px 0 0;border:0;background:none;color:var(--teal-ink);font-weight:800}.tg-m:first-child{margin:-8px 0}
 .tg-t{display:flex;align-items:center;gap:12px}.tg-t .btn{flex:none;width:60px;margin:0;font-size:1.4rem}
 .tg-t input{flex:1;min-height:52px;text-align:center;font-size:1.4rem;font-weight:800;border:1.5px solid var(--line);border-radius:14px;background:var(--card);-webkit-appearance:none;appearance:none}
 .tg-t input::-webkit-date-and-time-value{text-align:center}
