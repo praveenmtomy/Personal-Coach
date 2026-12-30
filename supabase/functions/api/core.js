@@ -76,7 +76,7 @@ function sheets(seen, opts) {
 }
 
 // Requests about one group only read that group
-const ONE = new Set(['group_board', 'group_join', 'group_leave', 'group_edit', 'group_remove', 'group_cheer', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'chal_mark', 'buddy_ask',
+const ONE = new Set(['group_board', 'group_join', 'group_leave', 'group_edit', 'group_remove', 'group_cheer', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'chal_mark', 'buddy_ask',
   'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off']);
 const learned = {}; // which tables an action turned out to need, so the next request reads them in one go
 let ACTIONS = null;

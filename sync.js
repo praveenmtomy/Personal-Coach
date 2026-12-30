@@ -207,7 +207,10 @@ export const blockOn = (group, kind, item) => gcall('block_on', { group, kind, i
 export const blockOff = (id) => gcall('block_off', { id });
 export const blockList = () => gcall('block_list');
 // Group chat: text and photos, seen only by that group
-export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.live) topics[group] = j.live; knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
-export const chatSend = (group, text, media = '') => gcall('chat_send', { group, text, media });
+export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.live) topics[group] = j.live; knowsSafety(j); try { localStorage.setItem('replies', j.replies ? '1' : ''); if (j.media_days) localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
+// reply = the key of the message this one answers, photo = the same photo in What's new
+export const chatSend = (group, text, media = '', { reply, photo } = {}) => gcall('chat_send', { group, text, media, ...(reply ? { reply } : {}), ...(photo ? { photo } : {}) });
+export const chatReact = (group, key, emoji, on) => gcall('chat_react', { group, key, emoji, on });
+export const canReply = () => { try { return localStorage.getItem('replies') === '1'; } catch { return false; } }; // the server knows replies, and emojis on messages
 export const chatPhoto = (group, key) => gcall('chat_photo', { group, key });
 export const chatDelete = (group, key) => gcall('chat_delete', { group, key });

@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '103';
+export const APP_VERSION = '106';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1701,7 +1701,7 @@ const photoLinks = async () => (await db.get('kv', 'photoChat').catch(() => null
 let toChats = Promise.resolve(); // one photo after another; deleting waits for it
 const photoToChats = (photo, groups, img, text, quiet) => (toChats = toChats.then(async () => {
   const done = {}, missed = []; let why = '';
-  await Promise.all(groups.map((g) => sync.chatSend(g, text, img).then((j) => { done[g] = j.key; }, (er) => { missed.push(g); why = er.message; })));
+  await Promise.all(groups.map((g) => sync.chatSend(g, text, img, { photo }).then((j) => { done[g] = j.key; }, (er) => { missed.push(g); why = er.message; })));
   const all = await photoLinks(); all[photo] = { ...all[photo], ...done };
   await db.put('kv', Object.fromEntries(Object.entries(all).slice(-40)), 'photoChat').catch(() => {}); // photos only live a few days
   if (missed.length) {
@@ -2095,53 +2095,79 @@ $('#big-photo').addEventListener('click', (e) => e.currentTarget.close());
 $('#big-photo').addEventListener('close', (e) => { e.currentTarget.querySelector('.prot').style.backgroundImage = ''; });
 document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.prot')) e.preventDefault(); });
 document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.prot')) e.preventDefault(); });
-async function chatSheet(g, onDone) {
+// reply = the message being answered: { key, name, mine, text, media }
+async function chatSheet(g, onDone, reply = null) {
   const cached = await db.get('kv', 'chat:' + g.id).catch(() => null);
-  let msgs = cached?.messages || [], err = '', media = '', busy = false, cam = null;
+  let msgs = cached?.messages || [], err = '', media = '', busy = false, cam = null, emo = '', emoWait = 0, emoLast = Promise.resolve(); const opened = new Map(); // photos already tapped open stay open
   const seen = () => { chatSeenNow(g.id); return db.put('kv', Date.now(), 'chatSeen:' + g.id).catch(() => {}); };
   const when = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }); };
   const mediaBtn = (m) => m.media === 'expired' ? '<span class="kv">Photo or video expired</span>' : m.media ? `<button class="ch-ph" data-cph="${esc(m.key)}">${m.media === 'video' ? '🎬 Tap to play video' : '📷 Tap to see photo'}</button>` : '';
-  const body = () => msgs.length ? msgs.map((m) => `<div class="ch-m ${m.mine ? 'me' : ''}">${m.mine ? '' : avatarHtml(m.avatar, m.name, 'sm')}<div class="ch-b">${m.mine ? '' : `<b>${esc(m.name)}</b>`}
-      ${m.local ? `<span class="kv">${m.media === 'video' ? '🎬' : '📷'} Sending…</span>` : mediaBtn(m)}${m.text ? `<p>${esc(m.text)}</p>` : ''}
-      <small>${esc(when(m.at))}${m.mine && !m.local ? ` · <button class="linkish" data-cdel="${esc(m.key)}">Delete</button>` : ''}${!m.mine && safe.on() ? ` · <button class="linkish" data-cmore="${esc(m.key)}" aria-label="More about ${esc(m.name)}'s message">More</button>` : ''}</small></div></div>`).join('')
+  const what = (q) => q.text || (q.media === 'video' ? '🎬 Video' : q.media ? '📷 Photo' : ''), icon = (q) => (q.text && q.media ? (q.media === 'video' ? '🎬 ' : '📷 ') : '');
+  const quoteHtml = (q) => q.gone ? '<div class="ch-q gone">This message is no longer here</div>' : `<button type="button" class="ch-q" data-cgo="${esc(q.key)}" aria-label="Go to ${q.mine ? 'your' : `${esc(q.name)}'s`} message"><b>${q.mine ? 'You' : esc(q.name)}</b><span>${icon(q)}${esc(what(q))}</span></button>`;
+  // Emojis under a message: the ones given, or all of them after a tap on Emoji
+  const emoHtml = (m) => {
+    const did = m.did || [], l = REACTS.filter((e) => emo === m.key || m.reacts?.[e]); if (!l.length || !sync.canReply()) return '';
+    return `<div class="reacts ch-rx">${l.map((e) => `<button type="button" class="rx ${did.includes(e) ? 'on' : ''}" data-crx="${e}" data-of="${esc(m.key)}" aria-pressed="${did.includes(e)}">${e}${m.reacts?.[e] ? `<small>${m.reacts[e]}</small>` : ''}</button>`).join('')}</div>`;
+  };
+  const body = () => msgs.length ? msgs.map((m) => `<div class="ch-m ${m.mine ? 'me' : ''}" data-k="${esc(m.key)}">${m.mine ? '' : avatarHtml(m.avatar, m.name, 'sm')}<div class="ch-b">${m.mine ? '' : `<b>${esc(m.name)}</b>`}${m.re ? quoteHtml(m.re) : ''}
+      ${m.local ? `<span class="kv">${m.media === 'video' ? '🎬' : '📷'} Sending…</span>` : mediaBtn(m)}${m.text ? `<p>${esc(m.text)}</p>` : ''}${emoHtml(m)}
+      <small>${esc(when(m.at))}${sync.canReply() && !String(m.key).startsWith('tmp') ? ` · <button class="linkish" data-cre="${esc(m.key)}" aria-label="Reply to ${m.mine ? 'your own' : `${esc(m.name)}'s`} message">Reply</button> · <button class="linkish" data-cem="${esc(m.key)}" aria-expanded="${emo === m.key}" aria-label="Add an emoji to ${m.mine ? 'your own' : `${esc(m.name)}'s`} message">Emoji</button>` : ''}${m.mine && !m.local ? ` · <button class="linkish" data-cdel="${esc(m.key)}">Delete</button>` : ''}${!m.mine && safe.on() ? ` · <button class="linkish" data-cmore="${esc(m.key)}" aria-label="More about ${esc(m.name)}'s message">More</button>` : ''}</small></div></div>`).join('')
     : '<div class="ch-empty"><div class="big-emoji">💬</div><p>No messages yet. Say hi, share a win, or plan a walk together.</p></div>';
   const paint = () => {
     const list = $('#ch-list'); if (!list) return;
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
     list.innerHTML = body(); $('#ch-err').textContent = err;
+    list.querySelectorAll('[data-cph]').forEach((x) => { const el = opened.get(x.dataset.cph); if (el) x.replaceWith(el); });
     if (atEnd) list.scrollTop = list.scrollHeight;
     list.querySelectorAll('[data-cph]').forEach((x) => x.addEventListener('click', async () => {
       x.disabled = true; x.textContent = 'Loading…';
-      try { const j = await sync.chatPhoto(g.id, x.dataset.cph); const el = protMedia(j.media); x.replaceWith(el); el.querySelector('.shield')?.click(); }
+      try { const j = await sync.chatPhoto(g.id, x.dataset.cph); const el = protMedia(j.media); opened.set(x.dataset.cph, el); if (!x.isConnected) { paint(); return; } x.replaceWith(el); el.querySelector('.shield')?.click(); }
       catch (er) { x.textContent = er.message; }
+    }));
+    list.querySelectorAll('[data-cem]').forEach((x) => x.addEventListener('click', () => { emo = emo === x.dataset.cem ? '' : x.dataset.cem; paint(); [...list.children].find((y) => y.dataset.k === emo)?.scrollIntoView({ block: 'nearest' }); }));
+    list.querySelectorAll('[data-crx]').forEach((x) => x.addEventListener('click', () => {
+      const m = msgs.find((y) => y.key === x.dataset.of), e = x.dataset.crx; if (!m) return; const on = !(m.did || []).includes(e);
+      m.did = on ? [...(m.did || []), e] : m.did.filter((y) => y !== e); m.reacts = { ...m.reacts, [e]: Math.max(0, (m.reacts?.[e] || 0) + (on ? 1 : -1)) }; emo = ''; fun.buzz(); paint();
+      emoWait++; emoLast = emoLast.then(() => sync.chatReact(g.id, m.key, e, on)).catch((er) => toast(`Your emoji wasn't sent: ${er.message}`)).then(() => { if (!--emoWait) refresh(); });
+    }));
+    list.querySelectorAll('[data-cre]').forEach((x) => x.addEventListener('click', () => { const m = msgs.find((y) => y.key === x.dataset.cre); if (!m) return; reply = m; paintReply(); $('#chf').t.focus({ preventScroll: true }); }));
+    list.querySelectorAll('[data-cgo]').forEach((x) => x.addEventListener('click', () => {
+      const to = [...list.children].find((y) => y.dataset.k === x.dataset.cgo); if (!to) { toast('That message is further back than this chat shows.'); return; }
+      list.scrollTop += to.getBoundingClientRect().top - list.getBoundingClientRect().top - 40; to.classList.remove('hit'); void to.offsetWidth; to.classList.add('hit');
     }));
     list.querySelectorAll('[data-cmore]').forEach((x) => x.addEventListener('click', () => {
       const m = msgs.find((y) => y.key === x.dataset.cmore), draft = $('#chf').t.value; if (!m) return; stopCam();
-      safetySheet(g, { kind: 'chat', item: m.key, name: m.name, what: m.media === 'video' ? 'video' : m.media === 'photo' ? 'photo' : 'message', text: m.text }, async () => { await chatSheet(g, onDone); $('#chf').t.value = draft; });
+      safetySheet(g, { kind: 'chat', item: m.key, name: m.name, what: m.media === 'video' ? 'video' : m.media === 'photo' ? 'photo' : 'message', text: m.text }, async () => { await chatSheet(g, onDone, reply); $('#chf').t.value = draft; });
     }));
     list.querySelectorAll('[data-cdel]').forEach((x) => x.addEventListener('click', async () => {
       const k = x.dataset.cdel; msgs = msgs.filter((m) => m.key !== k); paint();
       try { await sync.chatDelete(g.id, k); if (Object.values(await photoLinks()).some((l) => l[g.id] === k)) { err = 'Deleted from this chat. To remove it everywhere, open it in What\'s new and tap Delete photo.'; paint(); } } catch (er) { err = er.message; refresh(); }
     }));
   };
+  // "Replying to Naif", above the ready-made answers, until it is sent or closed
+  const paintReply = () => {
+    const box = $('#ch-re'); if (!box) return;
+    box.innerHTML = reply ? `<div class="ch-rb"><div class="ch-q"><b>Replying to ${reply.mine ? 'yourself' : esc(reply.name)}</b><span>${icon(reply)}${esc(what(reply))}</span></div><button type="button" class="btn small" aria-label="Don't reply to this message">✕</button></div>` : '';
+    box.querySelector('button')?.addEventListener('click', () => { reply = null; paintReply(); });
+  };
   let stopLive = null, again = 0; const lt = () => sync.liveTopic(g.id);
   // the cloud version says when to look; looking again a moment later catches two messages right after each other
-  const listen = () => { if (stopLive || !lt() || !$('#ch-list')) return; stopLive = liveCh.watch(lt(), (what) => { if (what !== 'chat') return; refresh(); clearTimeout(again); again = setTimeout(refresh, 700); }); };
+  const listen = () => { if (stopLive || !lt() || !$('#ch-list')) return; stopLive = liveCh.watch(lt(), (what) => { if (what === 'board') { refresh(); return; } if (what !== 'chat') return; refresh(); clearTimeout(again); again = setTimeout(refresh, 700); }); };
   const refresh = async () => {
-    if (!navigator.onLine || !$('#ch-list') || busy) return;
-    try { const n = await sync.chatList(g.id); listen(); if (busy) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
+    if (!navigator.onLine || !$('#ch-list') || busy || emoWait) return;
+    try { const n = await sync.chatList(g.id); listen(); if (busy || emoWait) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
     catch (er) { err = er.message; paint(); }
   };
   const stopCam = () => { cam?.stream?.getTracks().forEach((t) => t.stop()); clearInterval(cam?.tick); cam = null; $('#ch-rec').innerHTML = ''; };
   sheet(`<div class="sheet-head"><h2>💬 ${esc(g.name)}</h2><button class="btn small" data-close>Close</button></div>
     <div class="ch-list" id="ch-list"></div><p class="err" id="ch-err"></p>
     <div id="ch-rec"></div><div id="ch-prev"></div>
-    <div class="qreply">${CHAT_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div id="ch-re"></div><div class="qreply">${CHAT_PICKS.map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <form class="cm-f ch-f" id="chf"><label class="btn small ch-cam" aria-label="Add a photo">📷<input type="file" id="ch-file" accept="image/*" hidden></label>
       <button type="button" class="btn small ch-cam" id="ch-vid" aria-label="Record a 10-second video">🎬</button>
       <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
     <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); clearTimeout(again); stopLive?.(); stopCam(); onDone?.(); });
-  paint(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
+  paint(); paintReply(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
   const prev = () => {
     const p = $('#ch-prev'); p.innerHTML = ''; $('#chf').classList.toggle('has-media', !!media); // Send, not the microphone, even with no words
     if (!media) return;
@@ -2186,11 +2212,11 @@ async function chatSheet(g, onDone) {
   $('#chf').addEventListener('submit', async (e) => {
     e.preventDefault(); if (busy) return; const f = e.target, t = f.t.value.trim(); if (!t && !media) return;
     if (!navigator.onLine) { err = 'You\'re offline. Try again when you have signal.'; paint(); return; }
-    busy = true; const md = media, kind = md.startsWith('data:video') ? 'video' : md ? 'photo' : '';
-    const temp = { key: 'tmp' + Date.now(), mine: true, local: !!md, name: 'You', text: t, media: kind, at: Date.now() };
-    msgs = [...msgs, temp]; f.t.value = ''; media = ''; prev(); paint(); $('#ch-list').scrollTop = 1e9; fun.buzz();
-    try { await sync.chatSend(g.id, t, md); busy = false; await refresh(); }
-    catch (er) { busy = false; msgs = msgs.filter((m) => m !== temp); f.t.value = t; media = md; prev(); err = er.message; paint(); }
+    busy = true; const md = media, re = reply, kind = md.startsWith('data:video') ? 'video' : md ? 'photo' : '';
+    const temp = { key: 'tmp' + Date.now(), mine: true, local: !!md, name: 'You', text: t, media: kind, at: Date.now(), ...(re ? { re } : {}) };
+    msgs = [...msgs, temp]; f.t.value = ''; media = ''; reply = null; prev(); paintReply(); paint(); $('#ch-list').scrollTop = 1e9; fun.buzz();
+    try { await sync.chatSend(g.id, t, md, { reply: re?.key }); busy = false; await refresh(); }
+    catch (er) { busy = false; msgs = msgs.filter((m) => m !== temp); f.t.value = t; media = md; reply = re; prev(); paintReply(); err = er.message; paint(); }
   });
   clearInterval(chatTimer); let quietPolls = 0; chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden && (!liveCh.up(lt()) || ++quietPolls % 8 === 0)) refresh(); }, 8000);
   refresh();
@@ -2243,7 +2269,7 @@ async function blockedSheet() {
   if ($('#sheet').open && $('#sheet-body h2')?.textContent === 'People I blocked') draw();
 }
 const CHAT_PICKS = ['I\'m in 👍', 'Great work! 💪', 'Not this time', 'What time?'], CM_PICKS = ['Great work! 💪', 'Love this ❤️', 'Looking strong 🔥'];
-const REACTS = ['❤️', '🔥', '👏', '💪', '😂'];
+const REACTS = ['❤️', '👍', '👏', '🔥', '💪', '😂'];
 const MEAL_PICKS = ['Looks delicious! 😋', 'Recipe please! 🙏', 'Save me some! 🍽️'];
 async function viewPhoto(key, mine, caption, name, group) {
   sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`, () => renderFriends());
