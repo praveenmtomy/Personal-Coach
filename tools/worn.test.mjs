@@ -8,6 +8,7 @@ import { nextKg } from '../worn.js';
 const wrists = { items: [{ place: 'wrists', kg: 0.454 }] };
 assert.deepEqual(calories({ what: 'session', mins: 45, bodyKg: 80, worn: wrists }), { kcal: 165, extra: [10, 25] });
 assert.deepEqual(calories({ what: 'Walk', mins: 30, bodyKg: 80, worn: { none: true } }), calories({ what: 'Walk', mins: 30, bodyKg: 80 }));
+assert.deepEqual(calories({ what: 'Strength training', effort: 'Hard', mins: 60, bodyKg: 80 }), calories({ what: 'My workout', effort: 'Hard', mins: 60, bodyKg: 80 }));
 assert.equal(calories({ what: 'Other', mins: 30, bodyKg: 80 }), null);
 assert.equal(calories({ what: 'Walk', mins: 30, bodyKg: null }), null);
 

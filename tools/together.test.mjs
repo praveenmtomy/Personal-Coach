@@ -46,7 +46,7 @@ assert.equal(tog.coming(board(maya))[0].id, id, 'soonest first'); for (const w o
 // 4. calling off: only the planner; the chat says so; the replies go too
 no('plan_off', maya, { group: g, plan: id }, /Only the person who made/); call('plan_off', jon, { group: g, plan: id, text: 'It is off' }); assert.equal(tabs.chat.rows.at(-1)[3], 'It is off'); assert(!tabs.plan_replies.rows.some((r) => r[1] === id)); assert(call('plan_reply', sam, { group: g, plan: id, yes: true }).gone);
 for (let i = 0; i < 9; i++) add(sam, { at: at(30 + i) }); no('plan_add', sam, { group: g, what: 'run', at: at(50) }, /already has 10/);
-// 5. question of the day: one answer each, can be changed, a wrong date falls back to today
+// 5. question of the day (gone from the app since v101, kept here for phones on older versions): one answer each, can be changed, a wrong date falls back to today
 const ans = (who, pick, o = {}) => call('daily_answer', who, { group: g, q: 'walk', pick, today: day(), ...o });
 ans(maya, 'a'); ans(maya, 'b'); ans(priya, 'a', { today: day(1) }); ans(jon, 'a', { today: '1999-01-01' }); assert.deepEqual(board(sam).daily, [{ who: 'p1', day: day(), q: 'walk', pick: 'b' }, { who: 'p2', day: day(1), q: 'walk', pick: 'a' }, { who: 'p3', day: day(), q: 'walk', pick: 'a' }]);
 no('daily_answer', maya, { group: g, q: 'walk', pick: 'c' }, /Pick one/); no('daily_answer', maya, { group: g, q: '=x', pick: 'a' }, /Pick one/); assert.equal(call('group_board', zed, { group: zg }).daily.length, 0);
@@ -56,9 +56,7 @@ later(26 / 24 + 0.01); assert.equal(board(maya).plans.length, 9); later(4); ctx.
 id = add(priya); ans(priya, 'a'); call('group_leave', priya, { group: g }); assert.equal(board(maya).plans.length, 0); assert.equal(board(maya).daily.length, 0);
 for (const t of ['plans', 'plan_replies', 'daily']) { post({ type: t, row: { id: 'x', group_id: g } }); assert(!tabs[t].rows.some((r) => r[0] === 'x')); }
 add(jon); ans(jon, 'a'); call('delete_me', jon); add(maya); call('delete_me', maya); for (const t of ['plans', 'plan_replies', 'daily']) assert(!tabs[t].rows.slice(1).some((r) => r.includes(jon) || r.includes(g)), t);
-// 8. the phone: a new question every day, times for people elsewhere, an old script shows nothing
-const ids = Array.from({ length: 42 }, (_, i) => tog.question(new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10)).id); assert.equal(new Set(ids).size, 42);
-for (let i = 0; i < 42; i++) { const q = tog.question(new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10)); assert(q.text && q.a && q.b && /^[a-z]{1,12}$/.test(q.id)); }
+// 8. the phone: times for people elsewhere, an old script shows nothing
 const here = -new Date(clock).getTimezoneOffset(), e = { what: 'walk', place: 'mine', at: clock, by: 'Priya Rao', off: here }; assert.doesNotMatch(tog.when(e, clock), /your time/); assert.match(tog.when({ ...e, off: here + 600 }, clock), /^Today, .* your time \(.* for Priya\)/); assert.equal(tog.title(e, e.by), "Walk at Priya's place");
-assert.equal(tog.cardHtml({ people: [] }, 'p1', day(), h), ''); assert.equal(tog.names(['A', 'B', 'C']), 'A, B and C');
+assert.equal(tog.cardHtml({ people: [] }, 'p1', h), ''); assert.match(tog.cardHtml({ people: [], plans: [] }, 'p1', h), /Plan something together/); assert.equal(tog.names(['A', 'B', 'C']), 'A, B and C');
 console.log('together: all checks passed');

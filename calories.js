@@ -12,7 +12,7 @@ const r5 = (n) => Math.round(n / 5) * 5;
 
 // {kcal, extra: [low, high] | null}, or null when there isn't enough to go on
 export function calories({ what, effort, mins, bodyKg, worn }) {
-  const met = what === 'My workout' || what === 'PT session' ? EFFORT[effort] || EFFORT.Moderate : MET[what];
+  const met = ['Strength training', 'My workout', 'PT session'].includes(what) ? EFFORT[effort] || EFFORT.Moderate : MET[what];
   if (!met || !(mins > 0) || !(bodyKg > 0)) return null;
   const hours = mins / 60, whole = met * bodyKg * hours, base = (met - 1) * bodyKg * hours;
   const pct = (i) => Math.min(MAX_EXTRA, (worn?.items || []).reduce((t, w) => t + (EXTRA[w.place]?.[i] || 0) * w.kg * (w.place === 'torso' ? 1 : 2) * 10, 0));
