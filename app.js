@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '109';
+export const APP_VERSION = '110';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1255,7 +1255,9 @@ function drawChart(el, inKg, g1kg, g2) {
 }
 
 /* ---------- History: calendar, notes and extra activities ---------- */
-const ACTIVITIES = ['Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'My workout', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
+// 'My workout' is the older name of a workout picked here, and still what the Log my workout button saves
+const STRENGTH = 'Strength training', isOwnWorkout = (what) => what === STRENGTH || what === 'My workout';
+const ACTIVITIES = [STRENGTH, 'Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null;
 async function renderHistory() {
@@ -1321,7 +1323,7 @@ async function renderDay(d, x) {
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps · ${esc(x.hw.exercise_min)} exercise min${x.hw.workouts > 0 ? ' · workout done' : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(wt(x.b.weight)) : ''}${x.b.waist != null ? ' · waist ' + esc(waist(x.b.waist)) : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
-    <h3 class="h3">Add a walk or sport</h3>
+    <h3 class="h3">Add a workout, walk or sport</h3>
     <p class="kv" style="margin:0 0 8px">Tap what you did.</p><div class="tchips">${ACTIVITIES.map((a) => `<button type="button" class="chip" data-addact="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <details class="notes" ${dayRec.note || wk.note ? 'open' : ''}><summary>Notes</summary>
     <h3 class="h3">This day</h3>${noteField({ val: dayRec.note, groups: NOTE.day, attrs: 'id="dnote"', mic: voice.micBtn(), label: 'Day note' })}
@@ -1331,7 +1333,7 @@ async function renderDay(d, x) {
   const flash = () => { const s = $('#saved'); if (s) { s.textContent = 'Saved'; setTimeout(() => { if (s.isConnected) s.textContent = ''; }, 1500); } };
   $('#dnote').addEventListener('change', async (e) => { dayRec.note = e.target.value; await saveDay(); flash(); });
   $('#wnote').addEventListener('change', async (e) => { wk.note = e.target.value; await db.put('kv', wk, weekNoteKey(d)); sync.week(wk); flash(); });
-  view.querySelectorAll('[data-addact]').forEach((b) => b.addEventListener('click', () => (b.dataset.addact === 'My workout' ? ptSheet(d) : activitySheet(d, null, b.dataset.addact))));
+  view.querySelectorAll('[data-addact]').forEach((b) => b.addEventListener('click', () => (b.dataset.addact === STRENGTH ? ptSheet(d, null, STRENGTH) : activitySheet(d, null, b.dataset.addact))));
   view.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => activitySheet(d, +b.dataset.aedit)));
   view.querySelectorAll('[data-xedit]').forEach((b) => b.addEventListener('click', () => ptSheet(d, +b.dataset.xedit)));
   view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
@@ -1373,10 +1375,10 @@ function wornAsk(root, activity, save, title, after, date = ymd()) {
     done: async (w) => { if (after) setTimeout(() => after(w)); return w.items ? `<div class="note wn-done"><p>✓ ${esc(wornText(w))}</p>${calHtml({ ...activity, bodyKg: await weightOn(date), worn: w })}</div>${after ? '<button class="btn primary wide" id="wn-ok">Done</button>' : ''}` : ''; } });
 }
 // Home asks about the last thing logged today, until it is answered
-const WORN_FOR = ['Walk', 'Run', 'Pilates', 'Yoga', 'Dance', 'My workout', 'Bootcamp or class'];
+const WORN_FOR = ['Walk', 'Run', 'Pilates', 'Yoga', 'Dance', STRENGTH, 'My workout', 'Bootcamp or class'];
 const wornDue = (e) => !!e && !e.worn && WORN_FOR.includes(e.what) && state.settings.wornAsk !== false;
 function askWornFor(root, date, i, e, after) {
-  const name = e.what === 'My workout' ? 'workout' : e.what === 'Bootcamp or class' ? 'class' : e.what.toLowerCase();
+  const name = isOwnWorkout(e.what) ? 'workout' : e.what === 'Bootcamp or class' ? 'class' : e.what.toLowerCase();
   wornAsk(root, e, async (w) => {
     const now = await db.get('kv', dayKey(date)); if (now?.extra?.[i]?.what !== e.what) throw new Error('Changed'); // removed meanwhile
     now.extra[i].worn = w; await db.put('kv', now, dayKey(date));
@@ -1390,7 +1392,7 @@ async function askWornToday() {
 // right after saving the details, in the same sheet, so nobody has to go and look for it. False when there is nothing to ask.
 async function wornNext(date, i, then = () => go(state.tab)) {
   const e = (await db.get('kv', dayKey(date)).catch(() => null))?.extra?.[i]; if (!wornDue(e)) return false;
-  sheet(`<div class="sheet-head"><h2>✓ ${e.what === 'My workout' ? 'Workout' : esc(e.what)} saved</h2><button class="btn small" data-close>Close</button></div><div id="wornq"></div>`, then);
+  sheet(`<div class="sheet-head"><h2>✓ ${isOwnWorkout(e.what) ? 'Workout' : esc(e.what)} saved</h2><button class="btn small" data-close>Close</button></div><div id="wornq"></div>`, then);
   askWornFor($('#wornq'), date, i, e, (w) => { if (!w.items) closeSheet(); });
   $('#wornq').addEventListener('click', (ev) => { if (ev.target.id === 'wn-ok') closeSheet(); });
   return true;
@@ -1532,9 +1534,9 @@ async function heroHtml(mood, goalCard = '') {
   return `${brk ? breakHero(mood) : back ? awayHero(mood) : `<section class="hero">${fun.ring(st.week, st.target)}
     <div><p class="hero-k">This week</p><p class="hero-m">${esc(msg)}</p><p class="hero-s">${st.streak ? `🔥 ${st.streak}-week streak` : 'Hit your goal this week to start a streak'}</p>
     <p class="hero-r">Rest days never break your streak.</p><button class="btn small" id="brk-new">☕ Take a break</button></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
-    <div class="quick"><p class="hero-k">${brk ? 'Moved a little anyway?' : 'Walk, sport or class today?'}</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
+    <div class="quick"><p class="hero-k">${brk ? 'Moved a little anyway?' : 'Workout, walk or sport today?'}</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🏋️', 'My workout', 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🏋️', STRENGTH, 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 // Logs something in one tap, and offers to add details or take it back
 async function tapLog(d, item, icon) {
   const load = async () => (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
@@ -1547,7 +1549,7 @@ async function tapLog(d, item, icon) {
 }
 async function quickLog(i, short) {
   const [e, what, usual] = QUICK[i], mins = short || usual, d = ymd();
-  if (what === 'My workout') return ptSheet();
+  if (what === STRENGTH) return ptSheet(d, null, STRENGTH);
   await tapLog(d, { what, mins, note: '' }, e);
   badgeCheckQuiet(); await renderToday(); await wornDraw;
   $('#worn-home .wn-ask')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2037,7 +2039,7 @@ async function setOwnCoach(on, quiet) {
   if (!quiet) { toast(on ? 'Got it. The app won\'t plan workouts for you.' : 'The app\'s workouts are back.'); if (state.tab === 'today') renderToday(); }
 }
 // Log a workout done without the app's plan (alone or with a trainer), or change a saved one (at = its place in that day's list)
-async function ptSheet(date = ymd(), at = null) {
+async function ptSheet(date = ymd(), at = null, what = 'My workout') {
   const load = async () => (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
   const old = at == null ? null : (await load()).extra?.[at];
   if (at != null && !old) return;
@@ -2057,7 +2059,7 @@ async function ptSheet(date = ymd(), at = null) {
   document.querySelectorAll('[data-pte]').forEach((b) => b.addEventListener('click', () => { effort = b.dataset.pte; document.querySelectorAll('[data-pte]').forEach((x) => x.classList.toggle('on', x === b)); }));
   $('#ptf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, mins = Math.round(num(f.mins.value)) || 0, areas = Object.keys(AREAS).filter((a) => picked.has(a));
-    const item = { ...old, what: old?.what || 'My workout', pt: 1, areas, focus: [focusText(areas), ...PT_KINDS.filter((k) => kinds.has(k))].filter(Boolean).join(', '), mins: mins > 0 && mins < 600 ? mins : 60, effort, note: f.note.value.trim() };
+    const item = { ...old, what: old?.what || what, pt: 1, areas, focus: [focusText(areas), ...PT_KINDS.filter((k) => kinds.has(k))].filter(Boolean).join(', '), mins: mins > 0 && mins < 600 ? mins : 60, effort, note: f.note.value.trim() };
     const rec = await load(); rec.extra = [...(rec.extra || [])];
     if (old) rec.extra[at] = item; else rec.extra.push(item);
     await db.put('kv', rec, dayKey(date)); sync.day(rec);
@@ -3279,7 +3281,7 @@ async function startChallenge(g, challenge, say) {
 const CH_FAR = { Walk: [5, 0.5, 15], Run: [5, 0.5, 25], Bike: [15, 1, 60], Swim: [1, 0.25, 4] }; // usual, step, slider end
 function ownChallenge(g, b, r = { what: 'Walk', by: 'km', amt: 5, per: 4, weeks: 4 }) {
   const n = b.people.length + (Number(b.others?.n) || 0), start = ymd(); r = { ...r };
-  const kinds = [...QUICK.filter((q) => q[1] !== 'My workout').map(([e, w]) => [w, `${e} ${w}`]), [cha.GYM, '🏋️ Workout'], [cha.ANY, '✅ Anything']];
+  const kinds = [...QUICK.filter((q) => q[1] !== STRENGTH).map(([e, w]) => [w, `${e} ${w}`]), [cha.GYM, '🏋️ Workout'], [cha.ANY, '✅ Anything']];
   const usual = () => { const [km] = CH_FAR[r.what]; return cha.farUnit() === 'mi' ? cha.toKm(Math.max(0.5, Math.round(km / 1.6))) : km; };
   const much = () => {
     const opts = [['', 'Any amount'], ...(cha.hasFar(r.what) ? [['km', 'Distance']] : []), ['mins', 'Time']], [, step, hi] = CH_FAR[r.what] || [];
