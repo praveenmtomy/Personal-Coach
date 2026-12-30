@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '106';
+export const APP_VERSION = '107';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2187,7 +2187,7 @@ async function chatSheet(g, onDone, reply = null) {
       m.did = on ? [...(m.did || []), e] : m.did.filter((y) => y !== e); m.reacts = { ...m.reacts, [e]: Math.max(0, (m.reacts?.[e] || 0) + (on ? 1 : -1)) }; emo = ''; fun.buzz(); paint();
       emoWait++; emoLast = emoLast.then(() => sync.chatReact(g.id, m.key, e, on)).catch((er) => toast(`Your emoji wasn't sent: ${er.message}`)).then(() => { if (!--emoWait) refresh(); });
     }));
-    list.querySelectorAll('[data-cre]').forEach((x) => x.addEventListener('click', () => { const m = msgs.find((y) => y.key === x.dataset.cre); if (!m) return; reply = m; paintReply(); $('#chf').t.focus({ preventScroll: true }); }));
+    list.querySelectorAll('[data-cre]').forEach((x) => x.addEventListener('click', () => replyTo(x.dataset.cre)));
     list.querySelectorAll('[data-cgo]').forEach((x) => x.addEventListener('click', () => {
       const to = [...list.children].find((y) => y.dataset.k === x.dataset.cgo); if (!to) { toast('That message is further back than this chat shows.'); return; }
       list.scrollTop += to.getBoundingClientRect().top - list.getBoundingClientRect().top - 40; to.classList.remove('hit'); void to.offsetWidth; to.classList.add('hit');
@@ -2207,12 +2207,36 @@ async function chatSheet(g, onDone, reply = null) {
     box.innerHTML = reply ? `<div class="ch-rb"><div class="ch-q"><b>Replying to ${reply.mine ? 'yourself' : esc(reply.name)}</b><span>${icon(reply)}${esc(what(reply))}</span></div><button type="button" class="btn small" aria-label="Don't reply to this message">✕</button></div>` : '';
     box.querySelector('button')?.addEventListener('click', () => { reply = null; paintReply(); });
   };
+  const replyTo = (key) => { const m = msgs.find((y) => y.key === key); if (!m) return; reply = m; paintReply(); $('#chf').t.focus({ preventScroll: true }); };
+  // Swiping a message to the right answers it, like the Reply link. Up and down still scrolls (touch-action in styles.css),
+  // and the left edge of the screen is left to the phone's own "back"
+  let drag = null;
+  const swipes = (list) => {
+    const EDGE = 24, FAR = 56; let last = 0;
+    const end = (go) => {
+      const d = drag; drag = null; if (!d?.on) return; d.el.classList.remove('drag', 'far'); d.el.style.removeProperty('--x');
+      last = Date.now(); if (go && d.x >= FAR) replyTo(d.key); refresh();
+    };
+    list.addEventListener('touchstart', (e) => {
+      if (drag) return end(false); // a second finger
+      const t = e.touches[0], el = e.target.closest('.ch-m'); if (e.touches.length > 1 || !el || t.clientX < EDGE || !sync.canReply() || el.dataset.k.startsWith('tmp')) return;
+      drag = { el, key: el.dataset.k, x0: t.clientX, y0: t.clientY, x: 0, on: false };
+    }, { passive: true });
+    list.addEventListener('touchmove', (e) => {
+      if (!drag) return; const t = e.touches[0], dx = t.clientX - drag.x0, dy = Math.abs(t.clientY - drag.y0);
+      if (!drag.on) { if (dy > 10 || dx < -10) { drag = null; return; } if (dx < 12 || dx < dy * 1.5) return; drag.on = true; drag.el.classList.add('drag'); }
+      const was = drag.x; drag.x = Math.max(0, Math.min(80, dx - 12)); drag.el.style.setProperty('--x', drag.x + 'px');
+      if ((was >= FAR) !== (drag.x >= FAR)) { drag.el.classList.toggle('far', drag.x >= FAR); if (drag.x >= FAR) fun.buzz(); }
+    }, { passive: true });
+    list.addEventListener('touchend', () => end(true)); list.addEventListener('touchcancel', () => end(false));
+    list.addEventListener('click', (e) => { if (Date.now() - last < 350) { e.stopPropagation(); e.preventDefault(); } }, true); // a swipe that starts on a photo or link doesn't also tap it
+  };
   let stopLive = null, again = 0; const lt = () => sync.liveTopic(g.id);
   // the cloud version says when to look; looking again a moment later catches two messages right after each other
   const listen = () => { if (stopLive || !lt() || !$('#ch-list')) return; stopLive = liveCh.watch(lt(), (what) => { if (what === 'board') { refresh(); return; } if (what !== 'chat') return; refresh(); clearTimeout(again); again = setTimeout(refresh, 700); }); };
   const refresh = async () => {
-    if (!navigator.onLine || !$('#ch-list') || busy || emoWait) return;
-    try { const n = await sync.chatList(g.id); listen(); if (busy || emoWait) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
+    if (!navigator.onLine || !$('#ch-list') || busy || emoWait || drag?.on) return;
+    try { const n = await sync.chatList(g.id); listen(); if (busy || emoWait || drag?.on) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
     catch (er) { err = er.message; paint(); }
   };
   const stopCam = () => { cam?.stream?.getTracks().forEach((t) => t.stop()); clearInterval(cam?.tick); cam = null; $('#ch-rec').innerHTML = ''; };
@@ -2224,7 +2248,7 @@ async function chatSheet(g, onDone, reply = null) {
       <button type="button" class="btn small ch-cam" id="ch-vid" aria-label="Record a 10-second video">🎬</button>
       <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
     <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); clearTimeout(again); stopLive?.(); stopCam(); onDone?.(); });
-  paint(); paintReply(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
+  paint(); paintReply(); const l = $('#ch-list'); swipes(l); l.scrollTop = l.scrollHeight;
   const prev = () => {
     const p = $('#ch-prev'); p.innerHTML = ''; $('#chf').classList.toggle('has-media', !!media); // Send, not the microphone, even with no words
     if (!media) return;
