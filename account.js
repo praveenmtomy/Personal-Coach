@@ -23,6 +23,7 @@ async function call(body) {
 export async function signup(user, pin, personId) {
   const pin_hash = await hashPin(user, pin);
   const j = await call({ action: 'signup', user, pin_hash, person_id: personId, old_hash: (await get())?.pin_hash || '' }); // changing a PIN needs the one before
+  await db.put('kv', personId, 'device'); // the sign-in belongs to this id, so the backups must use it too
   await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
   await backup();
   return j;
@@ -47,7 +48,7 @@ export async function snapshot() {
 }
 const keyFor = (x) => x.kind === 'day' ? 'day:' + x.date : x.kind === 'week' ? 'week:' + x.week : 'checkin:' + x.date;
 async function restore(personId, b) {
-  await db.put('kv', personId, 'device');
+  await db.put('kv', personId, 'device'); try { localStorage.setItem('device', personId); } catch { /* the main one counts */ }
   if (!b) return;
   if (b.profile) await db.put('kv', b.profile, 'profile');
   if (b.settings) await db.put('kv', b.settings, 'settings');

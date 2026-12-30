@@ -1387,7 +1387,7 @@ function watchSteps() {
     <p>An iPhone Shortcut sends your daily steps, exercise minutes and workouts from Apple Health to the app each night. Only those three numbers are sent. Turn it off any time by deleting the automation.</p>
     <p class="kv">Your personal code (the Shortcut needs it):</p>
     <div class="codebox"><code id="wcode">${esc(code)}</code><button class="btn small" id="wcopy">Copy</button></div>
-    <p class="kv">Sheet link:</p>
+    <p class="kv">App link:</p>
     <div class="codebox"><code id="wurl">${esc(url)}</code><button class="btn small" id="ucopy">Copy</button></div>
     <h3 class="h3">If your coach sent you a Shortcut link</h3>
     <ol class="steps-ol"><li>Open the link and tap <b>Add Shortcut</b>.</li><li>When it asks, paste your personal code from above.</li><li>Then set up the nightly automation (last section below).</li></ol>
@@ -1399,7 +1399,7 @@ function watchSteps() {
       <li>Add <b>Find Health Samples</b>: Type <b>Exercise Minutes</b>, Start Date <b>is today</b>. Add <b>Calculate Statistics</b>: <b>Sum</b>. Rename it <b>Exercise</b>.</li>
       <li>Add <b>Find Health Samples</b>: Type <b>Workouts</b>, Start Date <b>is today</b>. Add <b>Count</b>. Rename it <b>Workouts</b>.</li>
       <li>Add <b>Format Date</b>: Current Date, Date Format <b>Custom</b>, <code>yyyy-MM-dd</code>.</li>
-      <li>Add <b>Get Contents of URL</b> with the Sheet link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
+      <li>Add <b>Get Contents of URL</b> with the app link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
       <li>Tap the run button once and allow access to Health. Your numbers show up in Me → History tomorrow, or after you pull to refresh.</li>
     </ol>
     <h3 class="h3">Run it every night</h3>

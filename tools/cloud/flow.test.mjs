@@ -13,7 +13,7 @@ const server = http.createServer(async (q, r) => {
       if (s.ok && ['group_board', 'chat_list'].includes(b.action)) s.live = live(b.group); if (s.ok && b.action === 'chat_unread') s.live = Object.fromEntries(o.seen.tables.group_members.filter((m) => m.person_id === b.person_id && m.active === 'yes').map((m) => [m.group_id, live(m.group_id)]));
       r.end(JSON.stringify(s)); if (o.changed.some((c) => c.t === 'chat')) tell(b.group); return;
     }
-    if (u.pathname === '/config.js') { r.setHeader('content-type', types.js); return r.end(`export const SYNC_URL = location.origin + '/api'; export const LIVE = { url: 'ws://' + location.host + '/live', key: 'k' }; export const BACKUP_URL = location.origin + '/api2';`); }
+    if (u.pathname === '/config.js') { r.setHeader('content-type', types.js); return r.end(`export const SYNC_URL = location.origin + '/api?forceFunctionRegion=x'; export const LIVE = { url: 'ws://' + location.host + '/live', key: 'k' }; export const BACKUP_URL = location.origin + '/api2';`); }
     const f = path.join(root, path.normalize(u.pathname === '/' ? 'index.html' : u.pathname)); r.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream'); r.end(fs.readFileSync(f));
   } catch (e) { r.statusCode = 404; r.end(String(e.message)); }
 }).listen(0); const U = `http://localhost:${server.address().port}/`;
@@ -58,6 +58,13 @@ const phone = await person('x'); const back = await phone.evaluate(async () => {
   await jon.unroute(/\/api(\?|$)/); await jon.reload(); await jon.waitForTimeout(1500); assert.equal(await route(), null, 'did not go back');
   await jon.route(/\/api(\?|$)/, () => {}); const hung = await post('Hanging'); assert(hung > 6000 && hung < 14000, 'hang ' + hung); assert.equal(await have('Hanging'), 1); // an address that never answers
   await jon.unroute(/\/api(\?|$)/); await jon.evaluate(() => localStorage.removeItem('route'));
-  await jon.route(/\/api(\?|$)/, async (r) => { if (r.request().method() === 'POST') await new Promise((d) => setTimeout(d, 8000)); await r.continue(); }); await post('Slow line'); assert.equal(await have('Slow line'), 1, 'sent twice'); assert.equal(await route(), null); // slow, not blocked
+  await jon.route(/\/api(\?|$)/, async (r) => { if (r.request().method() === 'POST') await new Promise((d) => setTimeout(d, 8000)); await r.continue().catch(() => {}); }); await post('Slow line'); assert.equal(await have('Slow line'), 1, 'sent twice'); assert.equal(await route(), null); // slow, not blocked
   await jon.unroute(/\/api(\?|$)/); await jon.route(/\/api2?(\?|$)/, (r) => r.abort()); assert.equal(typeof await post('Nothing works'), 'string'); assert.equal(await route(), null); console.log('second address OK, switching from a dead address took', hung, 'ms'); }
-assert.deepEqual(bad, []); console.log('cloud flow OK: a message reaches the other phone in', times.join(', '), 'ms here; polls in 9 s:', idle); await b.close(); server.close(); await sql.end();
+assert.deepEqual(bad, []); // iPhone storage that doesn't keep the phone's id at first (seen with Nat, 2026-12-30): sign-in, backup and groups still belong to one id
+{ const c = await b.newContext({ serviceWorkers: 'block' }), p = await c.newPage(); p.setDefaultTimeout(6000);
+  await p.addInitScript(() => { if (sessionStorage.getItem('second')) return; const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { if (k === 'device' && !window.storageOk) throw new Error('Connection to Indexed Database server lost'); return put.apply(this, arguments); }; });
+  await p.goto(U); await p.waitForTimeout(2500); const first = await p.evaluate(async () => (await import('./sync.js')).myId());
+  await p.evaluate(async () => { window.storageOk = true; const a = await import('./account.js'), s = await import('./sync.js'); await a.signup('Queen', '482915', s.myId()); });
+  await p.evaluate(() => sessionStorage.setItem('second', '1')); await p.reload(); await p.waitForTimeout(1200);
+  const [id, backed] = await p.evaluate(async () => [(await import('./sync.js')).myId(), await (await import('./account.js')).backup()]); assert.equal(id, first, 'the phone changed its id'); assert.equal(backed, true); await c.close(); }
+console.log('cloud flow OK: a message reaches the other phone in', times.join(', '), 'ms here; polls in 9 s:', idle); await b.close(); server.close(); await sql.end();

@@ -9,8 +9,12 @@ let profile = null, device = null, timer = 0, busy = null;
 export const enabled = () => !!SYNC_URL;
 export async function init(p) {
   profile = p;
-  device = await db.get('kv', 'device').catch(() => null);
-  if (!device) { device = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2)); await db.put('kv', device, 'device').catch(() => {}); }
+  // One id for this phone, for good: the sign-in, backups and groups all hang on it. iPhone storage sometimes fails for a moment, so it is kept in two places,
+  // and what is in the main one always wins
+  const mirror = (v) => { try { if (v) localStorage.setItem('device', v); return localStorage.getItem('device'); } catch { return v || null; } };
+  let kept = null; for (let i = 0; i < 3; i++) { try { kept = await db.get('kv', 'device'); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
+  device = kept || mirror() || crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2);
+  mirror(device); if (!kept) for (let i = 0; i < 3; i++) { try { await db.put('kv', device, 'device'); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
   addEventListener('online', () => flush());
   flush();
 }

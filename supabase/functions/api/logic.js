@@ -165,7 +165,7 @@ function publicStats() {
   return st ? { ok: true, people: st.people, active7: st.active7, groups: st.groups || 0 } : { ok: false };
 }
 function doGet(e) {
-  if (cloudState().on) try { return cloudAnswer(CLOUD_HOME + '?' + ((e && e.queryString) || ''), { muteHttpExceptions: true }); } catch (err) { return out({ ok: false, error: 'Something went wrong. Try again' }); }
+  if (cloudState().on) try { return cloudAnswer(CLOUD_HOME + '?' + NEAR + '&' + ((e && e.queryString) || ''), { muteHttpExceptions: true }); } catch (err) { return out({ ok: false, error: 'Something went wrong. Try again' }); }
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
   if (e && e.parameter && e.parameter.action === 'stats') return out(publicStats());
   if (e && e.parameter && e.parameter.action === 'health' && e.parameter.person) return out(healthFor(e.parameter.person));
@@ -1529,7 +1529,7 @@ function aesGcm(key, nonce, data) {
    Menu Fitkin > Move to the new database copies everything there, checks it, and from then on this script passes every request on, so phones
    that still have the old address keep working. Every night it brings a full copy back into these tabs. Move back to this Sheet undoes the move.
    Script Properties: CLOUD = moved, MOVING = a move is going on (milliseconds), EXPORT = the key for the nightly copy, COPIED = when that last worked. */
-const CLOUD_HOME = 'https://dqengrfthwaatfsvstpy.supabase.co/functions/v1/live';
+const CLOUD_HOME = 'https://dqengrfthwaatfsvstpy.supabase.co/functions/v1/live', NEAR = 'forceFunctionRegion=ap-southeast-2'; // the server runs next to the database
 const MOVE_KEY = ''; // works once. Never put it in the public code
 const CLOUD_WAIT = 35000; // the new server reads its keys again every 30 seconds
 const TIME_COLS = ['updated', 'asked', 'added'], NUM_COLS = ['steps', 'exercise_min', 'at', 'off', 'fails', 'locked_until'];
@@ -1539,7 +1539,7 @@ function cloudState() {
   return { on: p.getProperty('CLOUD') === '1', moving: at > 0 && Date.now() - at < 7 * 60e3 }; // Google stops a script after 6 minutes
 }
 function cloudFetch(path, headers, o) {
-  const r = UrlFetchApp.fetch(CLOUD_HOME + path, { method: 'post', contentType: 'application/json', headers: headers, payload: JSON.stringify(o), muteHttpExceptions: true });
+  const r = UrlFetchApp.fetch(CLOUD_HOME + path + '?' + NEAR, { method: 'post', contentType: 'application/json', headers: headers, payload: JSON.stringify(o), muteHttpExceptions: true });
   let j = null; try { j = JSON.parse(r.getContentText()); } catch (e) { /* not our server's answer */ }
   if (!j || !j.ok) throw new Error((j && j.error) || 'The new database did not answer (' + r.getResponseCode() + ')');
   return j;
@@ -1554,7 +1554,7 @@ function cloudPost(e) {
   const s = cloudState(); if (!s.on && !s.moving) return null;
   const text = e.postData.contents, body = JSON.parse(text), act = body && body.action;
   if (!s.moving) try {
-    const r = UrlFetchApp.fetch(CLOUD_HOME, { method: 'post', contentType: 'text/plain;charset=utf-8', headers: { 'x-export': PropertiesService.getScriptProperties().getProperty('EXPORT') }, payload: text, muteHttpExceptions: true }).getContentText(), j = JSON.parse(r);
+    const r = UrlFetchApp.fetch(CLOUD_HOME + '?' + NEAR, { method: 'post', contentType: 'text/plain;charset=utf-8', headers: { 'x-export': PropertiesService.getScriptProperties().getProperty('EXPORT') }, payload: text, muteHttpExceptions: true }).getContentText(), j = JSON.parse(r);
     if (act ? j.ok !== undefined : j.ok) return ContentService.createTextOutput(r).setMimeType(ContentService.MimeType.JSON);
   } catch (err) { console.error('passing on: ' + err); }
   if (act) return out({ ok: false, error: s.moving ? 'FitBurrow is moving to a faster home. Please try again in a few minutes' : 'Something went wrong. Try again' });
