@@ -298,6 +298,21 @@ const START = [
   { walk: 20, sets: 2, days: 4, moves: { A: [['bw-box-squat', 10], ['incline-push-up', 8], ['glute-bridge', 12], ['bird-dog', 5, true]], B: [['step-up', 8, true], ['incline-push-up', 8], ['glute-bridge', 12], ['dead-bug', 5, true]], C: [['bw-box-squat', 12], ['incline-push-up', 10], ['bird-dog', 6, true], ['side-plank-knees', 15, true, 's']] } },
 ];
 export const START_WEEKS = 8;
+// People who signed up with a goal (profile.wants) get a first week that fits it. Losing weight keeps the moves above with longer walks.
+// Moves are in order of importance: the first two or three to begin with, one more every stage.
+const START_GOAL = {
+  strength: { walk: [5, 8, 10], more: 1, A: [['bw-box-squat', 8], ['incline-push-up', 6], ['glute-bridge', 8], ['side-plank-knees', 15, true, 's']], B: [['step-up', 6, true], ['wall-slide', 8], ['bird-dog', 4, true], ['glute-bridge', 10]], C: [['bw-box-squat', 8], ['incline-push-up', 6], ['dead-bug', 4, true], ['calf-raise', 10]] },
+  fitness: { walk: [10, 15, 20], more: 0, A: [['step-up', 6, true], ['bw-box-squat', 8], ['bird-dog', 4, true], ['calf-raise', 10]], B: [['bw-box-squat', 10], ['incline-push-up', 6], ['step-up', 6, true], ['dead-bug', 4, true]], C: [['step-up', 6, true], ['glute-bridge', 10], ['incline-push-up', 6], ['bird-dog', 4, true]] },
+  move: { walk: [10, 15, 20], more: 0, A: [['cat-cow', 6], ['glute-bridge', 8], ['bw-box-squat', 8], ['wall-slide', 8]], B: [['bird-dog', 4, true], ['wall-slide', 8], ['bw-box-squat', 8], ['calf-raise', 10]], C: [['cat-cow', 6], ['bw-box-squat', 8], ['glute-bridge', 8], ['bird-dog', 4, true]] },
+};
+// The stage of the starter plan for this person: their goals take turns over the days
+function startStage(p, i) {
+  const base = START[i], kinds = p.wants ? goalKinds(p) : []; if (!kinds.length) return base;
+  const plus = kinds.includes('weight') ? 5 : 0, own = kinds.filter((k) => START_GOAL[k]);
+  const grow = ([id, reps, each, unit]) => [id, reps + i * (unit ? 5 : each ? 1 : 2), each, unit];
+  const day = (k, n) => { const g = START_GOAL[kinds[n % kinds.length]]; return g ? g[k].slice(0, 2 + g.more + i).map(grow) : base.moves[k]; };
+  return { ...base, walk: plus || !own.length ? base.walk + plus : Math.max(...own.map((k) => START_GOAL[k].walk[i])), moves: Object.fromEntries(['A', 'B', 'C'].map((k, n) => [k, day(k, n)])) };
+}
 
 // Alternatives for the Swap button: same main muscle, sorted by least equipment, never one that's risky for a sore area
 const GEAR = ['Bodyweight', 'Resistance band', 'Dumbbell or kettlebell', 'Machine'];
@@ -311,7 +326,7 @@ export function swapOptions(id, p = {}) {
     .sort((a, b) => GEAR.indexOf(META[a].equip) - GEAR.indexOf(META[b].equip));
 }
 function startPlan(p, week) {
-  const stage = START[Math.min(2, Math.floor(week / 2) > 1 ? 2 : Math.floor(week / 2))];
+  const stage = startStage(p, Math.min(2, Math.floor(week / 2)));
   const injuries = p.injuries || [];
   const n = Math.min(stage.days, Math.max(2, p.days || 3));
   const keys = ['A', 'B', 'C'].slice(0, Math.min(3, n));
@@ -337,7 +352,7 @@ function startPlan(p, week) {
   return {
     block: 0, beginner: true, week,
     name: `Just starting · week ${week + 1}`,
-    note: `Small wins build the habit. Any movement counts: a walk with a friend, gardening, a swim. Log it in History.${left ? ` Every 2 weeks it grows a little. In ${left} week${left > 1 ? 's' : ''} you'll be ready for a full plan.` : ' You\'re ready for a full plan: tap Settings, then Redo setup and pick "Coming back after a break".'}`,
+    note: `Small wins build the habit. Any movement counts: a walk with a friend, gardening, a swim. Log it in History.${left ? ` Every 2 weeks it grows a little. In ${left} week${left > 1 ? 's' : ''} you'll be ready for a full plan.` : ' You\'re ready for a full plan: tap Change my plan, then How much you exercise, and pick "Coming back after a break".'}`,
     days, schedule,
     restDay: 'Rest, or a short easy walk if you feel like it. Any movement counts.',
     targets: targets(p),
@@ -346,9 +361,9 @@ function startPlan(p, week) {
 
 /* ---------- Goals: people can have several, all shaping one plan ---------- */
 // profile.goals = [{ kind, targetWeight or targetText, date, why, startDate, startWeight, reached }], weight first.
-// Profiles saved before v75 had one goal, in profile.target.
+// Profiles saved before v75 had one goal, in profile.target. profile.wants = the goals tapped at sign-up, before they have a target.
 export const goalsOf = (p) => p?.goals || (p?.target?.kind ? [{ ...p.target, reached: p.goalReached || null }] : []);
-export const goalKinds = (p) => { const g = goalsOf(p); return g.length ? g.map((x) => x.kind) : p?.goal ? [p.goal === 'fat' ? 'weight' : p.goal] : []; };
+export const goalKinds = (p) => { const g = goalsOf(p); return g.length ? g.map((x) => x.kind) : p?.wants ? p.wants : p?.goal ? [p.goal === 'fat' ? 'weight' : p.goal] : []; };
 /* ---------- Experience: how much work a plan starts with ---------- */
 // profile.exp: 'starting' (own small plan), 'new' and 'returning' (gentle), 'steady' (in between, v89), 'regular' (full).
 // 45 or over, or a sore area, always starts gentle.
