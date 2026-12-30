@@ -1,6 +1,7 @@
 // Sign-in with a name and a 6-digit PIN. The PIN never leaves the phone: only a slow hash of it does.
 // Full backups (no videos) are stored in the Sheet through the Sheet script.
 import { SYNC_URL } from './config.js';
+import { send as ask } from './net.js';
 import * as db from './db.js';
 
 export const enabled = () => !!SYNC_URL;
@@ -14,14 +15,15 @@ export async function hashPin(user, pin) {
 }
 async function call(body) {
   if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
-  const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  const r = await ask('', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Something went wrong');
   return j;
 }
 export async function signup(user, pin, personId) {
   const pin_hash = await hashPin(user, pin);
-  const j = await call({ action: 'signup', user, pin_hash, person_id: personId });
+  const j = await call({ action: 'signup', user, pin_hash, person_id: personId, old_hash: (await get())?.pin_hash || '' }); // changing a PIN needs the one before
+  await db.put('kv', personId, 'device'); // the sign-in belongs to this id, so the backups must use it too
   await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
   await backup();
   return j;
@@ -46,7 +48,7 @@ export async function snapshot() {
 }
 const keyFor = (x) => x.kind === 'day' ? 'day:' + x.date : x.kind === 'week' ? 'week:' + x.week : 'checkin:' + x.date;
 async function restore(personId, b) {
-  await db.put('kv', personId, 'device');
+  await db.put('kv', personId, 'device'); try { localStorage.setItem('device', personId); } catch { /* the main one counts */ }
   if (!b) return;
   if (b.profile) await db.put('kv', b.profile, 'profile');
   if (b.settings) await db.put('kv', b.settings, 'settings');

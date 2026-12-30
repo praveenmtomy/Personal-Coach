@@ -9,7 +9,7 @@ import { yearSummary, areaMonths, fortnights, weighInDue, weightProjection, area
 import { restMap, restingIn, lastDay } from './resting.js';
 import * as sync from './sync.js';
 import * as account from './account.js';
-import * as push from './push.js';
+import * as push from './push.js'; import * as liveCh from './live.js';
 import * as fun from './fun.js';
 import * as br from './breaks.js';
 import * as rest from './rest.js';
@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '99';
+export const APP_VERSION = '100';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1387,7 +1387,7 @@ function watchSteps() {
     <p>An iPhone Shortcut sends your daily steps, exercise minutes and workouts from Apple Health to the app each night. Only those three numbers are sent. Turn it off any time by deleting the automation.</p>
     <p class="kv">Your personal code (the Shortcut needs it):</p>
     <div class="codebox"><code id="wcode">${esc(code)}</code><button class="btn small" id="wcopy">Copy</button></div>
-    <p class="kv">Sheet link:</p>
+    <p class="kv">App link:</p>
     <div class="codebox"><code id="wurl">${esc(url)}</code><button class="btn small" id="ucopy">Copy</button></div>
     <h3 class="h3">If your coach sent you a Shortcut link</h3>
     <ol class="steps-ol"><li>Open the link and tap <b>Add Shortcut</b>.</li><li>When it asks, paste your personal code from above.</li><li>Then set up the nightly automation (last section below).</li></ol>
@@ -1399,7 +1399,7 @@ function watchSteps() {
       <li>Add <b>Find Health Samples</b>: Type <b>Exercise Minutes</b>, Start Date <b>is today</b>. Add <b>Calculate Statistics</b>: <b>Sum</b>. Rename it <b>Exercise</b>.</li>
       <li>Add <b>Find Health Samples</b>: Type <b>Workouts</b>, Start Date <b>is today</b>. Add <b>Count</b>. Rename it <b>Workouts</b>.</li>
       <li>Add <b>Format Date</b>: Current Date, Date Format <b>Custom</b>, <code>yyyy-MM-dd</code>.</li>
-      <li>Add <b>Get Contents of URL</b> with the Sheet link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
+      <li>Add <b>Get Contents of URL</b> with the app link above. Tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Add the field <b>type</b> (Text) = <code>health</code>. Then add the field <b>row</b> (Dictionary) with: <b>person_id</b> = Code, <b>date</b> = Formatted Date, <b>steps</b> = Steps, <b>exercise_min</b> = Exercise, <b>workouts</b> = Workouts.</li>
       <li>Tap the run button once and allow access to Health. Your numbers show up in Me → History tomorrow, or after you pull to refresh.</li>
     </ol>
     <h3 class="h3">Run it every night</h3>
@@ -2116,9 +2116,12 @@ async function chatSheet(g, onDone) {
       try { await sync.chatDelete(g.id, k); if (Object.values(await photoLinks()).some((l) => l[g.id] === k)) { err = 'Deleted from this chat. To remove it everywhere, open it in What\'s new and tap Delete photo.'; paint(); } } catch (er) { err = er.message; refresh(); }
     }));
   };
+  let stopLive = null, again = 0; const lt = () => sync.liveTopic(g.id);
+  // the cloud version says when to look; looking again a moment later catches two messages right after each other
+  const listen = () => { if (stopLive || !lt() || !$('#ch-list')) return; stopLive = liveCh.watch(lt(), (what) => { if (what !== 'chat') return; refresh(); clearTimeout(again); again = setTimeout(refresh, 700); }); };
   const refresh = async () => {
     if (!navigator.onLine || !$('#ch-list') || busy) return;
-    try { const n = await sync.chatList(g.id); if (busy) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
+    try { const n = await sync.chatList(g.id); listen(); if (busy) return; if (JSON.stringify(n) !== JSON.stringify(msgs)) { msgs = n; paint(); } err = ''; seen(); }
     catch (er) { err = er.message; paint(); }
   };
   const stopCam = () => { cam?.stream?.getTracks().forEach((t) => t.stop()); clearInterval(cam?.tick); cam = null; $('#ch-rec').innerHTML = ''; };
@@ -2129,7 +2132,7 @@ async function chatSheet(g, onDone) {
     <form class="cm-f ch-f" id="chf"><label class="btn small ch-cam" aria-label="Add a photo">📷<input type="file" id="ch-file" accept="image/*" hidden></label>
       <button type="button" class="btn small ch-cam" id="ch-vid" aria-label="Record a 10-second video">🎬</button>
       <input name="t" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Message">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
-    <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); stopCam(); onDone?.(); });
+    <p class="kv">Only this group sees this chat, inside the app. Photos and videos are deleted after ${mediaDays()} days and can't be saved from the app. Messages go after 30 days.</p>`, () => { clearInterval(chatTimer); clearTimeout(again); stopLive?.(); stopCam(); onDone?.(); });
   paint(); const l = $('#ch-list'); l.scrollTop = l.scrollHeight;
   const prev = () => {
     const p = $('#ch-prev'); p.innerHTML = ''; $('#chf').classList.toggle('has-media', !!media); // Send, not the microphone, even with no words
@@ -2181,7 +2184,7 @@ async function chatSheet(g, onDone) {
     try { await sync.chatSend(g.id, t, md); busy = false; await refresh(); }
     catch (er) { busy = false; msgs = msgs.filter((m) => m !== temp); f.t.value = t; media = md; prev(); err = er.message; paint(); }
   });
-  clearInterval(chatTimer); chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden) refresh(); }, 8000);
+  clearInterval(chatTimer); let quietPolls = 0; chatTimer = setInterval(() => { if (!$('#ch-list')) { clearInterval(chatTimer); return; } if (!document.hidden && (!liveCh.up(lt()) || ++quietPolls % 8 === 0)) refresh(); }, 8000);
   refresh();
 }
 /* ---------- Report and block. t = what it's about: { kind, item, name, what, text } ----------
@@ -2308,7 +2311,7 @@ async function refreshUnread(force) {
   const gs = (await myGroups()).map((g) => g.id); if (!gs.length) { unread = {}; paintUnread(); push.showUnread(unread); await sync.pushInfo().catch(() => {}); return; }
   unreadBusy = true; unreadAt = Date.now();
   try {
-    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); paintUnread(); push.showUnread(unread); sendMarks();
+    const before = JSON.stringify(unread); unread = await sync.chatUnread(gs); watchBadges(); paintUnread(); push.showUnread(unread); sendMarks();
     if (JSON.stringify(unread) !== before && state.tab === 'today' && !$('#sheet').open) renderToday({ keep: true });
   } catch { /* older script or offline: the Chat button dot still works */ }
   unreadBusy = false;
@@ -2362,6 +2365,13 @@ async function chatNote() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshUnread(true); refreshInbox(); newDay(); } });
 setInterval(() => refreshUnread(), 60000);
+// Cloud version: the badge changes as soon as someone writes
+const badgeLive = {}; let badgeT = 0;
+async function watchBadges() {
+  if (!liveCh.on()) return; const now = new Set();
+  for (const g of await myGroups()) { const t = sync.liveTopic(g.id); if (!t) continue; now.add(t); badgeLive[t] ??= liveCh.watch(t, (what) => { if (what === 'chat') { clearTimeout(badgeT); badgeT = setTimeout(() => refreshUnread(true), 400); } }); }
+  Object.keys(badgeLive).forEach((t) => { if (!now.has(t)) { badgeLive[t](); delete badgeLive[t]; } });
+}
 
 /* ---------- High-fives and nudges from friends, shown on Today ---------- */
 let inboxBusy = false;
@@ -2475,7 +2485,7 @@ const SHARED_NOTE = `<div class="note"><b>What the group sees:</b> the display n
 let frToken = 0;
 async function renderFriends() {
   const token = ++frToken, live = () => token === frToken && state.tab === 'friends';
-  if (!sync.enabled()) { view.innerHTML = '<p class="empty">Groups turn on once your coach connects the group\'s Google Sheet.</p>'; return; }
+  if (!sync.enabled()) { view.innerHTML = '<p class="empty">Groups turn on once your coach connects the group\'s database.</p>'; return; }
   // show what's on the phone straight away; if the server knows different, redraw
   refreshMyGroups().then((changed) => { if (changed && token === frToken && state.tab === 'friends') renderFriends(); });
   const groups = await myGroups(), tags = await groupTags(), pend = state.pendingJoin;
@@ -3778,7 +3788,7 @@ function drawReview(dots) {
       ${goalsOf(p).length ? `<p class="kv">🎯 Your goal${goalsOf(p).length > 1 ? 's' : ''}: <b>${goalsOf(p).map((g) => esc(goalText(g))).join(' · ')}</b> by ${esc(fmtDate(goalsOf(p)[0].date))}${t.steps ? `, with ${t.steps.toLocaleString()} steps a day` : ''}.</p>` : ''}` : ''}
     <form class="form" id="agree">
       <label class="check must" id="ok-row"><input type="checkbox" name="ok"> <span>I understand this is general fitness guidance, not medical advice${doc ? ', and I have my doctor\'s all-clear (or will get it before training)' : ''}. I'll stop any move that causes sharp or spreading pain.</span></label>
-      ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's Google Sheet, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
+      ${sync.enabled() ? `<label class="check"><input type="checkbox" name="share" ${p.consentSync ? 'checked' : ''}> <span>Back up my name, setup answers (including the health answers above), workouts, weigh-ins and notes to my coach's private database, so my coach can follow my progress and I don't lose my data. Optional. You can turn it off any time in Settings. Videos stay on this phone. <a href="#" data-privacy>Privacy details</a></span></label>` : ''}
       <p class="err" id="err" role="alert"></p>
       <div class="row"><button type="button" class="btn" id="back">Back</button><button class="btn primary" style="flex:1">Start my plan</button></div>
     </form>`;
@@ -3828,7 +3838,7 @@ function drawCreateAccount(afterSetup) {
     <form class="form" id="acf">
       <label>Sign-in name<span class="field"><input name="user" value="${esc((state.profile?.name || '').toLowerCase())}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
       <div class="pin2">${pinField('pin1', '6-digit PIN')}${pinField('pin2', 'PIN again')}</div>${pinPad()}
-      <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to the app's private Google Sheet, so I can sign in elsewhere. Videos stay on this phone.</span></label>
+      <label class="check"><input type="checkbox" name="ok"> <span>Back up my plan, workouts, weigh-ins and notes (including my setup answers) to the app's private database, so I can sign in elsewhere. Videos stay on this phone.</span></label>
       <p class="err" id="err" role="alert"></p>
       <div class="row">${afterSetup ? '<button type="button" class="btn" id="skip">Not now</button>' : ''}<button class="btn primary" style="flex:1">Save sign-in</button></div>
     </form>`;
@@ -3885,7 +3895,7 @@ function openSettings() {
     ${state.profile && !noPlan() ? `<h2>Focus areas</h2><p class="kv">${state.profile.focus?.length ? esc(areaNames(Object.keys(AREAS).filter((a) => state.profile.focus.includes(a)))) : 'Whole body, no preference.'}</p><button class="btn wide" id="set-focus">Change my focus areas</button>` : ''}
     <button class="btn wide" id="redo" style="margin-top:10px">${noPlan() ? 'Make my plan' : 'Redo setup questions'}</button>
     ${sync.enabled() && state.profile ? `<h2>Coach backup</h2>
-      <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's Google Sheet</span></label>
+      <label class="check"><input type="checkbox" id="syncon" ${state.profile.consentSync ? 'checked' : ''}> <span>Back up my profile, workouts, weigh-ins and notes to my coach's private database</span></label>
       <p class="kv" id="syncst"></p>
       <button class="btn wide" id="watchset">${WATCH}</button>` : ''}
     <h2>Weights</h2>
@@ -3909,9 +3919,11 @@ function openSettings() {
     ${sync.enabled() ? '<h2>Your picture</h2><button class="btn wide" id="avset">Change picture</button>' : ''}
     <h2>Privacy</h2>
     <div class="row"><button class="btn" data-privacy>Privacy and safety</button><button class="btn danger" id="delme">Delete my data</button></div>
+    ${sync.isOwner() ? '<button class="btn wide" id="set-owner">Look after FitBurrow</button>' : ''}
     ${safe.on() ? '<button class="btn wide" id="set-blocked" style="margin-top:10px">People I blocked</button>' : ''}
     <p class="kv" id="usage"></p><p class="kv">FitBurrow version ${APP_VERSION}</p>`);
   $('#set-blocked')?.addEventListener('click', blockedSheet);
+  $('#set-owner')?.addEventListener('click', async () => (await import('./owner.js')).ownerSheet({ sheet, esc, toast }));
   $('#delme').addEventListener('click', deleteEverything); drawPushSettings();
   $('#sheet-body').querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.unit === unit()) return;
@@ -4020,13 +4032,13 @@ document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-
 function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
-    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private Google Sheet run by the person who shared this app with you. They can see that data. Nobody else can. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app owner's Google Sheet (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private database run by the person who shared this app with you. They can see that data. Other people who use the app can't. The database is in Sydney, on a hosting service called Supabase, and a copy is put in a private Google Sheet of the same person every night. If your network blocks Supabase, the app reaches it through another service, Netlify. You can turn backup off any time in Settings.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app's database (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
     <h3>Recovery near me</h3><p>FitBurrow doesn't ask for your location or record what you tap. Each button opens a search in Google Maps, which may use your location to find places close to you. Google's own privacy rules apply there.</p>
-    <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the Sheet and this phone.</p>
+    <h3>Leaving</h3><p>Leave a group any time in Together → Group settings. To leave the app completely, use Settings → Delete my data. It removes everything about you from the database and this phone straight away. The safety copies we make every night are kept for up to 14 nights, so your data is gone from those after that. Google may keep older versions of the Sheet for longer.</p>
     <h3>Your health</h3><p>FitBurrow gives general fitness guidance, not medical advice. Calorie figures are rough estimates. Check with your doctor before starting, especially if you have a health condition, pain, are pregnant, or haven't exercised in a while. Stop if you feel chest pain, dizziness, or sharp or worsening pain, and get medical help.</p>`);
 }
 async function deleteEverything() {

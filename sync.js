@@ -1,6 +1,7 @@
-// Optional backup to the coach's Google Sheet. Only runs when SYNC_URL is set and the person agreed.
+// Optional backup to the coach's database. Only runs when SYNC_URL is set and the person agreed.
 // Works offline-first: changes wait in a queue on the phone and go out when there's signal.
 import { SYNC_URL } from './config.js';
+import { send as ask } from './net.js';
 import * as db from './db.js';
 import { EXERCISES, needsDoctor, goalKinds } from './plan.js';
 
@@ -8,8 +9,12 @@ let profile = null, device = null, timer = 0, busy = null;
 export const enabled = () => !!SYNC_URL;
 export async function init(p) {
   profile = p;
-  device = await db.get('kv', 'device').catch(() => null);
-  if (!device) { device = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2)); await db.put('kv', device, 'device').catch(() => {}); }
+  // One id for this phone, for good: the sign-in, backups and groups all hang on it. iPhone storage sometimes fails for a moment, so it is kept in two places,
+  // and what is in the main one always wins
+  const mirror = (v) => { try { if (v) localStorage.setItem('device', v); return localStorage.getItem('device'); } catch { return v || null; } };
+  let kept = null; for (let i = 0; i < 3; i++) { try { kept = await db.get('kv', 'device'); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
+  device = kept || mirror() || crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2);
+  mirror(device); if (!kept) for (let i = 0; i < 3; i++) { try { await db.put('kv', device, 'device'); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
   addEventListener('online', () => flush());
   flush();
 }
@@ -37,8 +42,10 @@ async function send() {
   const q = (await db.get('kv', 'syncq').catch(() => null)) || {};
   const keys = Object.keys(q).slice(0, 40); if (!keys.length) return;
   try {
-    // text/plain + no-cors: Google Apps Script accepts it without a CORS preflight
-    await fetch(SYNC_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    // text/plain needs no CORS preflight. Google's script can't be read back (no-cors); the cloud server says whether it kept them, and otherwise they stay in the queue
+    const google = SYNC_URL.startsWith('https://script.google.com/');
+    const r = await ask('', { method: 'POST', ...(google ? { mode: 'no-cors' } : {}), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(keys.map((k) => ({ type: q[k].type, row: q[k].row }))) });
+    if (!google && !(await r.json()).ok) throw new Error('not kept');
     const now = (await db.get('kv', 'syncq').catch(() => null)) || {};
     for (const k of keys) if (now[k]?.at === q[k].at) delete now[k];
     await db.put('kv', now, 'syncq');
@@ -88,7 +95,7 @@ export async function activeDay(date, workout, activity, setActivity = false) {
 }
 export const myId = () => device;
 export async function board() {
-  const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=board', { cache: 'no-store' });
+  const r = await ask('?action=board', { cache: 'no-store' });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'board');
   await db.put('kv', { at: Date.now(), ...j }, 'board'); return j;
 }
@@ -98,11 +105,11 @@ export async function stats() {
   const c = await db.get('kv', 'stats').catch(() => null);
   if (c?.people && Date.now() - c.at < 3600e3) return c;
   if (!enabled() || !navigator.onLine) return c;
-  try { const j = await (await fetch(SYNC_URL + '?action=stats')).json(); if (j.ok) { const v = { at: Date.now(), people: j.people, active7: j.active7, groups: j.groups }; await db.put('kv', v, 'stats'); return v; } } catch { /* offline */ }
+  try { const j = await (await ask('?action=stats')).json(); if (j.ok) { const v = { at: Date.now(), people: j.people, active7: j.active7, groups: j.groups }; await db.put('kv', v, 'stats'); return v; } } catch { /* offline */ }
   return c;
 }
 export async function health() {
-  const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
+  const r = await ask('?action=health&person=' + encodeURIComponent(device), { cache: 'no-store' });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'health');
   await db.put('kv', { at: Date.now(), days: j.days }, 'health'); return j.days;
 }
@@ -111,7 +118,7 @@ export const syncUrl = () => SYNC_URL;
 // Private groups. Each group has a secret invite code; people only ever see the groups they joined.
 async function gcall(action, extra = {}) {
   if (!navigator.onLine) throw new Error('You\'re offline. Connect to the internet and try again');
-  const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
+  const r = await ask('', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, person_id: device, ...extra }) });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Something went wrong');
   return j;
@@ -133,6 +140,12 @@ export async function groupBoard(group) {
 }
 export const inviteLink = (code) => location.origin + location.pathname + '?join=' + encodeURIComponent(code);
 export const groupCheer = (group, member, kind = 'cheer', note = '') => gcall('group_cheer', { group, member, kind, note, today: localDay() });
+// The name of each group's live channel (cloud version only)
+const topics = {};
+let owner = false; // does this person look after FitBurrow? (cloud version only)
+export const isOwner = () => owner;
+export const ownerCall = (action, o) => gcall(action, o);
+export const liveTopic = (g) => topics[g] || '';
 export async function chatUnread(groups) {
   // how many new chat messages (from others) each of my groups has since I last opened its chat
   const seen = {}; for (const g of groups) seen[g] = (await db.get('kv', 'chatSeen:' + g).catch(() => null)) || 0;
@@ -140,6 +153,7 @@ export async function chatUnread(groups) {
   const list = (await db.get('kv', 'settings').catch(() => null))?.breaks, now = list && JSON.stringify(list), send = !!now && now !== (await db.get('kv', 'breaksSent').catch(() => null));
   const j = await gcall('chat_unread', { seen, ...(send ? { breaks: list } : {}) }), out = {};
   if (send && j.breaks_ok) await db.put('kv', now, 'breaksSent');
+  Object.assign(topics, j.live); owner = !!j.admin;
   if (j.chals) await db.put('kv', j.chals, 'chals'); // challenges people built themselves, so this phone knows what to count
   for (const g of groups) { const u = j.groups?.[g]; if (u && u.n && u.last > (seen[g] || 0)) out[g] = u.n; }
   if ((j.push_key || '') !== ((await db.get('kv', 'pushKey').catch(() => null)) || '')) await db.put('kv', j.push_key || '', 'pushKey');
@@ -152,7 +166,7 @@ export const pushOn = (sub, tz, quiet, hello, msgs) => gcall('webpush_on', { sub
 export async function pushInfo() {
   if (!enabled() || !navigator.onLine || (await db.get('kv', 'remindOk').catch(() => null))) return;
   if (Date.now() - ((await db.get('kv', 'remindAt').catch(() => null)) || 0) < 6 * 36e5) return;
-  const j = await (await fetch(SYNC_URL + '?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
+  const j = await (await ask('?action=push', { cache: 'no-store' })).json(); await db.put('kv', Date.now(), 'remindAt');
   if (j.push_key && j.remind) { await db.put('kv', j.push_key, 'pushKey'); await db.put('kv', true, 'remindOk'); }
 }
 export const remindSet = (r) => gcall('remind_set', r);
@@ -194,7 +208,7 @@ export const blockOn = (group, kind, item) => gcall('block_on', { group, kind, i
 export const blockOff = (id) => gcall('block_off', { id });
 export const blockList = () => gcall('block_list');
 // Group chat: text and photos, seen only by that group
-export async function chatList(group) { const j = await gcall('chat_list', { group }); knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
+export async function chatList(group) { const j = await gcall('chat_list', { group }); if (j.live) topics[group] = j.live; knowsSafety(j); if (j.media_days) try { localStorage.setItem('mediaDays', j.media_days); } catch { /* none */ } await db.put('kv', { at: Date.now(), messages: j.messages || [] }, 'chat:' + group); return j.messages || []; }
 export const chatSend = (group, text, media = '') => gcall('chat_send', { group, text, media });
 export const chatPhoto = (group, key) => gcall('chat_photo', { group, key });
 export const chatDelete = (group, key) => gcall('chat_delete', { group, key });

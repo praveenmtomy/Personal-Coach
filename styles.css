@@ -749,3 +749,4 @@ body.upd #view{padding-bottom:calc(var(--safe-b) + 150px)}body.upd #toast{bottom
 .rs-key{margin:2px 0 10px}#sheet-body #rs-quick{margin-top:10px}
 /* v95 sharing a photo: Post stays in sight, whatever the shape of the photo */
 #phf .q-go{z-index:1}#phf .q-go .err:empty{display:none}#sheet-body:has(#phf) .ph-prev{max-height:32vh;object-fit:contain;background:light-dark(#0000000d,#ffffff12)}
+.ow-p{padding:10px 0;border-top:1px solid var(--line,#0002)}.ow-p small{display:block}.ow-text{white-space:pre-wrap;overflow-wrap:anywhere}.ow-media{max-width:100%;max-height:300px;border-radius:12px;margin:8px 0}#ow-rep .btn{margin-top:8px}

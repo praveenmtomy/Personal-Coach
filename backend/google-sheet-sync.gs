@@ -68,9 +68,11 @@ const PHOTO_DAYS = 5;
 const GROUP_ACTIONS = ['report_send', 'block_on', 'block_off', 'block_list', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'chal_mark', 'webpush_on', 'webpush_off', 'remind_set', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
+  const early = cloudPost(e); if (early) return early;
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  if (!lock.tryLock(20000)) { const late = cloudPost(e); if (late) return late; throw new Error('Busy right now. Try again'); }
   try {
+    const moved = cloudPost(e); if (moved) return moved; // the move may have started while this one was waiting
     const body = JSON.parse(e.postData.contents);
     if (body && GROUP_ACTIONS.indexOf(body.action) >= 0) return out(groupAction(body)); // no Users-tab rebuild here: people are waiting on these
     if (body && body.action) return out(account(body));
@@ -90,7 +92,8 @@ function doPost(e) {
    Rebuilt automatically at most every 10 minutes while people use the app, or any time from the
    Fitkin menu → Refresh Users tab. Only people with edit access to this Sheet (you) can see it. */
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Fitkin').addItem('Refresh Users tab', 'buildUsers').addItem('Look at reports', 'lookAtReports').addToUi();
+  SpreadsheetApp.getUi().createMenu('Fitkin').addItem('Refresh Users tab', 'buildUsers').addItem('Look at reports', 'lookAtReports')
+    .addSeparator().addItem('Move to the new database', 'moveToCloud').addItem('Copy from the new database now', 'copyNow').addItem('Move back to this Sheet', 'moveBack').addToUi();
 }
 function usersSoon() {
   try {
@@ -119,7 +122,7 @@ function buildUsers() {
   const nameOf = (u) => { const c = {}; u.names.forEach((n) => { c[n] = (c[n] || 0) + 1; }); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || '(no name yet)'; };
   list.sort((a, b) => (b.last > a.last ? 1 : b.last < a.last ? -1 : 0));
   const rows = list.map((u) => [nameOf(u), u.groups.filter((g, i, a) => a.indexOf(g) === i).join(', '), u.first, u.last,
-    Object.keys(u.wkDays).length, u.wk, u.total, u.signin ? 'yes' : 'no', u.backup ? 'yes' : 'no']);
+    Object.keys(u.wkDays).length, u.wk, u.total, u.signin ? 'yes' : 'no', u.backup ? 'yes' : 'no'].map(clean)); // a name is only ever text, never a formula
   const active7 = list.filter((u) => u.last >= weekAgo).length, wkTotal = list.reduce((t, u) => t + u.wk, 0), new7 = list.filter((u) => u.first >= weekAgo).length;
   // last 14 days: people active each day, and new people each day (for the charts)
   const activeOn = {}; Object.keys(P).forEach((id) => Object.keys(P[id].days).forEach((x) => { activeOn[x] = (activeOn[x] || 0) + 1; }));
@@ -157,6 +160,7 @@ function publicStats() {
   return st ? { ok: true, people: st.people, active7: st.active7, groups: st.groups || 0 } : { ok: false };
 }
 function doGet(e) {
+  if (cloudState().on) try { return cloudAnswer(CLOUD_HOME + '?' + NEAR + '&' + ((e && e.queryString) || ''), { muteHttpExceptions: true }); } catch (err) { return out({ ok: false, error: 'Something went wrong. Try again' }); }
   if (e && e.parameter && e.parameter.action === 'board') return out(board());
   if (e && e.parameter && e.parameter.action === 'stats') return out(publicStats());
   if (e && e.parameter && e.parameter.action === 'health' && e.parameter.person) return out(healthFor(e.parameter.person));
@@ -652,6 +656,7 @@ function groupAction(b) {
 }
 
 function upsert(r) {
+  if (typeof r.type !== 'string') return; // a list with one name in it would get past the checks below
   const cols = TABS[r.type];
   if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
   if (r.type === 'health') {
@@ -727,6 +732,7 @@ function account(b) {
     if (a && String(a.person_id) !== String(b.person_id)) return { ok: false, error: 'That name is taken. Try another' };
     const mine = findAccount(sh, b.person_id, 1);
     if (mine && mine.id !== user) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + mine.id }; sh.deleteRow(mine.row); }
+    if (mine && mine.id === user && mine.pin_hash !== pepper(b.pin_hash)) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + user + '. Use the PIN you chose before' }; }
     const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date()];
     const again = findAccount(sh, user, 0);
     if (again) sh.getRange(again.row, 1, 1, 6).setValues([row]); else sh.appendRow(row);
@@ -739,7 +745,7 @@ function account(b) {
     return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
   }
   if (b.action === 'backup') {
-    const a = findAccount(sh, b.person_id, 1), err = check(sh, a, b.pin_hash);
+    const a = findAccount(sh, b.person_id, 1), right = a && a.locked > Date.now() && a.pin_hash === pepper(b.pin_hash), err = right ? null : check(sh, a, b.pin_hash); // someone guessing at a name must not stop its own phone from backing up
     if (err) return { ok: false, error: err };
     blobPut('backup:' + a.person_id, JSON.stringify(b.data || {}));
     return { ok: true, at: Date.now() };
@@ -830,6 +836,7 @@ function pushSeen(me) {
 }
 // The 30-minute timer (made by authorise)
 function pushMorning() {
+  if (cloudTimer(true)) return;
   morningSummary();
   try { remindTimer(); remindDue(); } catch (e) { console.error('reminders: ' + e); }
   try { missYou(); } catch (e) { console.error('say hi: ' + e); }
@@ -863,7 +870,7 @@ const REMIND_LATE = 60; // minutes after which a missed reminder is no longer se
 function remindTimer() {
   if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'pushReminders')) ScriptApp.newTrigger('pushReminders').timeBased().everyMinutes(5).create();
 }
-function pushReminders() { remindDue(); pushFlush(); }
+function pushReminders() { if (cloudTimer(false)) return; remindDue(); pushFlush(); }
 function remindSet(b, me) {
   const sh = groupSheet('reminders'), old = rowsOf('reminders').filter((r) => String(r.person_id) === me)[0];
   if (b.off) { if (old) sh.deleteRow(old._row); return { ok: true }; }
@@ -941,7 +948,7 @@ function safetyAction(b, g, mine, act, me, members) {
     if (!had || (t.kind === 'person' && String(had.status) !== 'waiting' && String(had.status) !== 'stopped')) {
       if (rows.filter((r) => String(r.from_id) === me && Date.now() - msOf(r.sent) < 864e5).length >= REPORTS_A_DAY) return { ok: false, error: 'That\'s a lot of reports today. You can still block someone' };
       const data = t.media() || ''; blobDel('report:' + id); if (data) blobPut('report:' + id, data);
-      upsertRaw('reports', [id, new Date(), 'waiting', REASONS[b.reason], clean(t.name), clean(plain(g.name)), t.kind, clean(t.text), /^data:video/.test(data) ? 'video' : data ? 'photo' : '', mine.display_name, me, t.who, gid, t.id, new Date()]);
+      upsertRaw('reports', [id, new Date(), 'waiting', REASONS[b.reason], clean(t.name), clean(plain(g.name)), t.kind, clean(t.text), /^data:video/.test(data) ? 'video' : data ? 'photo' : '', clean(mine.display_name), me, t.who, gid, t.id, new Date()]);
       REPORT_NEW = { reason: REASONS[b.reason], kind: t.kind };
     }
   }
@@ -961,6 +968,7 @@ function reportMail() {
   } catch (e) { console.error('report email: ' + e); /* the report itself is already saved */ }
 }
 function lookAtReports() {
+  if (cloudState().on) { SpreadsheetApp.getUi().alert('Reports are in the app now: Settings > Look after FitBurrow.'); return; }
   const ui = SpreadsheetApp.getUi(), l = rowsOf('reports').filter((r) => String(r.status) === 'waiting'), r = l[0];
   if (!r) { ui.alert('No reports are waiting. 🎉'); return; }
   const h = (v) => plain(v).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'), data = r.media ? blobGet('report:' + r.id) || '' : '', ok = /^data:(image\/jpeg|video\/(mp4|webm))[A-Za-z0-9.,;=+\/-]*$/i.test(data);
@@ -1510,4 +1518,160 @@ function aesGcm(key, nonce, data) {
   for (let i = 0; i < out.length; i += 16) { const c = out.slice(i, i + 16); while (c.length < 16) c.push(0); y = times(y ^ toBig(c)); }
   y = times(y ^ BigInt(out.length * 8));
   const e = ctr(1); return out.concat(pad16(y).map((x, i) => x ^ e[i]));
+}
+
+/* ---------- The new database ----------
+   Menu Fitkin > Move to the new database copies everything there, checks it, and from then on this script passes every request on, so phones
+   that still have the old address keep working. Every night it brings a full copy back into these tabs. Move back to this Sheet undoes the move.
+   Script Properties: CLOUD = moved, MOVING = a move is going on (milliseconds), EXPORT = the key for the nightly copy, COPIED = when that last worked. */
+const CLOUD_HOME = 'https://dqengrfthwaatfsvstpy.supabase.co/functions/v1/live', NEAR = 'forceFunctionRegion=ap-southeast-2'; // the server runs next to the database
+const MOVE_KEY = ''; // works once. Never put it in the public code
+const CLOUD_WAIT = 35000; // the new server reads its keys again every 30 seconds
+const TIME_COLS = ['updated', 'asked', 'added'], NUM_COLS = ['steps', 'exercise_min', 'at', 'off', 'fails', 'locked_until'];
+const isNumCol = (t, c) => NUM_COLS.indexOf(c) >= 0 || (t === 'health' && c === 'workouts');
+function cloudState() {
+  const p = PropertiesService.getScriptProperties(), at = Number(p.getProperty('MOVING') || 0);
+  return { on: p.getProperty('CLOUD') === '1', moving: at > 0 && Date.now() - at < 7 * 60e3 }; // Google stops a script after 6 minutes
+}
+function cloudFetch(path, headers, o) {
+  const r = UrlFetchApp.fetch(CLOUD_HOME + path + '?' + NEAR, { method: 'post', contentType: 'application/json', headers: headers, payload: JSON.stringify(o), muteHttpExceptions: true });
+  let j = null; try { j = JSON.parse(r.getContentText()); } catch (e) { /* not our server's answer */ }
+  if (!j || !j.ok) throw new Error((j && j.error) || 'The new database did not answer (' + r.getResponseCode() + ')');
+  return j;
+}
+function cloudAnswer(url, o) {
+  const j = JSON.parse(UrlFetchApp.fetch(url, o).getContentText()); // an error page is not an answer
+  if (j.ok === undefined) throw new Error('no answer');
+  return out(j);
+}
+// Passes a request on. Returns nothing when this Sheet should answer it itself
+function cloudPost(e) {
+  const s = cloudState(); if (!s.on && !s.moving) return null;
+  const text = e.postData.contents, body = JSON.parse(text), act = body && body.action;
+  if (!s.moving) try {
+    const r = UrlFetchApp.fetch(CLOUD_HOME + '?' + NEAR, { method: 'post', contentType: 'text/plain;charset=utf-8', headers: { 'x-export': PropertiesService.getScriptProperties().getProperty('EXPORT') }, payload: text, muteHttpExceptions: true }).getContentText(), j = JSON.parse(r);
+    if (act ? j.ok !== undefined : j.ok) return ContentService.createTextOutput(r).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) { console.error('passing on: ' + err); }
+  if (act) return out({ ok: false, error: s.moving ? 'FitBurrow is moving to a faster home. Please try again in a few minutes' : 'Something went wrong. Try again' });
+  // Phones don't wait to hear whether records arrived, so they are kept here until they can go through
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('held') || ss.insertSheet('held'), list = Array.isArray(body) ? body : [body];
+  list.forEach((r) => sh.appendRow([new Date(), "'" + JSON.stringify(r)]));
+  return out({ ok: true, n: list.length });
+}
+// Sends what was kept, or saves it in this Sheet. Only with the lock, so nothing is taken out twice
+function cloudHeld(toCloud) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('held');
+  while (sh && sh.getLastRow() > 0) {
+    const n = Math.min(40, sh.getLastRow()), l = sh.getRange(1, 1, n, 2).getValues().map((r) => JSON.parse(String(r[1]).replace(/^'/, '')));
+    if (toCloud) cloudFetch('', {}, l); else l.forEach(upsert);
+    if (sh.getMaxRows() < n + 5) sh.insertRowsAfter(sh.getMaxRows(), 100); // Google never lets the last empty row go
+    for (let i = n; i > 0; i--) sh.deleteRow(i); // new ones are added below
+  }
+}
+// The timers. true = the new database looks after reminders and notifications now
+function cloudTimer(long) {
+  const s = cloudState(), p = PropertiesService.getScriptProperties(); if (s.moving) return true;
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(1000)) try { cloudHeld(s.on); } catch (e) { console.error('held: ' + e); } finally { lock.releaseLock(); }
+  if (!s.on) return false;
+  const ago = Date.now() - Number(p.getProperty('COPIED') || 0), hour = Number(Utilities.formatDate(new Date(), 'UTC', 'H'));
+  if (long && ((ago > 20 * 3600e3 && hour >= 19) || ago > 26 * 3600e3)) try { cloudCopy(); buildUsers(); } catch (e) {
+    console.error('nightly copy: ' + e);
+    if (ago > 72 * 3600e3 && Date.now() - Number(p.getProperty('COPY_MAIL') || 0) > 24 * 3600e3) { p.setProperty('COPY_MAIL', String(Date.now())); const own = SpreadsheetApp.getActiveSpreadsheet().getOwner(); if (own) MailApp.sendEmail(own.getEmail(), 'FitBurrow: the nightly copy is not working', 'The copy into your Google Sheet has not worked for 3 days. The app itself is fine. Please tell Claude: ' + e.message); }
+  }
+  return true;
+}
+// Everything in this Sheet, as the new database wants it
+function sheetRows(t, tz) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t); if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getDataRange().getValues(), h = v.shift().map(String), ids = {};
+  return v.map((r) => { const o = {}; TABS[t].forEach((c) => { const i = h.indexOf(c), x = i < 0 ? '' : r[i];
+    o[c] = TIME_COLS.indexOf(c) >= 0 ? (x instanceof Date ? x.toISOString() : x && !isNaN(new Date(x)) ? new Date(x).toISOString() : null) : isNumCol(t, c) ? (x === '' || isNaN(Number(x)) ? null : Number(x))
+      : x instanceof Date ? Utilities.formatDate(x, tz, c === 'sent' || c === 'consent_at' ? "yyyy-MM-dd'T'HH:mm:ssXXX" : 'yyyy-MM-dd') : String(x).replace(/^'/, ''); }); return o; })
+    .filter((o) => o.id && !ids[o.id] && (ids[o.id] = true));
+}
+// New requests don't take the lock any more once MOVING is set, so the queue of those that were already waiting runs out
+function getLock(lock) {
+  for (const end = Date.now() + 110e3; ;) { if (lock.tryLock(10000)) return; if (Date.now() > end) throw new Error('The script stayed busy for almost 2 minutes'); }
+}
+function moveToCloud() {
+  const ui = SpreadsheetApp.getUi(), p = PropertiesService.getScriptProperties(), ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (cloudState().on) { ui.alert('FitBurrow has already moved.'); return; }
+  if (cloudState().moving) { ui.alert('A move is already going on. Please wait 7 minutes.'); return; }
+  if (!MOVE_KEY) { ui.alert('This script has no move key. Please ask Claude for the file with the key.'); return; }
+  const ask = ui.prompt('Move FitBurrow to the new database?', 'It takes a few minutes. Please keep this page open. This Sheet keeps everything it has now.\n\nType your own FitBurrow sign-in name, so that reports and the list of people come to you in the app. You can leave it empty.', ui.ButtonSet.OK_CANCEL);
+  if (ask.getSelectedButton() !== ui.Button.OK) return;
+  const user = ask.getResponseText().trim().toLowerCase(), acc = user ? findAccount(accountSheet(), user, 0) : null;
+  if (user && !acc) { ui.alert('There is no sign-in called "' + user + '". Nothing has changed. Please try again, or leave it empty.'); return; }
+  const start = Date.now(), send = (o) => { if (Date.now() - start > 4.8 * 60e3) throw new Error('It took too long'); return cloudFetch('/import', { 'x-import': MOVE_KEY }, o).counts; };
+  p.setProperty('MOVING', String(start)); // from here records are kept aside
+  const lock = LockService.getScriptLock(); let open = false, error = '';
+  try {
+    getLock(lock); // whoever is in the middle of something finishes first
+    const tz = ss.getSpreadsheetTimeZone(), want = {}, key = p.getProperty('EXPORT') || Utilities.getUuid() + Utilities.getUuid();
+    p.setProperty('EXPORT', key); send({ start: true }); open = true;
+    send(Object.assign({ secrets: { PEPPER: p.getProperty('PEPPER') || '', PUSH_PUBLIC: p.getProperty('PUSH_PUBLIC') || '', PUSH_PRIVATE: p.getProperty('PUSH_PRIVATE') || '', EXPORT: key } }, acc ? { admin: String(acc.person_id) } : {}));
+    const sent = Date.now();
+    Object.keys(TABS).forEach((t) => { const rows = sheetRows(t, tz); want[t] = rows.length; for (let i = 0; i < rows.length; i += 500) send({ table: t, rows: rows.slice(i, i + 500) }); });
+    const b = ss.getSheetByName('blobs'), keys = {}; let part = [], size = 0;
+    if (b && b.getLastRow() > 1) b.getDataRange().getValues().slice(1).filter((r) => r[0] !== '').sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : String(x[0]) > String(y[0]) ? 1 : x[1] - y[1])).forEach((r) => {
+      const text = String(r[2]).replace(/^'/, ''); keys[r[0]] = true; part.push({ key: String(r[0]), text: text }); size += text.length;
+      if (size > 2.5e6) { send({ blobs: part }); part = []; size = 0; }
+    });
+    if (part.length) send({ blobs: part });
+    want.blobs = Object.keys(keys).length;
+    const got = send({}), wrong = Object.keys(want).filter((t) => want[t] !== Number(got[t])); // counted before anything is final
+    if (wrong.length) throw new Error('Not everything arrived: ' + wrong.map((t) => t + ' ' + want[t] + ' / ' + got[t]).join(', '));
+    Utilities.sleep(Math.max(0, CLOUD_WAIT - (Date.now() - sent)));
+    try { send({ finish: true }); } catch (e) { cloudFetch('/export', { 'x-export': key }, { state: true }); if (cloudOpen()) throw e; } // did only the answer get lost?
+    open = false; p.setProperty('CLOUD', '1'); p.setProperty('COPIED', String(Date.now())); p.deleteProperty('MOVING');
+    try { cloudHeld(true); } catch (e) { console.error('held: ' + e); /* the timer tries again */ }
+  } catch (e) {
+    error = e.message; if (open) try { cloudFetch('/import', { 'x-import': MOVE_KEY }, { start: true }); cloudFetch('/import', { 'x-import': MOVE_KEY }, { cancel: true }); } catch (x) { console.error('emptying: ' + x); }
+    p.deleteProperty('MOVING'); try { cloudHeld(false); } catch (x) { console.error('held: ' + x); }
+  } finally { lock.releaseLock(); }
+  ui.alert(error ? 'The move did not work, so nothing has changed. FitBurrow still uses this Sheet.\n\nPlease send this to Claude: ' + error : 'Done. Everything has moved and was counted on both sides. Please tell Claude, so the app itself can switch too.');
+}
+// Is the one-time key still good? Then the last step didn't happen
+function cloudOpen() { try { cloudFetch('/import', { 'x-import': MOVE_KEY }, {}); return true; } catch (e) { if (/Not allowed/.test(e.message)) return false; throw e; } }
+// Brings everything back into these tabs. All of it is fetched and checked before anything here is changed
+function cloudCopy() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), p = PropertiesService.getScriptProperties(), ask = (o) => cloudFetch('/export', { 'x-export': p.getProperty('EXPORT') }, o);
+  const st = ask({ state: true }), tables = {}, blobs = []; let left = st.blobs;
+  st.tables.forEach((x) => { if (!TABS[x.t]) return; const l = tables[x.t] = []; for (let after = 0; ;) { const r = ask({ table: x.t, after: after }); if (!r.rows.length) break; r.rows.forEach((o) => l.push(o)); after = r.last; } });
+  while (left.length) { const r = ask({ blobs: left.slice(0, 200) }); r.blobs.forEach((b) => { if (!b.gone) blobs.push(b); }); left = left.slice(r.blobs.length); }
+  Object.keys(TABS).forEach((t) => { if (!tables[t]) throw new Error('missing: ' + t); });
+  ['accounts', 'people', 'group_members', 'days'].forEach((t) => { const sh = ss.getSheetByName(t), n = sh ? sh.getLastRow() - 1 : 0; if (n >= 6 && tables[t].length < n / 2) throw new Error('Suspicious: ' + t + ' would go from ' + n + ' to ' + tables[t].length + '. The old copy is kept'); });
+  const fill = (sh, rows) => {
+    if (sh.getMaxRows() < rows.length) sh.insertRowsAfter(sh.getMaxRows(), rows.length - sh.getMaxRows());
+    for (let i = 0; i < rows.length; i += 100) sh.getRange(i + 1, 1, Math.min(100, rows.length - i), rows[0].length).setValues(rows.slice(i, i + 100));
+  };
+  Object.keys(TABS).forEach((t) => {
+    const cols = TABS[t], sh = groupSheet(t); sh.clearContents();
+    fill(sh, [cols].concat(tables[t].map((o) => cols.map((c) => { const v = o[c]; return v === null || v === undefined || v === '' ? '' : TIME_COLS.indexOf(c) >= 0 ? new Date(v) : isNumCol(t, c) ? v : "'" + v; }))));
+  });
+  // the photos go into a new tab first, which then takes the old one's place
+  const old = ss.getSheetByName('blobs new'); if (old) ss.deleteSheet(old);
+  const nb = ss.insertSheet('blobs new'), rows = [['key', 'part', 'data', 'updated']], now = new Date();
+  blobs.forEach((b) => { for (let i = 0, n = 0; i < b.text.length || n === 0; i += CHUNK, n++) rows.push([b.key, n, "'" + b.text.slice(i, i + CHUNK), now]); });
+  fill(nb, rows); nb.setFrozenRows(1); const was = ss.getSheetByName('blobs'); if (was) ss.deleteSheet(was); nb.setName('blobs');
+  p.setProperty('COPIED', String(Date.now()));
+}
+function copyNow() {
+  const ui = SpreadsheetApp.getUi(); if (!cloudState().on) { ui.alert('FitBurrow still uses this Sheet, so there is nothing to copy.'); return; }
+  try { cloudCopy(); buildUsers(); ui.alert('Done. This Sheet has everything as it is now.'); } catch (e) { ui.alert('The copy did not work. Please send this to Claude: ' + e.message); }
+}
+function moveBack() {
+  const ui = SpreadsheetApp.getUi(), p = PropertiesService.getScriptProperties(); if (!cloudState().on) { ui.alert('FitBurrow already uses this Sheet.'); return; }
+  if (cloudState().moving) { ui.alert('A move is already going on. Please wait 7 minutes.'); return; }
+  if (ui.alert('Move back to this Sheet?', 'Only do this when Claude has asked you to. It takes a few minutes, and nobody can use the groups meanwhile.', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const stop = (on) => cloudFetch('/export', { 'x-export': p.getProperty('EXPORT') }, { stop: on }), lock = LockService.getScriptLock(); let error = '';
+  p.setProperty('MOVING', String(Date.now()));
+  try {
+    getLock(lock); cloudHeld(true); stop(true); Utilities.sleep(CLOUD_WAIT); // nothing new arrives there any more
+    cloudCopy(); p.deleteProperty('CLOUD'); p.setProperty('PUSH_HELD', '1'); p.deleteProperty('MOVING'); cloudHeld(false);
+  } catch (e) { error = e.message; if (cloudState().on) try { stop(false); } catch (x) { error += ' / ' + x.message; } p.deleteProperty('MOVING'); } finally { lock.releaseLock(); }
+  const last = Number(p.getProperty('COPIED') || 0);
+  if (error && cloudState().on && ui.alert('The new database did not work along', 'You can use the last copy instead, from ' + Utilities.formatDate(new Date(last), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'd MMM HH:mm') + '. Anything newer would be missing. Only choose Yes when Claude has asked you to.\n\n(' + error + ')', ui.ButtonSet.YES_NO) === ui.Button.YES) { p.deleteProperty('CLOUD'); error = ''; }
+  ui.alert(error ? 'Moving back did not work. Please send this to Claude: ' + error : 'Done. FitBurrow uses this Sheet again.');
 }
