@@ -38,7 +38,7 @@ export async function watchSheet({ sheet, esc, android, today, dayName, day0 }) 
     if (!box()) return; const days = (await db.get('kv', 'health').catch(() => null))?.days || [];
     const h = days.filter((d) => d.date >= day0(14) && (d.steps > 0 || d.workouts > 0)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     if (!box()) return;
-    box().innerHTML = `${note ? `<p class="note" role="status">${esc(note)}</p>` : ''}${h ? `${works(h)}<details class="wt-d"><summary>Set-up steps</summary>${steps()}</details>` : steps()}
+    box().innerHTML = `${note ? `<p class="note" role="status">${esc(note)}</p>` : ''}${h ? `${works(h)}<details class="wt-d"><summary class="btn wide">Set it up again</summary>${steps()}</details>` : steps()}
       <p class="kv"><b>What FitBurrow keeps:</b> your steps, and that you finished a workout. Never your heart rate, weight or route. To stop, delete <b>FitBurrow Watch</b> in the Shortcuts app.</p>`;
     document.getElementById('wt-get')?.addEventListener('click', copy); document.getElementById('wt-copy')?.addEventListener('click', copy);
     document.getElementById('wt-test').addEventListener('click', () => { asked = true; });
