@@ -123,8 +123,18 @@ async function adminAction(b, opts) {
 }
 
 const none = { push: [], report: null, changed: [] };
+// What the "FitBurrow Watch" Shortcut sends: { type: 'watch', code, date, and one of workout, steps, minutes }. Flat, so the Shortcut stays simple. Returns a health record, or what is wrong.
+// Numbers come as text in the phone's own style: 9120.7, 9.120,7 or 9 120,7
+export function watchRecord(b, now) {
+  const num = (v) => { let t = String(v ?? '').replace(/[^\d.,]/g, ''); if (/^\d{1,3}([.,])\d{3}(\1\d{3})*$/.test(t) || /^\d{1,3}(,\d{2,3})+,\d{3}$/.test(t)) t = t.replace(/[.,]/g, ''); else { const p = Math.max(t.lastIndexOf('.'), t.lastIndexOf(',')); if (p >= 0) t = t.slice(0, p).replace(/[.,]/g, '') + '.' + t.slice(p + 1); } return Math.round(Number(t) || 0); };
+  const code = String(b.code || '').trim(), date = String(b.date || '').slice(0, 10), t = Date.parse(date + 'T12:00:00Z');
+  if (!/^[\w-]{8,80}$/.test(code)) return { error: 'That code is not right. Copy it again in FitBurrow' };
+  if (!/^\d{4}-\d\d-\d\d$/.test(date) || !(Math.abs(t - now) < 2.2 * 864e5)) return { error: 'The date is not right' };
+  return { row: { person_id: code, date, steps: Math.min(num(b.steps), 200000), exercise_min: Math.min(num(b.minutes), 1440), workouts: num(b.workout) > 0 ? 1 : 0 } };
+}
 export async function handlePost(body, opts) {
   opts = { Date, ...opts };
+  if (body && body.type === 'watch' && !body.action) { const w = watchRecord(body, opts.Date.now()); if (w.error) return { ...none, res: { ok: false, error: w.error } }; body = { type: 'health', row: w.row }; }
   if (!ACTIONS) { const s = sheets({ tables: {}, blobs: {}, props: {} }, opts); ACTIONS = makeLogic(s.env).GROUP_ACTIONS; }
   if (body && typeof body.action === 'string' && ACTIONS.includes(body.action)) {
     const me = String(body.person_id || ''), group = body.group ? String(body.group).trim().toLowerCase() : null, one = ONE.has(body.action) && group;

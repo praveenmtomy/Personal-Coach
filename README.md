@@ -27,3 +27,6 @@ Workout reminders: `remind.js` in the app, "Workout reminders" in the Google scr
 1. Create a Google Sheet, open Extensions → Apps Script, paste `backend/google-sheet-sync.gs`, save.
 2. Deploy → New deployment → type Web app, Execute as Me, Who has access Anyone. Copy the URL.
 3. Put the URL in `config.js` as `SYNC_URL` and release. Each person must tick the backup box (Settings, or when saving a sign-in) before anything is sent; videos never leave the phone.
+
+## Apple Watch
+`watch.js` is the set-up screen, `tools/watch/make.py` makes the iPhone Shortcut "FitBurrow Watch" (it has to be signed on a Mac). The Shortcut sends `{ type: 'watch', code, date, workout | steps | minutes }`, which `supabase/functions/api/core.js` turns into the day's `health` record. A day's numbers only ever grow. While `WATCH_LINK` in `config.js` is empty, only the owner sees the new set-up. Test: `node tools/watch.test.mjs`.

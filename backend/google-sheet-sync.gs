@@ -203,9 +203,11 @@ function groupBoard(group, members, me, today) {
     const date = ymd(d.date); add(pid, date);
     if (String(d.workout) === 'yes') { if (!workouts[pid]) workouts[pid] = {}; workouts[pid][date] = true; }
   });
+  const watched = [];
   rowsOf('health').forEach((h) => {
     const pid = String(h.person_id); if (!ids[pid]) return;
     const date = ymd(h.date);
+    if (Number(h.workouts) > 0) { watched.push({ pid, date, at: h.updated }); if (!workouts[pid]) workouts[pid] = {}; workouts[pid][date] = true; }
     if (Number(h.exercise_min) >= 30 || Number(h.workouts) > 0) add(pid, date);
     if (monday(new Date(date + 'T12:00:00')) === thisWeek) { if (!steps[pid]) steps[pid] = []; steps[pid].push(Number(h.steps) || 0); }
     if (ch && date >= ch.start && date <= ch.end) chSteps[pid] = (chSteps[pid] || 0) + (Number(h.steps) || 0);
@@ -253,6 +255,11 @@ function groupBoard(group, members, me, today) {
     const pid = String(d.person_id), date = ymd(d.date); if (!short[pid] || daysAgo(date) > 6) return;
     const what = [String(d.workout) === 'yes' ? 'did a workout' : '', d.activity ? 'logged ' + String(d.activity).slice(0, 60) : ''].filter(Boolean).join(' and ');
     if (what) feed.push({ date, at: d.updated instanceof Date ? d.updated.getTime() : 0, who: short[pid].id, name: short[pid].name, text: what, kind: 'act' });
+  });
+  // a workout from someone's Watch, unless they logged something that day themselves
+  watched.forEach((w) => {
+    if (!short[w.pid] || daysAgo(w.date) > 6 || feed.some((f) => f.kind === 'act' && f.who === short[w.pid].id && f.date === w.date)) return;
+    feed.push({ date: w.date, at: w.at instanceof Date ? w.at.getTime() : 0, who: short[w.pid].id, name: short[w.pid].name, text: 'did a workout', kind: 'act', watch: true });
   });
   // nudges stay between the two people; high-fives show to the group
   cheers.forEach((c) => { if (c.kind === 'nudge' && c.from !== String(me) && c.to !== String(me)) return; if (daysAgo(c.date) <= 6) feed.push({ date: c.date, at: c.at, who: short[c.from].id, name: short[c.from].name, text: (c.kind === 'nudge' ? 'nudged ' : 'high-fived ') + short[c.to].name, note: c.note, key: c.key, kind: c.kind, toMe: c.to === String(me) }); });
@@ -695,9 +702,13 @@ function upsert(r) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sh = ss.getSheetByName(r.type) || ss.insertSheet(r.type);
   if (sh.getLastRow() === 0) { sh.appendRow(cols); sh.setFrozenRows(1); sh.getRange(1, 1, 1, cols.length).setFontWeight('bold'); }
-  const row = cols.map((c) => (c === 'updated' ? new Date() : clean(r.row[c])));
   const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((x) => String(x[0])) : [];
   const i = ids.indexOf(String(r.row.id));
+  if (r.type === 'health' && i >= 0) { // a day only grows: a locked iPhone reads nothing, and that must not wipe what came before
+    const had = sh.getRange(i + 2, 1, 1, cols.length).getValues()[0];
+    ['steps', 'exercise_min', 'workouts'].forEach((k) => { r.row[k] = Math.max(r.row[k], Number(had[cols.indexOf(k)]) || 0); });
+  }
+  const row = cols.map((c) => (c === 'updated' ? new Date() : clean(r.row[c])));
   if (i >= 0) sh.getRange(i + 2, 1, 1, cols.length).setValues([row]);
   else sh.appendRow(row);
 }
@@ -718,7 +729,7 @@ function healthFor(person) {
   const cutoff = Utilities.formatDate(new Date(Date.now() - 90 * 864e5), tz, 'yyyy-MM-dd');
   const days = v.map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]])))
     .filter((r) => String(r.person_id) === String(person))
-    .map((r) => ({ date: r.date instanceof Date ? Utilities.formatDate(r.date, tz, 'yyyy-MM-dd') : String(r.date), steps: r.steps, exercise_min: r.exercise_min, workouts: r.workouts }))
+    .map((r) => ({ date: r.date instanceof Date ? Utilities.formatDate(r.date, tz, 'yyyy-MM-dd') : String(r.date), steps: r.steps, exercise_min: r.exercise_min, workouts: r.workouts, updated: r.updated instanceof Date ? r.updated.getTime() : 0 }))
     .filter((r) => r.date >= cutoff);
   return { ok: true, days };
 }

@@ -7,3 +7,5 @@ export const SYNC_URL = 'https://dqengrfthwaatfsvstpy.supabase.co/functions/v1/l
 export const LIVE = { url: 'wss://dqengrfthwaatfsvstpy.supabase.co/realtime/v1/websocket', key: 'sb_publishable_o46PMTXCio2oa0Fx6dZBjg_LBzF25T9' };
 // BACKUP_URL: a second address for the same server, used by itself when the first is blocked (see net.js). null = none.
 export const BACKUP_URL = 'https://spontaneous-starlight-cbcef9.netlify.app/api';
+// WATCH_LINK: the shared "FitBurrow Watch" iPhone Shortcut (an icloud.com/shortcuts link). Empty = only the person who looks after FitBurrow sees the new set-up; everyone else reads that it is being tested.
+export const WATCH_LINK = '';
