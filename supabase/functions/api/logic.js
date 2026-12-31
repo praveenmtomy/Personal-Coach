@@ -25,8 +25,8 @@ const TABS = {
   health: ['id', 'person_id', 'date', 'steps', 'exercise_min', 'workouts', 'updated'],
   // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
   accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated', 'reset'], // reset = a waiting code for a forgotten PIN: its hash, until when, wrong tries
-  // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
-  groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
+  // Private friend groups. The id is the secret invite code, until someone is removed: then the group gets a new one in "code". Members only ever see the groups they joined.
+  groups: ['id', 'name', 'owner_id', 'challenge', 'updated', 'code'],
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
   // High-fives and nudges between members of one group (one of each per person per day). A high-five can carry a one-line note the group sees.
   cheers: ['id', 'group_id', 'from_id', 'to_id', 'date', 'kind', 'updated', 'note'],
@@ -499,6 +499,7 @@ function cleanAvatar(v) {
   return '';
 }
 const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30);
+const inviteOf = (g) => (g.code ? { code: String(g.code) } : {});
 function groupAction(b) {
   const me = String(b.person_id || '');
   if (!/^[A-Za-z0-9-]{8,64}$/.test(me)) return { ok: false, error: 'Missing phone id' };
@@ -520,7 +521,7 @@ function groupAction(b) {
     if (!name || !dn) return { ok: false, error: 'Add a group name and your display name' };
     if (groups.filter((g) => String(g.owner_id) === me).length >= 20) return { ok: false, error: 'You already run 20 groups' };
     const id = newCode();
-    gs.appendRow([id, clean(name), me, '', new Date()]);
+    gs.appendRow([id, clean(name), me, '', new Date(), '']);
     ms.appendRow([id + ':' + me, id, me, clean(dn), 'yes', new Date(), cleanAvatar(b.avatar)]);
     return { ok: true, group: { id, name, owner: true } };
   }
@@ -550,7 +551,7 @@ function groupAction(b) {
     // the groups this person is in, so a new phone or Home Screen app can show them after sign-in
     const list = members.filter((m) => String(m.person_id) === me && String(m.active) === 'yes').map((m) => {
       const g = groups.filter((x) => String(x.id) === String(m.group_id))[0];
-      return g ? { id: String(g.id), name: g.name, owner: String(g.owner_id) === me } : null;
+      return g ? { id: String(g.id), name: g.name, owner: String(g.owner_id) === me, ...inviteOf(g) } : null;
     }).filter(Boolean);
     return { ok: true, groups: list };
   }
@@ -630,23 +631,24 @@ function groupAction(b) {
   }
   if (b.action === 'ask_reply') return askReply(b, me, members, groups);
   if (['buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'].indexOf(b.action) >= 0) return buddyAction(b, me, members, groups);
-  const g = find(b.group);
+  const asked = String(b.group || '').trim().toLowerCase(), g = find(asked) || (b.action === 'group_join' && asked ? groups.filter((x) => String(x.code || '') === asked)[0] : null);
   if (!g) return { ok: false, error: 'That invite link isn\'t valid any more' };
   const owner = String(g.owner_id) === me, mine = myRow(g.id), inGroup = mine && String(mine.active) === 'yes';
   if (b.action === 'group_join') {
     const dn = cleanName(b.display_name);
     if (!dn) return { ok: false, error: 'Add a display name' };
     if (mine && String(mine.active) === 'removed') return { ok: false, error: 'The group owner removed you from this group' };
+    if (!mine && g.code && asked !== String(g.code)) return { ok: false, error: 'That invite is an old one. Ask your friend for a new one' }; // someone removed still knows the old code
     if (!inGroup && activeIn(g.id).length >= 100) return { ok: false, error: 'This group is full' };
     setMember(g.id, dn, true);
-    return { ok: true, group: { id: g.id, name: g.name, owner } };
+    return { ok: true, group: { id: g.id, name: g.name, owner, ...inviteOf(g) } };
   }
   if (!inGroup) return { ok: false, error: 'You\'re not in this group' };
   if (b.action === 'group_leave') { setMember(g.id, mine.display_name, false); return { ok: true }; }
   if (b.action === 'group_board') {
     saveZone(me, b.tz);
     const r = groupBoard(g, activeIn(g.id), me, buddyToday(b));
-    r.group = { id: g.id, name: g.name, owner };
+    r.group = { id: g.id, name: g.name, owner, ...inviteOf(g) };
     Object.assign(r, togetherBoard(g, seenIn(g.id), me));
     r.safety = 1; // the app shows Report and Block once this script knows them
     if (owner) r.members = activeIn(g.id).filter((m) => String(m.person_id) !== me).map((m) => ({ id: m.p, name: plain(m.display_name) }));
@@ -688,8 +690,8 @@ function groupAction(b) {
     // remove a member by the short id the board shows (p1 = first to join, and so on)
     const m = activeIn(g.id).filter((x) => x.p === String(b.member))[0];
     if (!m || String(m.person_id) === me) return { ok: false, error: 'Member not found' };
-    ms.getRange(m._row, 5).setValue('removed');
-    return { ok: true };
+    const code = newCode(); ms.getRange(m._row, 5).setValue('removed'); gs.getRange(g._row, TABS.groups.indexOf('code') + 1).setValue(code);
+    return { ok: true, code };
   }
   return { ok: false, error: 'Unknown action' };
 }

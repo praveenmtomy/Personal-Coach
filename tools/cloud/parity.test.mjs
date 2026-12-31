@@ -108,6 +108,10 @@ await both({ action: 'report_send', person_id: maya, group: g, kind: 'chat', ite
 const bl = (await call('block_list', priya)).blocked[0].id; await call('chat_send', sam, { group: g, text: 'again' }); await look(g); await call('block_off', priya, { id: bl }); await call('block_on', jon, { group: g, kind: 'person', item: 'p1' }); await look(g);
 // leaving, removing, deleting everything
 await call('group_leave', ana, { group: g }); await look(g); await call('group_remove', maya, { group: g, member: 'p4' }); await both({ action: 'group_join', person_id: sam, group: g, display_name: 'Sam' }); await call('group_join', ana, { group: g, display_name: 'Ana 2' }); await look(g);
+// the person removed is back with a fresh phone: the old code lets nobody new in, the new one does, and those who were already here don't notice
+{ const fresh = 'fresh-phone-1', code = (await call('group_board', jon, { group: g })).group.code; assert.match(code, /^[a-z0-9]{10}$/); assert.notEqual(code, g);
+  assert.match((await both({ action: 'group_join', person_id: fresh, group: g, display_name: 'Sam again' })).error, /old one/); assert.equal((await both({ action: 'group_join', person_id: sam, group: code, display_name: 'Sam' })).ok, false); await both({ action: 'group_board', person_id: fresh, group: code });
+  const j = await call('group_join', fresh, { group: ' ' + code.toUpperCase(), display_name: 'New friend' }); assert.deepEqual([j.group.id, j.group.code], [g, code]); assert.equal((await call('group_mine', jon)).groups.find((x) => x.id === g).code, code); await look(g); await call('group_leave', fresh, { group: g }); }
 await call('webpush_off', maya, { endpoint: 'https://fcm.googleapis.com/fcm/send/' + maya }); later(5); await timer(); await look(g); later(30); await timer(); await look(g);
 await call('chat_send', jon, { group: h, text: 'bye' }); const del = async (p) => { const b = await call('delete_me', p); return b.removed; }; assert(await del(jon) > 5); await look(g); await look(h); await del(maya); await look(g);
 // both stores hold the same rows in the end

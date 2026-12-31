@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '114';
+export const APP_VERSION = '115';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2569,6 +2569,11 @@ async function refreshMyGroups(force) {
     if (ids !== old || JSON.stringify(j.groups) !== JSON.stringify(local)) { await saveGroups(j.groups); return true; }
   } catch { /* offline or old script: keep the list on this phone */ }
 }
+async function removeMember(gid, member) {
+  const { code } = await sync.groupRemove(gid, member); if (!code) return; // the group's new invite code
+  await saveGroups((await myGroups()).map((x) => (x.id === gid ? { ...x, code } : x)));
+  const b = await db.get('kv', 'gboard:' + gid).catch(() => null); if (b?.group) await db.put('kv', { ...b, group: { ...b.group, code } }, 'gboard:' + gid);
+}
 async function saveGroups(list) {
   await db.put('kv', list, 'groups');
   const on = list.length > 0; sync.setInGroups(on);
@@ -3233,18 +3238,22 @@ function createGroupSheet() {
     } catch (er) { $('#gc-err').textContent = er.message; btn.disabled = false; btn.textContent = 'Create group'; }
   });
 }
-function inviteSheet(g) {
-  const url = `${sync.inviteLink(g.id)}#to=${encodeURIComponent(g.name)}`;
-  const msg = `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url}\nAlready have the app? Together → My groups → Join a friend's group. Code: ${g.id}`;
+async function inviteSheet(g) {
+  // removing someone gives the group a new code, so the old one can't be used to come back
+  let code = (await db.get('kv', 'gboard:' + g.id).catch(() => null))?.group?.code || g.code || g.id;
+  const url = () => `${sync.inviteLink(code)}#to=${encodeURIComponent(g.name)}`;
+  const msg = () => `Join my group "${g.name}" on FitBurrow so we can keep each other on track 💪\nOpen: ${url()}\nAlready have the app? Together → My groups → Join a friend's group. Code: ${code}`;
   sheet(`<div class="sheet-head"><h2>Invite to ${esc(g.name)}</h2><button class="btn small" data-close>Done</button></div>
-    <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(g.id)}</div>
+    <p class="kv">Group code</p><div class="bigcode" id="inv-code">${esc(code)}</div>
     <div class="row">${navigator.share ? '<button class="btn primary" id="inv-share" style="flex:1">Share</button>' : ''}<button class="btn ${navigator.share ? '' : 'primary'}" id="inv-copy" style="flex:1">Copy code</button></div>
     <p class="kv">Your friend taps the link, or enters the code in FitBurrow (Together → My groups → Join a friend's group, or on the first setup screen). Share it privately: anyone with the code can join, and they won't see your other groups.</p>
     <button type="button" class="linkish" id="inv-link">Copy the link instead</button>`);
   const copy = async (text, btn, label) => { try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied ✓'; } catch { btn.textContent = 'Copy failed'; } setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
-  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on FitBurrow', text: msg }).catch(() => {}));
-  $('#inv-copy').addEventListener('click', (e) => copy(g.id, e.target, 'Copy code'));
-  $('#inv-link').addEventListener('click', (e) => copy(url, e.target, 'Copy the link instead'));
+  $('#inv-share')?.addEventListener('click', () => navigator.share({ title: 'Join ' + g.name + ' on FitBurrow', text: msg() }).catch(() => {}));
+  $('#inv-copy').addEventListener('click', (e) => copy(code, e.target, 'Copy code'));
+  $('#inv-link').addEventListener('click', (e) => copy(url(), e.target, 'Copy the link instead'));
+  // the person who made the group may have removed someone since this phone last looked
+  sync.groupMine().then((j) => { const x = j.groups?.find((y) => y.id === g.id), el = $('#inv-code'); if (x && el) { code = x.code || x.id; el.textContent = code; } }).catch(() => {});
 }
 // Start one in two taps: pick how long, check the number, go. Everybody in the group is in it.
 const CHALLENGES = [['🔥', 'Big week', 7, 3], ['⚡', 'Two-week push', 14, 6], ['🏔️', 'Four-week climb', 28, 12]]; // icon, name, days, active days each
@@ -3357,7 +3366,7 @@ async function groupSettings(g, b) {
   });
   $('#sheet-body').querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', async () => {
     x.disabled = true;
-    try { await sync.groupRemove(g.id, x.dataset.rm); x.closest('.row').remove(); renderFriends(); } catch (er) { $('#gs-err').textContent = er.message; x.disabled = false; }
+    try { await removeMember(g.id, x.dataset.rm); x.closest('.row').remove(); toast('Removed. Older invites to this group no longer work'); renderFriends(); } catch (er) { $('#gs-err').textContent = er.message; x.disabled = false; }
   }));
   $('#gs-leave').addEventListener('click', async () => {
     // instant: hide it now, tell the server in the background (and retry later if offline)
@@ -4023,7 +4032,9 @@ async function backfill() {
 /* ---------- Sign-in ---------- */
 const pinField = (name, label) => `<label>${label}<span class="field"><input class="pinf" name="${name}" type="password" inputmode="none" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
 const newPins = () => `<div class="pin2">${pinField('pin1', 'New 6-digit PIN')}${pinField('pin2', 'PIN again')}</div>${pinPad()}`;
-const newPinError = (f) => (!/^\d{6}$/.test(f.pin1.value) ? 'The PIN needs exactly 6 digits.' : f.pin1.value !== f.pin2.value ? 'The two PINs don\'t match.' : /^(\d)\1{5}$|^123456$|^654321$/.test(f.pin1.value) ? 'Pick a less obvious PIN.' : '');
+// The first ones anybody would try: 111111, 123456, 121212, 123123, 112233, 789456, 000001 and the like
+const easyPin = (p) => /^(\d)\1{5}$|^(\d\d)\2\2$|^(\d{3})\3$|^(\d)\4(\d)\5(\d)\6$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p) || ['123321', '789456', '456789', '147258', '159753', '102030', '000001', '100000', '520520', '696969'].includes(p);
+const newPinError = (f) => (!/^\d{6}$/.test(f.pin1.value) ? 'The PIN needs exactly 6 digits.' : f.pin1.value !== f.pin2.value ? 'The two PINs don\'t match.' : easyPin(f.pin1.value) ? 'Pick a less obvious PIN.' : '');
 function drawCreateAccount() {
   const html = `<p class="lead">Save your sign-in</p>
     <p class="sub">Pick a name and a 6-digit PIN. Then you can open your plan and history on a new phone, or if this phone's data is cleared.</p>
