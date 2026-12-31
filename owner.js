@@ -23,6 +23,14 @@ export async function ownerSheet({ sheet, esc, toast }) {
   try {
     await reports(); const u = await call('admin_users'), el = document.getElementById('ow-ppl'); if (!el) return;
     const week = u.people.filter((x) => Date.now() - Date.parse(x.last) < 7 * 864e5).length;
-    el.innerHTML = `<h2>People</h2><p class="kv">${u.people.length} people, ${week} active in the last 7 days, ${u.groups} groups</p>${u.people.map((x) => `<div class="ow-p"><b>${esc(x.name)}</b><small class="kv">${esc(x.groups || 'No group')} · last here ${ago(x.last)} · ${x.week} active ${x.week === 1 ? 'day' : 'days'} this week${x.signin ? '' : ' · no sign-in yet'}</small></div>`).join('')}`;
+    el.innerHTML = `<h2>People</h2><p class="kv">${u.people.length} people, ${week} active in the last 7 days, ${u.groups} groups</p>${u.people.map((x) => `<div class="ow-p"><b>${esc(x.name)}</b><small class="kv">${esc(x.groups || 'No group')} · last here ${ago(x.last)} · ${x.week} active ${x.week === 1 ? 'day' : 'days'} this week${x.user ? ` · signs in as <b>${esc(x.user)}</b>` : x.signin ? '' : ' · no sign-in yet'}</small>${x.user ? `<button class="btn small" data-pin="${esc(x.user)}">Forgot PIN</button>` : ''}</div>`).join('')}`;
+    el.querySelectorAll('[data-pin]').forEach((x) => x.addEventListener('click', async () => {
+      const user = x.dataset.pin, row = x.parentElement; x.disabled = true;
+      try {
+        const c = (await call('admin_pin', { user })).code, code = c.slice(0, 4) + ' ' + c.slice(4), msg = `Your FitBurrow reset code is ${code}. Your sign-in name is ${user}. In FitBurrow tap Sign in, then "Forgot your PIN?", then "I have a code". It works once, for 24 hours. Don't share it with anyone.`;
+        x.remove(); row.insertAdjacentHTML('beforeend', `<div class="note"><p>Reset code for <b>${esc(user)}</b></p><p class="ow-code">${code}</p><p class="kv">Only send it if you're sure it's really them. Whoever has this code can open their account. It works once, for 24 hours.</p><button class="btn primary small">${navigator.share ? 'Send the code' : 'Copy the message'}</button></div>`);
+        row.querySelector('.note .btn').addEventListener('click', () => (navigator.share ? navigator.share({ text: msg }).catch(() => {}) : navigator.clipboard.writeText(msg).then(() => toast('Copied'), () => toast('Could not copy. Type the code instead'))));
+      } catch (e) { x.disabled = false; toast(e.message); }
+    }));
   } catch (e) { fail(e); }
 }

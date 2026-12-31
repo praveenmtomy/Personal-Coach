@@ -14,6 +14,7 @@ Going back: first release the app with the Google address in `config.js`, give p
 - Secrets are in Supabase's vault, never in this repository. When the real data moves, PEPPER and the PUSH keys have to come along, or PINs and notifications stop working.
 - Tests: `tools/cloud/parity.test.mjs` runs the same people through both versions and compares every answer; `tools/cloud/push.test.mjs` checks the notifications.
 - The owner's page (reports and people) opens from Settings for the phone ids in `fb.props` key `admins`, and asks the server to check their PIN each time.
+- Forgotten PIN: on the owner's page, Forgot PIN next to a name makes a one-time code (24 hours, 5 tries; only its hash is kept, in `accounts.reset`). Apply migration 12 before deploying the functions, and deploy them before the app.
 - Limits against misuse (per address and in total, per day): `functions/api/limits.js` and `fb_ops.hits`.
 - After a merge that changes `functions/`, deploy the functions `live` and `api` again at the new commit.
 

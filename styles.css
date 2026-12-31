@@ -783,3 +783,5 @@ button.ch-q{min-height:44px;cursor:pointer}.ch-q b{display:block;font-size:.8125
 #sheet.typing #sheet-body{display:flex;flex-direction:column;padding-bottom:12px}#sheet.typing #sheet-body>*{flex:none}
 #sheet.typing #ch-list{flex:1 1 auto;min-height:80px;max-height:none}
 #sheet.typing .qreply,#sheet.typing #chf~.kv{display:none}#sheet.typing .ch-pv{max-height:120px;overflow:hidden}
+.ow-code{font:700 1.6rem var(--head);letter-spacing:.08em;margin:4px 0}.ow-p>.btn{margin-top:6px}
+#si-forgot{align-self:center;display:block;margin:4px auto 0}

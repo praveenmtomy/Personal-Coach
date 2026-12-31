@@ -35,6 +35,16 @@ export async function signin(user, pin) {
   await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
   return j;
 }
+// With a one-time code instead of the old PIN (see resetCode in the .gs)
+export async function reset(user, code, pin) {
+  const pin_hash = await hashPin(user, pin);
+  const j = await call({ action: 'reset', user, code: code.replace(/\D/g, ''), pin_hash });
+  await restore(j.person_id, j.backup);
+  await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
+  return j;
+}
+// On a phone that is signed in the old PIN isn't needed
+export const changePin = async (pin) => signup((await get()).user, pin, await db.get('kv', 'device'));
 // Everything except videos
 export async function snapshot() {
   const kv = await db.all('kv').catch(() => []);
@@ -57,6 +67,7 @@ async function restore(personId, b) {
   for (const x of b.notes || []) await db.put('kv', x, keyFor(x));
   for (const k of ['groups', 'groupTags', 'badges']) if (b[k]) await db.put('kv', b[k], k);
 }
+const STALE = 'Your PIN was changed on another phone. Sign in again with the new one';
 let t = 0, last = 0;
 export function scheduleBackup() {
   clearTimeout(t);
@@ -64,8 +75,10 @@ export function scheduleBackup() {
 }
 export async function backup() {
   const a = await get(); if (!a || !enabled() || !navigator.onLine) return false;
+  if (a.stale) throw new Error(STALE);
   const person_id = await db.get('kv', 'device');
-  await call({ action: 'backup', person_id, pin_hash: a.pin_hash, data: await snapshot() });
+  try { await call({ action: 'backup', person_id, pin_hash: a.pin_hash, data: await snapshot() }); }
+  catch (e) { if (e.message !== 'Wrong name or PIN') throw e; await db.put('kv', { ...a, stale: true }, 'account'); throw new Error(STALE); } // trying again would only lock the sign-in
   last = Date.now(); await db.put('kv', last, 'lastBackup');
   return true;
 }

@@ -135,4 +135,16 @@ await sql`delete from fb.reports`; const told = await handlePost({ action: 'repo
 const rp = await ask('admin_reports', maya, { pin_hash: 'b' }); assert.equal(rp.waiting, 1); assert.equal(rp.report.reason, 'Rude or bullying'); await ask('admin_decide', maya, { pin_hash: 'b', report: rp.report.id, what: 'stop' });
 assert.equal((await ask('admin_reports', maya, { pin_hash: 'b' })).waiting, 0); assert(!(await go({ action: 'chat_list', person_id: priya, group: c })).messages.some((m) => m.key === bad)); assert.match((await go({ action: 'chat_list', person_id: zed, group: c })).error, /switched off/);
 
+// forgot PIN: only the owner makes a code, it works once, for a day, for that name, and not after 5 wrong tries (also many at once)
+{ const code = async (user) => (await ask('admin_pin', maya, { pin_hash: 'b', user })).code, reset = (user, c, pin_hash = 'new') => go({ action: 'reset', user, code: c, pin_hash }), NO = /no working code/;
+  for (const [w, pin] of [[priya, 'o'], [maya, 'wrong'], [zed, 'b']]) assert.equal((await ask('admin_pin', w, { pin_hash: pin, user: 'other' })).code, undefined);
+  assert.equal((await ask('admin_pin', maya, { pin_hash: 'b', user: 'nobody' })).ok, false); assert.match((await reset('other', '')).error, NO); assert.match((await reset('nobody', '1')).error, NO);
+  await go({ action: 'backup', person_id: priya, pin_hash: 'o', data: { hello: 1 } }); const c1 = await code('other'), c2 = await code('Other'); assert.match(c2, /^\d{8}$/); assert(!JSON.stringify(await sql`select * from fb.accounts`).includes(c2));
+  assert.match((await reset('other', c1)).error, /not right/); assert.match((await reset('target', c2)).error, NO); assert.match((await reset('other', c2, '')).error, /new PIN/);
+  await sql`update fb.accounts set locked_until = ${Date.now() + 9e5} where id = 'other'`; const got = await reset('other', c2); assert.deepEqual([got.ok, got.person_id, got.backup.hello], [true, priya, 1]); assert.match((await reset('other', c2)).error, NO);
+  assert.equal((await go({ action: 'signin', user: 'other', pin_hash: 'o' })).ok, false); assert.equal((await go({ action: 'signin', user: 'other', pin_hash: 'new' })).ok, true);
+  const c3 = await code('other'), many = await Promise.allSettled([...Array(30)].map(() => reset('other', 'x'))); assert(many.filter((x) => /not right/.test(x.value?.error)).length <= 5); for (let i = 0; i < 5; i++) await reset('other', 'x'); assert.match((await reset('other', c3)).error, NO);
+  const c4 = await code('other'); await sql`update fb.accounts set reset = split_part(reset, '|', 1) || '|' || ${String(Date.now() - 1)} || '|0' where id = 'other'`; assert.match((await reset('other', c4)).error, NO);
+  assert((await ask('admin_users', maya, { pin_hash: 'b' })).people.some((x) => x.user === 'other')); }
+
 console.log(`cloud parity OK: ${count} steps gave the same answers, notifications and stored rows; 40 at once OK; ${real} of 40 guesses got through; owner page OK (the copy is in move.test.mjs)`); await sql.end();
