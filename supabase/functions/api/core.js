@@ -97,7 +97,7 @@ async function transact(opts, scope, key, run, check) {
       const c = s.changes(), set = new Set(c.ops.filter((o) => o.op !== 'new').map((o) => o.t + o.id));
       const checks = check ? (seen.tables[check] || []).filter((r) => !set.has(check + r.id)).map((r) => ({ t: check, id: r.id, rev: r.rev })) : [];
       if (c.ops.length || c.blobPut.length || c.blobDel.length || Object.keys(c.props).length || checks.length) { const r = await opts.db.save({ ...c, checks }); if (r.conflict) break; }
-      return { res, push: logic.takePush(), report: logic.newReport(), changed: c.ops, seen };
+      return { res, push: logic.takePush(), mail: logic.takeMail(), report: logic.newReport(), changed: c.ops, seen };
     }
   }
   throw new Error('Busy right now. Try again');
@@ -146,7 +146,14 @@ export async function handlePost(body, opts) {
   }
   if (body && /^admin_/.test(body.action)) return adminAction(body, opts);
   // the sign-in row is always checked again while saving, so guessing many PINs at once doesn't get round the limit
-  if (body && body.action) return transact(opts, { mode: 'mine', me: String(body.person_id || ''), user: String(body.user || '').trim().toLowerCase() }, 'account:' + body.action, (l) => l.account(body), 'accounts');
+  if (body && body.action) {
+    if (!opts.mail && body.action === 'reset_ask') return { ...none, res: { ok: true, sent: false } };
+    if (!opts.mail && body.action === 'mail_add') return { ...none, res: { ok: false, error: 'Recovery emails are not switched on yet' } };
+    const out = await transact(opts, { mode: 'mine', me: String(body.person_id || ''), user: String(body.user || '').trim().toLowerCase() }, 'account:' + body.action, (l) => l.account(body), 'accounts');
+    if (opts.mail && out.res.ok && ['signin', 'reset', 'backup'].includes(body.action)) out.res.mail_on = true; // the app only offers a recovery email when one can be sent
+    if (out.mail) try { await opts.mail(out.mail); } catch (e) { console.error('MAIL', e.message); out.res = { ok: false, error: 'The email could not be sent. Try again later' }; }
+    return out;
+  }
   const records = (Array.isArray(body) ? body : [body]).filter((r) => r && typeof r === 'object').slice(0, 200);
   records.forEach((r) => { if (r.type === 'health' && r.row) r.row.id = r.row.person_id + ':' + String(r.row.date).slice(0, 10); });
   const out = await transact(opts, { mode: 'ids', ids: records.map((r) => String(r.row?.id || '')).filter(Boolean) }, 'records', (l) => { records.forEach((r) => l.upsert(r)); return { ok: true, n: records.length }; });

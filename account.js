@@ -28,11 +28,13 @@ export async function signup(user, pin, personId) {
   await backup();
   return j;
 }
+// What the server says about the recovery email: the address with most of it hidden, and whether emails can be sent at all
+const mailBits = (j) => ({ mail: j.mail || '', mailOn: !!j.mail_on });
 export async function signin(user, pin) {
   const pin_hash = await hashPin(user, pin);
   const j = await call({ action: 'signin', user, pin_hash });
   await restore(j.person_id, j.backup);
-  await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
+  await db.put('kv', { user: j.user, pin_hash, at: Date.now(), ...mailBits(j) }, 'account');
   return j;
 }
 // With a one-time code instead of the old PIN (see resetCode in the .gs)
@@ -40,9 +42,20 @@ export async function reset(user, code, pin) {
   const pin_hash = await hashPin(user, pin);
   const j = await call({ action: 'reset', user, code: code.replace(/\D/g, ''), pin_hash });
   await restore(j.person_id, j.backup);
-  await db.put('kv', { user: j.user, pin_hash, at: Date.now() }, 'account');
+  await db.put('kv', { user: j.user, pin_hash, at: Date.now(), ...mailBits(j) }, 'account');
   return j;
 }
+// Forgot PIN: a code to the recovery email. False = no email is saved for that name
+export const askCode = async (user) => (await call({ action: 'reset_ask', user })).sent;
+// The recovery email only counts once the code sent to it is typed in
+async function mailCall(action, o) {
+  const a = await get(); if (!a) throw new Error('Save a sign-in first');
+  const j = await call({ action, person_id: await db.get('kv', 'device'), pin_hash: a.pin_hash, ...o });
+  if (action !== 'mail_add') await db.put('kv', { ...(await get()), mail: j.mail || '' }, 'account');
+}
+export const mailAdd = (email) => mailCall('mail_add', { email });
+export const mailConfirm = (code) => mailCall('mail_ok', { code: code.replace(/\D/g, '') });
+export const mailOff = () => mailCall('mail_off');
 // On a phone that is signed in the old PIN isn't needed
 export const changePin = async (pin) => signup((await get()).user, pin, await db.get('kv', 'device'));
 // Everything except videos
@@ -77,7 +90,10 @@ export async function backup() {
   const a = await get(); if (!a || !enabled() || !navigator.onLine) return false;
   if (a.stale) throw new Error(STALE);
   const person_id = await db.get('kv', 'device');
-  try { await call({ action: 'backup', person_id, pin_hash: a.pin_hash, data: await snapshot() }); }
+  try {
+    const j = await call({ action: 'backup', person_id, pin_hash: a.pin_hash, data: await snapshot() }), now = await get(), bits = mailBits(j);
+    if (now?.pin_hash === a.pin_hash && (now.mail !== bits.mail || now.mailOn !== bits.mailOn)) await db.put('kv', { ...now, ...bits }, 'account');
+  }
   catch (e) { if (e.message !== 'Wrong name or PIN') throw e; await db.put('kv', { ...a, stale: true }, 'account'); throw new Error(STALE); } // trying again would only lock the sign-in
   last = Date.now(); await db.put('kv', last, 'lastBackup');
   return true;
