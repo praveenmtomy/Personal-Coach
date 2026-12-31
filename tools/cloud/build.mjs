@@ -13,7 +13,7 @@ ${gs}
 usersSoon = () => {}; pushFlush = () => {}; reportMail = () => {}; remindTimer = () => {};
 blobPut = env.blobPut; blobGet = env.blobGet; blobDel = env.blobDel;
 return { TABS, GROUP_ACTIONS, groupAction, account, upsert, healthFor, pushKey, decideReport, morningSummary, remindDue, missYou, buddyResults, togetherClean, cleanPhotos, cleanChat,
-  check, accountSheet, findAccount, rowsOf, plain, blobGet,
+  check, accountSheet, findAccount, resetCode, rowsOf, plain, blobGet,
   takePush: () => PUSH_QUEUE, newReport: () => REPORT_NEW };
 }
 `;

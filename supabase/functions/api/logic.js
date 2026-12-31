@@ -24,7 +24,7 @@ const TABS = {
   // Apple Watch / Apple Health totals for the day, sent by the iPhone Shortcut
   health: ['id', 'person_id', 'date', 'steps', 'exercise_min', 'workouts', 'updated'],
   // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
-  accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated'],
+  accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated', 'reset'], // reset = a waiting code for a forgotten PIN: its hash, until when, wrong tries
   // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
   groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
@@ -756,7 +756,7 @@ function accountSheet() {
 function findAccount(sh, key, col) {
   const n = sh.getLastRow(); if (n < 2) return null;
   const v = sh.getRange(2, 1, n - 1, TABS.accounts.length).getValues();
-  for (let i = 0; i < v.length; i++) if (String(v[i][col]) === String(key)) return { row: i + 2, id: v[i][0], person_id: v[i][1], pin_hash: v[i][2], fails: Number(v[i][3]) || 0, locked: Number(v[i][4]) || 0 };
+  for (let i = 0; i < v.length; i++) if (String(v[i][col]) === String(key)) return { row: i + 2, id: v[i][0], person_id: v[i][1], pin_hash: v[i][2], fails: Number(v[i][3]) || 0, locked: Number(v[i][4]) || 0, reset: String(v[i][6] || '') };
   return null;
 }
 function writeAcc(sh, a) { sh.getRange(a.row, 1, 1, 6).setValues([[a.id, a.person_id, a.pin_hash, a.fails, a.locked, new Date()]]); }
@@ -767,6 +767,14 @@ function check(sh, a, hash) {
   if (a.fails || a.locked) { a.fails = 0; a.locked = 0; writeAcc(sh, a); }
   return null;
 }
+// Forgot PIN: the person who looks after FitBurrow makes an 8-digit code for someone they know, who uses it once to choose a new PIN. A new code replaces the last one
+const RESET_HOURS = 24, RESET_TRIES = 5;
+function resetCode(user) {
+  const sh = accountSheet(), a = findAccount(sh, user, 0); if (!a) return null;
+  const n = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).slice(0, 6).reduce((t, x) => t * 256 + (x & 255), 0), code = String(n % 1e8).padStart(8, '0');
+  sh.getRange(a.row, 7, 1, 1).setValues([[[pepper(code), Date.now() + RESET_HOURS * 36e5, 0].join('|')]]);
+  return code;
+}
 function account(b) {
   const sh = accountSheet(), user = String(b.user || '').trim().toLowerCase();
   if (b.action === 'signup') {
@@ -776,14 +784,23 @@ function account(b) {
     const mine = findAccount(sh, b.person_id, 1);
     if (mine && mine.id !== user) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + mine.id }; sh.deleteRow(mine.row); }
     if (mine && mine.id === user && mine.pin_hash !== pepper(b.pin_hash)) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + user + '. Use the PIN you chose before' }; }
-    const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date()];
+    const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date(), ''];
     const again = findAccount(sh, user, 0);
-    if (again) sh.getRange(again.row, 1, 1, 6).setValues([row]); else sh.appendRow(row);
+    if (again) sh.getRange(again.row, 1, 1, 7).setValues([row]); else sh.appendRow(row);
     return { ok: true, user };
   }
   if (b.action === 'signin') {
     const a = findAccount(sh, user, 0), err = check(sh, a, b.pin_hash);
     if (err) return { ok: false, error: err };
+    const text = blobGet('backup:' + a.person_id);
+    return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
+  }
+  if (b.action === 'reset') {
+    const a = findAccount(sh, user, 0), r = a && a.reset ? a.reset.split('|') : [];
+    if (!b.pin_hash) return { ok: false, error: 'Choose a new PIN' };
+    if (r.length !== 3 || Number(r[1]) < Date.now() || Number(r[2]) >= RESET_TRIES) return { ok: false, error: 'There is no working code for that name. Ask for a new code' };
+    if (r[0] !== pepper(String(b.code || ''))) { sh.getRange(a.row, 7, 1, 1).setValues([[[r[0], r[1], Number(r[2]) + 1].join('|')]]); return { ok: false, error: 'That code is not right' }; }
+    sh.getRange(a.row, 1, 1, 7).setValues([[a.id, a.person_id, pepper(b.pin_hash), 0, 0, new Date(), '']]);
     const text = blobGet('backup:' + a.person_id);
     return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
   }
@@ -1723,6 +1740,6 @@ function moveBack() {
 usersSoon = () => {}; pushFlush = () => {}; reportMail = () => {}; remindTimer = () => {};
 blobPut = env.blobPut; blobGet = env.blobGet; blobDel = env.blobDel;
 return { TABS, GROUP_ACTIONS, groupAction, account, upsert, healthFor, pushKey, decideReport, morningSummary, remindDue, missYou, buddyResults, togetherClean, cleanPhotos, cleanChat,
-  check, accountSheet, findAccount, rowsOf, plain, blobGet,
+  check, accountSheet, findAccount, resetCode, rowsOf, plain, blobGet,
   takePush: () => PUSH_QUEUE, newReport: () => REPORT_NEW };
 }

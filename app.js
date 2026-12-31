@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '112';
+export const APP_VERSION = '114';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -285,7 +285,7 @@ async function drawToday(run, at) {
     : isDraft() ? '' : `<div class="day-pick">${chips}</div>${homeBtn}`;
   const buddies = mood.brk ? '' : await buddyNotes(['live'], mood.st.days), buddyNews = mood.brk ? '' : await buddyNotes(['invite', 'result'], mood.st.days);
   const remindCard = isDraft() ? '' : await remindNote(mood), ask = await askCard(mood, remindCard);
-  const html = `${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalRowHtml())}${remindCard}${ask}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan + restCard : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body + restCard}`;
+  const html = `${await staleNote()}${await renameNote()}${askHtml((await db.get('kv', 'inbox').catch(() => null))?.asks)}${buddyNews}${await heroHtml(mood, mood.brk || mood.back ? '' : await goalRowHtml())}${remindCard}${ask}${mood.brk ? (await inboxNote(true)) + (await chatNote()) : ownCoach() ? buddies + (await inboxNote(true)) + (await chatNote()) + plan + restCard : plan + buddies + (await inboxNote(true)) + (await chatNote()) + body + restCard}`;
   if (run !== todayRun) return todayDone; // a newer redraw is on its way
   if (state.tab !== 'today' || document.body.classList.contains('setup')) return; // another screen was opened meanwhile
   paintToday(html, at);
@@ -2499,6 +2499,7 @@ async function renameNote() {
     <p class="kv" id="rn-st"></p><div class="row">${acc ? '<button class="btn primary small" id="rn-bk">Back up now</button>' : (account.enabled() ? '<button class="btn primary small" id="rn-mk">Create sign-in</button>' : '')}<button class="btn small" id="rn-ok">Got it, hide this</button></div></div>`;
 }
 function bindRenameNote() {
+  $('#stale-in')?.addEventListener('click', async () => openSignin((await account.get())?.user));
   $('#rn-ok')?.addEventListener('click', async () => { await db.put('kv', 1, 'renameSeen'); renderToday(); });
   $('#rn-mk')?.addEventListener('click', () => drawCreateAccount());
   $('#rn-bk')?.addEventListener('click', async () => { const st = $('#rn-st'); st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = 'Backed up just now. You can remove the old icon.'; } catch (x) { st.textContent = x.message + '.'; } });
@@ -3155,7 +3156,7 @@ function renderQuickJoin(code) {
     <div class="note signin-note">Already use FitBurrow? <button type="button" class="btn small" id="go-signin">Sign in</button></div>
     ${IOS && !STANDALONE ? `<p class="kv small">Is FitBurrow already on your Home Screen? Open it there and join with the code <b class="code">${esc(code)}</b>.</p>` : ''}
     <button type="button" class="linkish" id="qj-no">Use FitBurrow without joining</button>`;
-  $('#go-signin').addEventListener('click', openSignin);
+  $('#go-signin').addEventListener('click', () => openSignin());
   $('#qj-no').addEventListener('click', () => { state.pendingJoin = null; try { ['pendingJoin', 'joinNow', 'pendingTo'].forEach((k) => localStorage.removeItem(k)); } catch { /* none */ } renderSetup(); });
   $('#qj').addEventListener('submit', async (e) => {
     e.preventDefault(); const name = e.target.dn.value.trim(), btn = e.target.querySelector('.primary');
@@ -3791,7 +3792,7 @@ function renderSetup() {
     if (k === 'own') { f.own = !f.own; paint(); if (f.own) form.words.focus(); return; }
     f.kinds = f.kinds.includes(k) ? f.kinds.filter((x) => x !== k) : [...f.kinds, k]; paint();
   }));
-  $('#go-signin')?.addEventListener('click', openSignin);
+  $('#go-signin')?.addEventListener('click', () => openSignin());
   $('#go-code')?.addEventListener('click', () => {
     $('#code-note').innerHTML = `<form id="code-f" class="form" style="flex:1">${pasteField()}<p class="err" id="code-err"></p><button class="btn primary wide" hidden>Use this code</button></form>`;
     const c = $('#code-f'); bindPaste(c);
@@ -4021,6 +4022,8 @@ async function backfill() {
 
 /* ---------- Sign-in ---------- */
 const pinField = (name, label) => `<label>${label}<span class="field"><input class="pinf" name="${name}" type="password" inputmode="none" pattern="[0-9]*" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}"></span></label>`;
+const newPins = () => `<div class="pin2">${pinField('pin1', 'New 6-digit PIN')}${pinField('pin2', 'PIN again')}</div>${pinPad()}`;
+const newPinError = (f) => (!/^\d{6}$/.test(f.pin1.value) ? 'The PIN needs exactly 6 digits.' : f.pin1.value !== f.pin2.value ? 'The two PINs don\'t match.' : /^(\d)\1{5}$|^123456$|^654321$/.test(f.pin1.value) ? 'Pick a less obvious PIN.' : '');
 function drawCreateAccount() {
   const html = `<p class="lead">Save your sign-in</p>
     <p class="sub">Pick a name and a 6-digit PIN. Then you can open your plan and history on a new phone, or if this phone's data is cleared.</p>
@@ -4036,29 +4039,80 @@ function drawCreateAccount() {
   $('#acf').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, err = $('#err'), user = f.user.value.trim();
     if (!/^[A-Za-z0-9 ._-]{2,24}$/.test(user)) return (err.textContent = 'Use 2 to 24 letters or numbers for the name.');
-    if (!/^\d{6}$/.test(f.pin1.value)) return (err.textContent = 'The PIN needs exactly 6 digits.');
-    if (f.pin1.value !== f.pin2.value) return (err.textContent = 'The two PINs don\'t match.');
-    if (/^(\d)\1{5}$|^123456$|^654321$/.test(f.pin1.value)) return (err.textContent = 'Pick a less obvious PIN.');
+    const no = newPinError(f); if (no) return (err.textContent = no);
     if (!f.ok.checked) return (err.textContent = 'Please tick the backup box to save a sign-in.');
     err.textContent = 'Saving…';
     try { await account.signup(user, f.pin1.value, sync.myId()); done(); } catch (x) { err.textContent = x.message + '.'; }
   });
 }
-function openSignin() {
+function openSignin(name = '') {
   sheet(`<div class="sheet-head"><h2>Sign in</h2><button class="btn small" data-close>Close</button></div>
     <p class="kv">Your plan, workouts, weigh-ins and notes come back. Videos stay on the phone that recorded them.</p>
     <form class="form" id="sif">
-      <label>Sign-in name<span class="field"><input name="user" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
+      <label>Sign-in name<span class="field"><input name="user" value="${esc(name)}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
       ${pinField('pin', '6-digit PIN')}${pinPad()}
       <p class="err" id="err" role="alert"></p>
       <button class="btn primary wide">Sign in</button>
+      <button type="button" class="linkish" id="si-forgot">Forgot your PIN?</button>
     </form>`);
+  $('#si-forgot').addEventListener('click', () => forgotPin($('#sif').user.value.trim()));
   $('#sif').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, err = $('#err');
     err.textContent = 'Signing in…';
     try { await account.signin(f.user.value, f.pin.value); err.textContent = 'Done. Loading your plan…'; setTimeout(() => location.reload(), 300); }
     catch (x) { err.textContent = x.message + '.'; }
   });
+}
+
+// No email or phone number is kept, so a person has to know you: whoever looks after FitBurrow makes a one-time code on their own page
+function forgotPin(name) {
+  sheet(`<div class="sheet-head"><h2>Forgot your PIN?</h2><button class="btn small" data-close>Close</button></div>
+    <p>You need a reset code. Ask the person who runs FitBurrow, or the friend who invited you.</p>
+    <form class="form" id="fpf"><label>Sign-in name<span class="field"><input name="user" value="${esc(name)}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
+      <p class="err" id="err" role="alert"></p>
+      <button class="btn primary wide">${navigator.share ? 'Ask for a code' : 'Copy a message to ask'}</button>
+      <button type="button" class="btn wide" id="fp-have">I have a code</button></form>
+    <p class="kv">Still signed in on another phone? Open Settings there and tap Change PIN. You don't need a code.</p>`);
+  const f = $('#fpf'), user = () => f.user.value.trim();
+  $('#fp-have').addEventListener('click', () => useCode(user()));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); if (!user()) return ($('#err').textContent = 'Type your sign-in name first.'); $('#err').textContent = '';
+    const text = `Hi! I forgot my FitBurrow PIN. My sign-in name is "${user()}". Can you get me a reset code? (For whoever runs FitBurrow: Settings, Look after FitBurrow, then Forgot PIN next to my name.)`;
+    if (navigator.share) return navigator.share({ text }).catch(() => {});
+    try { await navigator.clipboard.writeText(text); toast('Copied. Paste it in a message'); } catch { $('#err').textContent = text; }
+  });
+}
+function useCode(name) {
+  sheet(`<div class="sheet-head"><h2>Choose a new PIN</h2><button class="btn small" data-close>Close</button></div>
+    <form class="form" id="ucf"><label>Sign-in name<span class="field"><input name="user" value="${esc(name)}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
+      <label>Reset code<span class="field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="8 digits"></span></label>
+      ${newPins()}
+      <p class="err" id="err" role="alert"></p><button class="btn primary wide">Save and sign in</button></form>`);
+  let busy = false;
+  $('#ucf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, err = $('#err'); if (busy) return;
+    if (!f.user.value.trim()) return (err.textContent = 'Type your sign-in name first.');
+    if (f.code.value.replace(/\D/g, '').length !== 8) return (err.textContent = 'The reset code has 8 digits.');
+    const no = newPinError(f); if (no) return (err.textContent = no);
+    err.textContent = 'Saving…'; busy = true;
+    try { await account.reset(f.user.value, f.code.value, f.pin1.value); err.textContent = 'Done. Loading your plan…'; setTimeout(() => location.reload(), 300); }
+    catch (x) { busy = false; err.textContent = x.message + '.'; }
+  });
+}
+function changePin() {
+  sheet(`<div class="sheet-head"><h2>Change PIN</h2><button class="btn small" data-close>Close</button></div>
+    <p class="kv">You don't need the old one. Other phones will ask you to sign in again.</p>
+    <form class="form" id="cpf">${newPins()}<p class="err" id="err" role="alert"></p><button class="btn primary wide">Save new PIN</button></form>`);
+  $('#cpf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, err = $('#err'), no = newPinError(f); if (no) return (err.textContent = no);
+    err.textContent = 'Saving…';
+    try { await account.changePin(f.pin1.value); closeSheet(); toast('Your new PIN is saved'); } catch (x) { err.textContent = x.message + '.'; }
+  });
+}
+// This phone still has the old PIN, so nothing gets backed up until they sign in again
+async function staleNote() {
+  const a = account.enabled() ? await account.get() : null; if (!a?.stale) return '';
+  return '<div class="note own"><b>🔑 Your PIN was changed on another phone</b><p class="kv">Sign in again with the new one, so this phone keeps backing up.</p><div class="row"><button class="btn small primary" id="stale-in">Sign in again</button></div></div>';
 }
 
 /* ---------- Settings ---------- */
@@ -4137,9 +4191,10 @@ function openSettings() {
   });
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
-    st.textContent = acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
-    bx.innerHTML = acc ? '<button class="btn small" id="bk">Back up now</button>' : '<button class="btn small primary" id="mk">Create sign-in</button>';
+    st.textContent = acc?.stale ? 'Your PIN was changed on another phone. Sign in again with the new one, so this phone keeps backing up.' : acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
+    bx.innerHTML = acc?.stale ? '<button class="btn small primary" id="again">Sign in again</button>' : acc ? '<button class="btn small" id="bk">Back up now</button><button class="btn small" id="chpin">Change PIN</button>' : '<button class="btn small primary" id="mk">Create sign-in</button>';
     $('#mk')?.addEventListener('click', () => drawCreateAccount());
+    $('#again')?.addEventListener('click', () => openSignin(acc.user)); $('#chpin')?.addEventListener('click', changePin);
     $('#bk')?.addEventListener('click', async () => { st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = `Signed in as ${acc.user}. Backed up just now.`; } catch (x) { st.textContent = x.message + '.'; } });
   })();
   const syncSt = async () => { const el = $('#syncst'); if (!el) return; const n = await sync.pending(), last = await db.get('kv', 'lastSync').catch(() => null);

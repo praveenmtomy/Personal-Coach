@@ -114,6 +114,7 @@ async function adminAction(b, opts) {
   const ok = await transact(opts, scope, 'admin', (l) => { const sh = l.accountSheet(), err = l.check(sh, l.findAccount(sh, me, 1), String(b.pin_hash || '')); return err ? { ok: false, error: err } : { ok: true }; }, 'accounts');
   if (!ok.res.ok || !admins(ok.seen).includes(me)) return { ...none, res: { ok: false, error: 'Not allowed' } };
   if (b.action === 'admin_users') return { ...none, res: { ok: true, ...(await opts.db.users()) } };
+  if (b.action === 'admin_pin') { const user = String(b.user || '').trim().toLowerCase(); return transact(opts, { mode: 'mine', me, user }, 'admin_pin', (l) => { const code = l.resetCode(user); return code ? { ok: true, code } : { ok: false, error: 'There is no sign-in with that name' }; }, 'accounts'); }
   if (b.action === 'admin_decide') return transact(opts, { mode: 'timer' }, 'admin_decide', (l) => { l.decideReport(String(b.report), String(b.what)); return { ok: true }; });
   if (b.action === 'admin_reports') return transact(opts, { mode: 'timer' }, 'admin_reports', (l) => {
     const wait = l.rowsOf('reports').filter((r) => String(r.status) === 'waiting'), r = wait[0], data = r?.media ? l.blobGet('report:' + r.id) || '' : '';
