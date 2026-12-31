@@ -52,7 +52,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '114';
+export const APP_VERSION = '115';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -3915,17 +3915,20 @@ const renderHome = async () => { if (state.tab === 'today') await renderToday();
 /* ---------- One small question per visit, once someone has started ---------- */
 const ASKS = {
   signin: ['🔑 Keep your plan safe', 'Pick a name and a PIN, so nothing is lost if you change phones.', 'Save my sign-in', () => drawCreateAccount()],
+  mail: ['📧 In case you forget your PIN', 'Add your email, so we can send you a code to get back in.', 'Add my email', () => mailSheet()],
   goal: ['🎯 Add a target to your goal', 'A clear target and a date keep you going.', 'Pick a target', () => goalSheet()],
   focus: ['💪 Any area you want to work on more?', 'We add a little more there and still train your whole body.', 'Pick areas', () => focusSheet()],
 };
 async function askCard(mood, other) {
-  const p = state.profile, d = ymd(); if (!p.wants || noPlan()) return '';
+  const p = state.profile, d = ymd(), all = !!p.wants && !noPlan(), acc = account.enabled() ? await account.get() : null; // people from before the short sign-up, or without a plan, only get the one about their email
+  if (!all && !(acc?.mailOn && !acc.mail)) return '';
   let v = (await db.get('kv', 'visits').catch(() => null)) || { n: 0 };
   if (v.last !== d) { v = { n: v.n + 1, last: d }; await db.put('kv', v, 'visits'); }
   if (mood.brk || mood.back) return '';
-  const asks = (await db.get('kv', 'asks').catch(() => null)) || {}, open = (k) => !(asks[k]?.no >= 2) && !(asks[k]?.until > d), days = state.settings.startDate ? (parseYmd(d) - parseYmd(state.settings.startDate)) / 864e5 : 0;
+  const asks = (await db.get('kv', 'asks').catch(() => null)) || {}, open = (k) => (all || k === 'mail') && !(asks[k]?.no >= (k === 'mail' ? 1 : 2)) && !(asks[k]?.until > d), days = state.settings.startDate ? (parseYmd(d) - parseYmd(state.settings.startDate)) / 864e5 : 0;
   const can = {
-    signin: async () => v.n >= 2 && account.enabled() && !(await account.get()),
+    signin: async () => v.n >= 2 && account.enabled() && !acc,
+    mail: async () => v.n >= 2 && !!acc?.mailOn && !acc.mail && !acc.stale,
     goal: async () => v.n >= 3 && !isDraft() && !goalsOf(p).length,
     focus: async () => days >= 7 && !isDraft() && !ownCoach() && !p.focus?.length,
   };
@@ -3941,7 +3944,7 @@ function bindAskCard() {
   $('#ask-yes').addEventListener('click', () => ASKS[k][3]());
   $('#ask-no').addEventListener('click', async () => {
     const asks = (await db.get('kv', 'asks')) || {}; await db.put('kv', { ...asks, [k]: { no: (asks[k]?.no || 0) + 1, until: addDays(ymd(), 7) } }, 'asks');
-    box.remove(); toast(`OK. It's in Settings${k === 'signin' ? '' : ', under My plan'}, any time.`);
+    box.remove(); toast(`OK. It's in Settings${k === 'signin' || k === 'mail' ? '' : ', under My plan'}, any time.`);
   });
 }
 
@@ -4064,26 +4067,33 @@ function openSignin(name = '') {
   });
 }
 
-// No email or phone number is kept, so a person has to know you: whoever looks after FitBurrow makes a one-time code on their own page
+// A one-time code goes to the recovery email. Without one, whoever looks after FitBurrow makes a code on their own page
 function forgotPin(name) {
   sheet(`<div class="sheet-head"><h2>Forgot your PIN?</h2><button class="btn small" data-close>Close</button></div>
-    <p>You need a reset code. Ask the person who runs FitBurrow, or the friend who invited you.</p>
     <form class="form" id="fpf"><label>Sign-in name<span class="field"><input name="user" value="${esc(name)}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
       <p class="err" id="err" role="alert"></p>
-      <button class="btn primary wide">${navigator.share ? 'Ask for a code' : 'Copy a message to ask'}</button>
+      <button class="btn primary wide">Email me a code</button>
+      <div class="note" id="fp-none" hidden><p><b>There's no recovery email for this name</b></p><p class="kv">Ask the person who runs FitBurrow for a code, or the friend who invited you.</p><button type="button" class="btn primary small" id="fp-ask">${navigator.share ? 'Ask for a code' : 'Copy a message to ask'}</button></div>
       <button type="button" class="btn wide" id="fp-have">I have a code</button></form>
-    <p class="kv">Still signed in on another phone? Open Settings there and tap Change PIN. You don't need a code.</p>`);
-  const f = $('#fpf'), user = () => f.user.value.trim();
+    <p class="kv fp-tip">Still signed in on another phone? Open Settings there and tap Change PIN. You don't need a code.</p>`);
+  const f = $('#fpf'), user = () => f.user.value.trim(), go1 = f.querySelector('.btn.primary'), none = (on) => { $('#fp-none').hidden = !on; go1.hidden = on; };
   $('#fp-have').addEventListener('click', () => useCode(user()));
+  f.user.addEventListener('input', () => none(false));
   f.addEventListener('submit', async (e) => {
-    e.preventDefault(); if (!user()) return ($('#err').textContent = 'Type your sign-in name first.'); $('#err').textContent = '';
+    e.preventDefault(); const err = $('#err'); if (go1.disabled || go1.hidden) return; if (!user()) return (err.textContent = 'Type your sign-in name first.');
+    err.textContent = 'Sending…'; go1.disabled = true; const name = user();
+    try { const sent = await account.askCode(name); if (!f.isConnected) return; err.textContent = ''; if (sent) useCode(name, true); else none(true); } catch (x) { err.textContent = x.message + '.'; }
+    go1.disabled = false;
+  });
+  $('#fp-ask').addEventListener('click', async () => {
     const text = `Hi! I forgot my FitBurrow PIN. My sign-in name is "${user()}". Can you get me a reset code? (For whoever runs FitBurrow: Settings, Look after FitBurrow, then Forgot PIN next to my name.)`;
     if (navigator.share) return navigator.share({ text }).catch(() => {});
     try { await navigator.clipboard.writeText(text); toast('Copied. Paste it in a message'); } catch { $('#err').textContent = text; }
   });
 }
-function useCode(name) {
+function useCode(name, sent) {
   sheet(`<div class="sheet-head"><h2>Choose a new PIN</h2><button class="btn small" data-close>Close</button></div>
+    ${sent ? '<p>We sent a code to your recovery email. If you can\'t see it, look in your spam folder.</p>' : ''}
     <form class="form" id="ucf"><label>Sign-in name<span class="field"><input name="user" value="${esc(name)}" autocomplete="username" autocapitalize="none" maxlength="24"></span></label>
       <label>Reset code<span class="field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="8 digits"></span></label>
       ${newPins()}
@@ -4097,6 +4107,35 @@ function useCode(name) {
     err.textContent = 'Saving…'; busy = true;
     try { await account.reset(f.user.value, f.code.value, f.pin1.value); err.textContent = 'Done. Loading your plan…'; setTimeout(() => location.reload(), 300); }
     catch (x) { busy = false; err.textContent = x.message + '.'; }
+  });
+}
+// Recovery email: type it, then the code we send there. That way a typing mistake never gives someone else's inbox the key
+async function mailSheet() {
+  const a = await account.get(); if (!a) return;
+  sheet(`<div class="sheet-head"><h2>Recovery email</h2><button class="btn small" data-close>Close</button></div>
+    <p>If you forget your PIN, we email you a code. We never use it for anything else, and your groups can't see it.</p>
+    ${a.mail ? `<p class="kv">Saved now: <b>${esc(a.mail)}</b></p>` : ''}
+    <form class="form" id="mlf"><label>${a.mail ? 'New email' : 'Your email'}<span class="field"><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" maxlength="120"></span></label>
+      <p class="err" id="err" role="alert"></p><button class="btn primary wide">Send me a code to confirm</button>
+      ${a.mail ? '<button type="button" class="btn wide" id="ml-off">Remove my email</button>' : ''}</form>`);
+  const f = $('#mlf'), err = $('#err'); let busy = false;
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); if (busy) return; const to = f.email.value.trim(); if (!f.email.checkValidity() || !to) return (err.textContent = 'Type your email address.');
+    err.textContent = 'Sending…'; busy = true;
+    try { await account.mailAdd(to); if (f.isConnected) mailCode(to); } catch (x) { err.textContent = x.message + '.'; } busy = false;
+  });
+  $('#ml-off')?.addEventListener('click', async () => { if (busy) return; busy = true; try { await account.mailOff(); closeSheet(); toast('Your email is removed'); } catch (x) { err.textContent = x.message + '.'; } busy = false; });
+}
+function mailCode(to) {
+  sheet(`<div class="sheet-head"><h2>Check your email</h2><button class="btn small" data-close>Close</button></div>
+    <p>We sent a code to <b>${esc(to)}</b>. If you can't see it, look in your spam folder.</p>
+    <form class="form" id="mcf"><label>Code<span class="field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="8 digits"></span></label>
+      <p class="err" id="err" role="alert"></p><button class="btn primary wide">Save my email</button><button type="button" class="btn wide" id="mc-back">Use another email</button></form>`);
+  let busy = false; $('#mc-back').addEventListener('click', () => mailSheet());
+  $('#mcf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const err = $('#err'), code = e.target.code.value; if (busy) return; if (code.replace(/\D/g, '').length !== 8) return (err.textContent = 'The code has 8 digits.');
+    err.textContent = 'Saving…'; busy = true;
+    try { await account.mailConfirm(code); $('#ask[data-ask=mail]')?.remove(); closeSheet(); toast('Your recovery email is saved'); } catch (x) { err.textContent = x.message + '.'; } busy = false;
   });
 }
 function changePin() {
@@ -4192,9 +4231,9 @@ function openSettings() {
   if (account.enabled()) (async () => {
     const acc = await account.get(), lb = await db.get('kv', 'lastBackup').catch(() => null), st = $('#accst'), bx = $('#accbtns'); if (!st) return;
     st.textContent = acc?.stale ? 'Your PIN was changed on another phone. Sign in again with the new one, so this phone keeps backing up.' : acc ? `Signed in as ${acc.user}. ${lb ? 'Last backup ' + new Date(lb).toLocaleString() + '.' : 'Not backed up yet.'}` : 'No sign-in yet. Your data is only on this phone.';
-    bx.innerHTML = acc?.stale ? '<button class="btn small primary" id="again">Sign in again</button>' : acc ? '<button class="btn small" id="bk">Back up now</button><button class="btn small" id="chpin">Change PIN</button>' : '<button class="btn small primary" id="mk">Create sign-in</button>';
+    bx.innerHTML = acc?.stale ? '<button class="btn small primary" id="again">Sign in again</button>' : acc ? '<button class="btn small" id="bk">Back up now</button><button class="btn small" id="chpin">Change PIN</button>' + (acc.mailOn || acc.mail ? `<button class="btn small" id="rmail">${acc.mail ? 'Change recovery email' : 'Add recovery email'}</button>` : '') : '<button class="btn small primary" id="mk">Create sign-in</button>';
     $('#mk')?.addEventListener('click', () => drawCreateAccount());
-    $('#again')?.addEventListener('click', () => openSignin(acc.user)); $('#chpin')?.addEventListener('click', changePin);
+    $('#again')?.addEventListener('click', () => openSignin(acc.user)); $('#chpin')?.addEventListener('click', changePin); $('#rmail')?.addEventListener('click', () => mailSheet());
     $('#bk')?.addEventListener('click', async () => { st.textContent = 'Backing up…'; try { await account.backup(); st.textContent = `Signed in as ${acc.user}. Backed up just now.`; } catch (x) { st.textContent = x.message + '.'; } });
   })();
   const syncSt = async () => { const el = $('#syncst'); if (!el) return; const n = await sync.pending(), last = await db.get('kv', 'lastSync').catch(() => null);
@@ -4260,6 +4299,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private database run by the person who shared this app with you. They can see that data. Other people who use the app can't. The database is in Sydney, on a hosting service called Supabase, and a copy is put in a private Google Sheet of the same person every night. If your network blocks Supabase, the app reaches it through another service, Netlify. You can turn backup off any time in Settings.</p>
+    <h3>Recovery email (only if you add one)</h3><p>It's kept with your sign-in and only used to send you a code when you forget your PIN. Your groups can't see it. A company called Brevo delivers the email, so it gets your address and the message. You can change or remove it in Settings.</p>
     <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps and finished workouts if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app's database (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>

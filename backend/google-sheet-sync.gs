@@ -19,7 +19,7 @@ const TABS = {
   // Apple Watch / Apple Health totals for the day, sent by the iPhone Shortcut
   health: ['id', 'person_id', 'date', 'steps', 'exercise_min', 'workouts', 'updated'],
   // Sign-in: the PIN is never stored, only a slow hash of it made on the phone, hashed again here
-  accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated', 'reset'], // reset = a waiting code for a forgotten PIN: its hash, until when, wrong tries
+  accounts: ['id', 'person_id', 'pin_hash', 'fails', 'locked_until', 'updated', 'reset', 'mail'], // reset = a waiting code for a forgotten PIN: its hash, until when, wrong tries. mail = the recovery email and its codes (JSON, see mailOf)
   // Private friend groups. The id is the secret invite code. Members only ever see the groups they joined.
   groups: ['id', 'name', 'owner_id', 'challenge', 'updated'],
   group_members: ['id', 'group_id', 'person_id', 'display_name', 'active', 'updated', 'avatar'],
@@ -751,7 +751,7 @@ function accountSheet() {
 function findAccount(sh, key, col) {
   const n = sh.getLastRow(); if (n < 2) return null;
   const v = sh.getRange(2, 1, n - 1, TABS.accounts.length).getValues();
-  for (let i = 0; i < v.length; i++) if (String(v[i][col]) === String(key)) return { row: i + 2, id: v[i][0], person_id: v[i][1], pin_hash: v[i][2], fails: Number(v[i][3]) || 0, locked: Number(v[i][4]) || 0, reset: String(v[i][6] || '') };
+  for (let i = 0; i < v.length; i++) if (String(v[i][col]) === String(key)) return { row: i + 2, id: v[i][0], person_id: v[i][1], pin_hash: v[i][2], fails: Number(v[i][3]) || 0, locked: Number(v[i][4]) || 0, reset: String(v[i][6] || ''), mail: String(v[i][7] || '') };
   return null;
 }
 function writeAcc(sh, a) { sh.getRange(a.row, 1, 1, 6).setValues([[a.id, a.person_id, a.pin_hash, a.fails, a.locked, new Date()]]); }
@@ -764,14 +764,56 @@ function check(sh, a, hash) {
 }
 // Forgot PIN: the person who looks after FitBurrow makes an 8-digit code for someone they know, who uses it once to choose a new PIN. A new code replaces the last one
 const RESET_HOURS = 24, RESET_TRIES = 5;
+function newCode() {
+  const n = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).slice(0, 6).reduce((t, x) => t * 256 + (x & 255), 0);
+  return String(n % 1e8).padStart(8, '0');
+}
+// The recovery email. to = the confirmed address, add = one waiting to be confirmed, code = an emailed PIN code, day and n = emails today. Only the cloud can send: it takes what is in MAIL_OUT
+const MAIL_MINUTES = 60, MAILS_A_DAY = 6;
+let MAIL_OUT = null;
+function mailOf(a) { try { return JSON.parse(a.mail) || {}; } catch (e) { return {}; } }
+function mailSave(sh, a, m) { a.mail = Object.keys(m).length ? JSON.stringify(m) : ''; sh.getRange(a.row, 8, 1, 1).setValues([[a.mail]]); }
+const mailShown = (m) => (m.to ? m.to.replace(/^(.).*(@.*)$/, '$1•••$2') : '');
+const codeLive = (c) => !!c && c.until > Date.now() && c.tries < RESET_TRIES;
+// Room for one more email about this sign-in? Counts it
+function mailRoom(m) {
+  const day = new Date(Date.now()).toISOString().slice(0, 10); if (m.day !== day) { m.day = day; m.n = 0; }
+  if (m.n >= MAILS_A_DAY) return false; m.n++; return true;
+}
+const TOO_MANY_MAILS = 'That is enough emails for today. Try again tomorrow';
+function mailAction(sh, b, user) {
+  if (b.action === 'reset_ask') { // from someone who isn't signed in, so the answer never shows the address
+    const a = findAccount(sh, user, 0); if (!a) return { ok: false, error: 'No account with that name' };
+    const m = mailOf(a); if (!m.to) return { ok: true, sent: false };
+    if (!mailRoom(m)) return { ok: false, error: TOO_MANY_MAILS };
+    const code = newCode(); m.code = { h: pepper(code), until: Date.now() + MAIL_MINUTES * 6e4, tries: 0 }; mailSave(sh, a, m);
+    MAIL_OUT = { to: m.to, kind: 'reset', code: code, user: a.id }; return { ok: true, sent: true };
+  }
+  const a = findAccount(sh, b.person_id, 1), err = check(sh, a, b.pin_hash); if (err) return { ok: false, error: err };
+  const m = mailOf(a);
+  if (b.action === 'mail_add') {
+    const to = String(b.email || '').trim();
+    if (to.length > 120 || !/^[^\s@<>",;:\\()\[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(to)) return { ok: false, error: 'That email address does not look right' };
+    if (!mailRoom(m)) return { ok: false, error: TOO_MANY_MAILS };
+    const code = newCode(); m.add = { to: to, h: pepper(code), until: Date.now() + MAIL_MINUTES * 6e4, tries: 0 }; mailSave(sh, a, m);
+    MAIL_OUT = { to: to, kind: 'confirm', code: code, user: a.id }; return { ok: true };
+  }
+  if (b.action === 'mail_ok') {
+    if (!codeLive(m.add)) return { ok: false, error: 'That code has run out. Ask for a new code' };
+    if (m.add.h !== pepper(String(b.code || ''))) { m.add.tries++; mailSave(sh, a, m); return { ok: false, error: 'That code is not right' }; }
+    m.to = m.add.to; delete m.add; delete m.code;
+  } else { delete m.to; delete m.add; delete m.code; } // mail_off
+  mailSave(sh, a, m); return { ok: true, mail: mailShown(m) };
+}
 function resetCode(user) {
   const sh = accountSheet(), a = findAccount(sh, user, 0); if (!a) return null;
-  const n = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).slice(0, 6).reduce((t, x) => t * 256 + (x & 255), 0), code = String(n % 1e8).padStart(8, '0');
+  const code = newCode();
   sh.getRange(a.row, 7, 1, 1).setValues([[[pepper(code), Date.now() + RESET_HOURS * 36e5, 0].join('|')]]);
   return code;
 }
 function account(b) {
-  const sh = accountSheet(), user = String(b.user || '').trim().toLowerCase();
+  const sh = accountSheet(), user = String(b.user || '').trim().toLowerCase(); MAIL_OUT = null;
+  if (['reset_ask', 'mail_add', 'mail_ok', 'mail_off'].indexOf(b.action) >= 0) return mailAction(sh, b, user);
   if (b.action === 'signup') {
     if (!/^[a-z0-9 ._-]{2,24}$/.test(user) || !b.person_id || !b.pin_hash) return { ok: false, error: 'Use 2 to 24 letters or numbers for the name' };
     const a = findAccount(sh, user, 0);
@@ -779,31 +821,37 @@ function account(b) {
     const mine = findAccount(sh, b.person_id, 1);
     if (mine && mine.id !== user) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + mine.id }; sh.deleteRow(mine.row); }
     if (mine && mine.id === user && mine.pin_hash !== pepper(b.pin_hash)) { const err = check(sh, mine, b.old_hash || ''); if (err) return { ok: false, error: 'This phone already has a sign-in: ' + user + '. Use the PIN you chose before' }; }
-    const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date(), ''];
+    const row = [user, b.person_id, pepper(b.pin_hash), 0, 0, new Date(), '', (mine || a || {}).mail || ''];
     const again = findAccount(sh, user, 0);
-    if (again) sh.getRange(again.row, 1, 1, 7).setValues([row]); else sh.appendRow(row);
+    if (again) sh.getRange(again.row, 1, 1, 8).setValues([row]); else sh.appendRow(row);
     return { ok: true, user };
   }
   if (b.action === 'signin') {
     const a = findAccount(sh, user, 0), err = check(sh, a, b.pin_hash);
     if (err) return { ok: false, error: err };
     const text = blobGet('backup:' + a.person_id);
-    return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
+    return { ok: true, user, person_id: a.person_id, mail: mailShown(mailOf(a)), backup: text ? JSON.parse(text) : null };
   }
   if (b.action === 'reset') {
-    const a = findAccount(sh, user, 0), r = a && a.reset ? a.reset.split('|') : [];
+    const a = findAccount(sh, user, 0), r = a && a.reset ? a.reset.split('|') : [], m = a ? mailOf(a) : {}, h = pepper(String(b.code || ''));
+    const own = r.length === 3 && Number(r[1]) > Date.now() && Number(r[2]) < RESET_TRIES, sent = codeLive(m.code); // from the owner's page, or by email
     if (!b.pin_hash) return { ok: false, error: 'Choose a new PIN' };
-    if (r.length !== 3 || Number(r[1]) < Date.now() || Number(r[2]) >= RESET_TRIES) return { ok: false, error: 'There is no working code for that name. Ask for a new code' };
-    if (r[0] !== pepper(String(b.code || ''))) { sh.getRange(a.row, 7, 1, 1).setValues([[[r[0], r[1], Number(r[2]) + 1].join('|')]]); return { ok: false, error: 'That code is not right' }; }
+    if (!own && !sent) return { ok: false, error: 'There is no working code for that name. Ask for a new code' };
+    if (!(own && r[0] === h) && !(sent && m.code.h === h)) {
+      if (own) sh.getRange(a.row, 7, 1, 1).setValues([[[r[0], r[1], Number(r[2]) + 1].join('|')]]);
+      if (sent) { m.code.tries++; mailSave(sh, a, m); }
+      return { ok: false, error: 'That code is not right' };
+    }
+    delete m.code; mailSave(sh, a, m);
     sh.getRange(a.row, 1, 1, 7).setValues([[a.id, a.person_id, pepper(b.pin_hash), 0, 0, new Date(), '']]);
     const text = blobGet('backup:' + a.person_id);
-    return { ok: true, user, person_id: a.person_id, backup: text ? JSON.parse(text) : null };
+    return { ok: true, user, person_id: a.person_id, mail: mailShown(mailOf(a)), backup: text ? JSON.parse(text) : null };
   }
   if (b.action === 'backup') {
     const a = findAccount(sh, b.person_id, 1), right = a && a.locked > Date.now() && a.pin_hash === pepper(b.pin_hash), err = right ? null : check(sh, a, b.pin_hash); // someone guessing at a name must not stop its own phone from backing up
     if (err) return { ok: false, error: err };
     blobPut('backup:' + a.person_id, JSON.stringify(b.data || {}));
-    return { ok: true, at: Date.now() };
+    return { ok: true, at: Date.now(), mail: mailShown(mailOf(a)) };
   }
   return { ok: false, error: 'Unknown action' };
 }
