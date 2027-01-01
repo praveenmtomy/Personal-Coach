@@ -21,11 +21,17 @@ Going back: first release the app with the Google address in `config.js`, give p
 ## Second address
 `net.js` in the app uses `BACKUP_URL` by itself when the first address is dead and the second one answers, and goes back later. It never repeats a request while the first address still answers. In the test version Netlify passes `/api` on to the same server (`_redirects`). Live chat has no second address: the app then asks every few seconds.
 
+## Photos and file storage (v116)
+- A new photo is saved in `fb.blobs` with the rest of its request. The next nightly copy puts it in the private bucket (`backups`, `blobs/<sha256>`), reads it back, and only then empties the picture in the database; `fb.blobs.sha` says where it is. Live photos and the nightly copies share that one file, so a photo counts once towards the 1 GB. `fb_backup_old` never clears a file that is in use.
+- Apply migration `20270101000015` before deploying the functions, and deploy those before the app. Once a night has passed, don't put an older version of the functions back: it can't read the files, so photos would look expired.
+- The photo diary (`diary` tab, `diary_*` actions) is left out of the nightly copy in the Google Sheet, because it only grows. Each phone keeps its own copy, and sends it again when the server has never heard of a photo.
+- The owner's page shows how full the free plan is. Above 900 MB of files or 440 MB of database, new photos are refused; nothing that is there is touched.
+
 ## Nightly copies
 - `functions/api/backup.js`, started by the `fb-backup` cron job at 18:40 UTC. Tables go to the private storage bucket `backups` under the day, each photo once under `blobs/`. Every copy is read back before it counts (`fb_ops.backups`). 14 nights are kept, 5 when the bucket passes 700 MB.
 - Putting one back: set `import_key` and `import_until` in `fb.props` as for copying the Sheet, then POST `/restore?day=YYYY-MM-DD` with the key in the `x-import` header. It checks the copy first and also copies what is there now (`kept` in the answer), so it can be undone. Nobody should be using the app meanwhile.
 - A second copy goes to the Google Sheet every night (`cloudCopy` in the .gs, through `/export`). The keys needed to read PINs and send notifications stay in that script's properties.
-- Test: `tools/cloud/backup.test.mjs`.
+- Test: `tools/cloud/backup.test.mjs`; the photo diary in the real app: `tools/cloud/diary.test.mjs`.
 
 ## Test version of the app
 `node tools/cloud/build-test.mjs <empty folder>` makes a copy of the app that uses this database and is marked TEST everywhere. Host it at an address of its own, never under the live app's address: data on a phone belongs to the address. Made-up people only.
