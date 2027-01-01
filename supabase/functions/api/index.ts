@@ -37,7 +37,7 @@ const TELL: Record<string, string> = { chat: 'chat', photos: 'board', photo_reac
 async function after(out: any, body: any, s: Record<string, string>) {
   const jobs: Promise<unknown>[] = [];
   if (out.push?.length) jobs.push(sendAll(out.push, s, FROM).then((p: unknown) => rpc('fb_push_results', { p })));
-  const g = body?.group ? String(body.group).trim().toLowerCase() : '', kinds = new Set((out.changed || []).map((c: { t: string }) => TELL[c.t]).filter(Boolean));
+  const g = body?.group ? String(out.res?.group?.id || body.group).trim().toLowerCase() : '', kinds = new Set((out.changed || []).map((c: { t: string }) => TELL[c.t]).filter(Boolean));
   const gids = g ? [g] : body?.action === 'photo_post' && Array.isArray(body.groups) ? body.groups.map(String) : [];
   if (kinds.size && gids.length && out.res?.ok) jobs.push(fetch(`${URL_}/realtime/v1/api/broadcast`, { method: 'POST', headers: auth, body: JSON.stringify({ messages: gids.flatMap((x: string) => [...kinds].map((k) => ({ topic: 'g:' + live(x, s), event: k, payload: {}, private: false }))) }) }).then(async (r) => { if (!r.ok) console.error('live', r.status, await r.text()); else await r.body?.cancel(); }));
   await Promise.allSettled(jobs);

@@ -1,6 +1,7 @@
 // How much one address can do in a day, and how much new data everyone together can add. Generous: whole mobile networks in India share an address, and so does everyone who comes through Netlify or the old Google address.
+// Wrong PINs never stop a sign-up: a crowd on one Wi-Fi mistypes a lot, and a sign-up can't be used to try someone's PIN (that needs their phone id, and locks after 5).
 // The totals only ever stop new sign-ups, groups and pictures, so nobody can switch chat, backups or sign-in off for other people.
-export const LIMITS = { mine: { signup: 60, group: 60, fail: 100, bytes: 150e6 }, all: { signup: 400, group: 400, bytes: 600e6 } };
+export const LIMITS = { mine: { signup: 120, group: 60, fail: 200, bytes: 150e6 }, all: { signup: 400, group: 400, bytes: 600e6 } };
 const READS = new Set(['group_board', 'group_inbox', 'chat_list', 'chat_unread', 'chat_photo', 'photo_get', 'group_mine', 'recipe_list', 'recipe_get', 'block_list']), BACKUP = 3e6, FIELD = 20000;
 const grows = (b, act) => ['signup', 'group_create', 'photo_post', 'recipe_save', 'set_avatar'].includes(act) || (act === 'chat_send' && !!b.media);
 const no = (error) => ({ push: [], report: null, changed: [], res: { ok: false, error } }), TODAY = 'Too many tries for today. Please try again tomorrow';
@@ -12,7 +13,7 @@ export async function limited(body, size, hit, run, shared = false) {
   if (READS.has(act)) return run(body);
   const h = await count({ bytes: size, fail: 0, signup: act === 'signup' ? 1 : 0, group: act === 'group_create' ? 1 : 0 });
   const over = (k) => h.mine[k] > LIMITS.mine[k], all = (k) => (h.all[k] || 0) > LIMITS.all[k], small = size < 5000 && (shared || act === 'chat_send' || act === 'signin' || act === 'reset');
-  if ((over('bytes') && !small) || (act === 'signup' && over('signup')) || (act === 'group_create' && over('group')) || (pin && act !== 'backup' && over('fail'))) return no(TODAY);
+  if ((over('bytes') && !small) || (act === 'signup' && over('signup')) || (act === 'group_create' && over('group')) || (pin && act !== 'backup' && act !== 'signup' && over('fail'))) return no(TODAY);
   if (grows(body, act) && (h.full || all('bytes') || (act === 'signup' && all('signup')) || (act === 'group_create' && all('group')))) { console.error('TOTAL LIMIT', act, JSON.stringify(h.all), h.full ? 'FULL' : ''); return no('FitBurrow is full right now. Please try again tomorrow'); }
   const out = await run(body), wrong = pin && out.res && !out.res.ok && /PIN|sign-in|code|Not allowed|No account|Too many tries/i.test(out.res.error || '');
   if (wrong || !out.res?.ok) await count({ ...(wrong ? { fail: 1 } : {}), bytes: -size, ...(act === 'signup' && !out.res?.ok ? { signup: -1 } : {}) });
