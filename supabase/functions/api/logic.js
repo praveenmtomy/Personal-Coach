@@ -62,6 +62,9 @@ const TABS = {
   chal_days: ['id', 'group_id', 'person_id', 'cid', 'days', 'updated'],
   // Our recipes: person_id = whose recipe it is, saved_by = who put it in the book. Pictures are in "blobs" and stay until the recipe is taken out
   recipes: ['id', 'group_id', 'person_id', 'saved_by', 'title', 'how', 'file_id', 'how_file', 'thumb', 'photo_id', 'added', 'updated'],
+  // Photo diary: one photo per workout, only for the person who added it, kept until they delete it. The phone makes the id (person:key); the picture is in "blobs" as diary:<file_id>.
+  // file_id empty = deleted, so their other phones delete it too
+  diary: ['id', 'person_id', 'date', 'file_id', 'updated'],
   // Each person's time zone, so "active today" follows their own clock. Groups only see whether someone was active, never the zone
   zones: ['id', 'person_id', 'tz', 'updated'],
   // Who blocked whom. It works both ways and in every group, and the other person is never told. name = as they were called then
@@ -72,7 +75,7 @@ const TABS = {
 const CHAT_DAYS = 30;
 // How long photos and videos are kept (feed and chat). Change this one number to keep them for less time; the app shows whatever is set here.
 const PHOTO_DAYS = 5;
-const GROUP_ACTIONS = ['report_send', 'block_on', 'block_off', 'block_list', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'chal_mark', 'webpush_on', 'webpush_off', 'remind_set', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
+const GROUP_ACTIONS = ['diary_list', 'diary_add', 'diary_get', 'diary_off', 'report_send', 'block_on', 'block_off', 'block_list', 'recipe_list', 'recipe_get', 'recipe_save', 'recipe_love', 'recipe_off', 'plan_add', 'plan_reply', 'plan_off', 'daily_answer', 'chat_unread', 'chat_list', 'chat_send', 'chat_photo', 'chat_react', 'chat_delete', 'photo_react', 'photo_comment', 'set_avatar', 'photo_post', 'photo_get', 'photo_delete', 'delete_me', 'group_inbox', 'group_cheer', 'group_create', 'group_join', 'group_leave', 'group_mine', 'group_board', 'group_edit', 'group_remove', 'chal_mark', 'webpush_on', 'webpush_off', 'remind_set', 'ask_reply', 'buddy_ask', 'buddy_reply', 'buddy_off', 'buddy_done', 'buddy_say'];
 
 function doPost(e) {
   const early = cloudPost(e); if (early) return early;
@@ -452,11 +455,42 @@ function cleanPhotos() {
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), cutoff = Utilities.formatDate(new Date(Date.now() - PHOTO_DAYS * 864e5), tz, 'yyyy-MM-dd');
   rowsOf('photos').reverse().forEach((ph) => { if (ymd2(ph.date, tz) <= cutoff) dropPhoto(ph); });
 }
+// Photo diary: a person's own workout photos. Nobody else can ask for them
+const DIARY_DAY = 60, DIARY_MAX = 3000;
+function diaryAction(b, me) {
+  const mine = rowsOf('diary').filter((r) => String(r.person_id) === me), keyIn = (r) => String(r.id).slice(me.length + 1);
+  // v = which picture it is now (empty: deleted), so a phone knows when it has an old one
+  if (b.action === 'diary_list') return { ok: true, photos: mine.map((r) => ({ key: keyIn(r), date: ymd2(r.date, 'UTC'), v: String(r.file_id || '') })) };
+  const key = typeof b.key === 'string' ? b.key : ''; if (!/^[A-Za-z0-9-]{3,60}$/.test(key)) return { ok: false, error: 'That photo isn\'t there' };
+  const row = mine.filter((r) => keyIn(r) === key)[0];
+  if (b.action === 'diary_get') {
+    const data = row && row.file_id ? blobGet('diary:' + row.file_id) : null;
+    return data ? { ok: true, image: data, v: String(row.file_id) } : { ok: false, error: 'That photo isn\'t there any more' };
+  }
+  if (b.action === 'diary_off') {
+    if (row && row.file_id) { blobDel('diary:' + row.file_id); groupSheet('diary').getRange(row._row, 4, 1, 2).setValues([['', new Date()]]); }
+    return { ok: true };
+  }
+  if (b.action === 'diary_add') {
+    // without a sign-in nobody could ever get the photos back, so then they stay on the phone
+    if (!rowsOf('accounts').some((a) => String(a.person_id) === me)) return { ok: false, error: 'Create a sign-in first' };
+    if (!isJpeg(b.image, 700000)) return { ok: false, error: 'That photo is too big' };
+    if (!/^\d{4}-\d\d-\d\d$/.test(String(b.date)) || isNaN(Date.parse(b.date)) || Date.parse(b.date) > Date.now() + 2 * 864e5) return { ok: false, error: 'The date is not right' };
+    if (mine.filter((r) => r.file_id && Date.now() - msOf(r.updated) < 864e5).length >= DIARY_DAY) return { ok: false, error: 'You can add ' + DIARY_DAY + ' photos a day. The rest follow tomorrow' };
+    if (!row && mine.length >= DIARY_MAX) return { ok: false, error: 'Your photo diary is full' };
+    const fileId = Utilities.getUuid(), v = [me + ':' + key, me, String(b.date), fileId, new Date()];
+    blobPut('diary:' + fileId, String(b.image));
+    if (row) { if (row.file_id) blobDel('diary:' + row.file_id); groupSheet('diary').getRange(row._row, 1, 1, v.length).setValues([v]); } else groupSheet('diary').appendRow(v);
+    return { ok: true, v: fileId };
+  }
+  return { ok: false, error: 'Unknown action' };
+}
 // "Delete my data": removes every row about this person, the groups they run, their sign-in, backup and photos.
 function deleteMe(me) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const owned = {}; rowsOf('groups').forEach((g) => { if (String(g.owner_id) === me) owned[String(g.id)] = true; });
   rowsOf('photos').forEach((ph) => { if (String(ph.person_id) === me) blobDel('photo:' + ph.file_id); });
+  rowsOf('diary').forEach((d) => { if (String(d.person_id) === me && d.file_id) blobDel('diary:' + d.file_id); });
   const msgs = {}; rowsOf('chat').forEach((c) => { if (String(c.person_id) === me || owned[String(c.group_id)]) { if (c.file_id) blobDel('chat:' + c.file_id); msgs['chat:' + c.id] = true; } });
   dropRows('photo_reacts', (r) => msgs[String(r.photo_id)]);
   dropRecipes((r) => String(r.person_id) === me || owned[String(r.group_id)]);
@@ -526,6 +560,7 @@ function groupAction(b) {
     return { ok: true, group: { id, name, owner: true } };
   }
   if (b.action === 'delete_me') return deleteMe(me);
+  if (/^diary_/.test(b.action)) return diaryAction(b, me);
   if (b.action === 'webpush_on') return webpushOn(b, me);
   if (b.action === 'webpush_off') return webpushOff(b, me);
   if (b.action === 'remind_set') return remindSet(b, me);
@@ -699,7 +734,7 @@ function groupAction(b) {
 function upsert(r) {
   if (typeof r.type !== 'string') return; // a list with one name in it would get past the checks below
   const cols = TABS[r.type];
-  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports') return;
+  if (!cols || !r.row || r.type === 'accounts' || r.type === 'groups' || r.type === 'group_members' || r.type === 'cheers' || r.type === 'photos' || r.type === 'photo_reacts' || r.type === 'photo_comments' || r.type === 'chat' || r.type === 'web_push' || r.type === 'reminders' || r.type === 'breaks' || r.type === 'zones' || r.type === 'asks' || r.type === 'buddies' || r.type === 'plans' || r.type === 'plan_replies' || r.type === 'daily' || r.type === 'chal_days' || r.type === 'recipes' || r.type === 'blocks' || r.type === 'reports' || r.type === 'diary') return;
   if (r.type === 'health') {
     r.row.date = String(r.row.date).slice(0, 10);
     r.row.id = r.row.person_id + ':' + r.row.date;

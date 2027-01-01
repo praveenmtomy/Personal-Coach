@@ -785,3 +785,15 @@ button.ch-q{min-height:44px;cursor:pointer}.ch-q b{display:block;font-size:.8125
 #sheet.typing .qreply,#sheet.typing #chf~.kv{display:none}#sheet.typing .ch-pv{max-height:120px;overflow:hidden}
 .ow-code{font:700 1.6rem var(--head);letter-spacing:.08em;margin:4px 0}.ow-p>.btn{margin-top:6px}
 #si-forgot{align-self:center;display:block;margin:4px auto 0}
+
+/* v116 photo diary */
+.dp-add{display:block;margin:-2px 0 12px 4px}.dp-for{margin:0 0 10px}
+.dp-th{display:block;width:88px;height:88px;padding:0;border:0;border-radius:14px;overflow:hidden;background:var(--line);margin:0 0 12px}.dp-th img,.dp-d img,.dp-side img{width:100%;height:100%;object-fit:cover;display:block}
+.dp-far{display:grid;place-items:center;width:100%;height:100%;font-size:1.25rem;opacity:.6}
+.dp-d{position:relative;aspect-ratio:1;min-height:44px;border-radius:12px;display:grid;place-items:center;color:var(--mute);font-variant-numeric:tabular-nums;background:color-mix(in srgb,var(--line) 35%,transparent)}.dp-d.today{outline:2px solid var(--teal);outline-offset:-2px}
+button.dp-d{border:0;padding:0;overflow:hidden}.dp-d.has b{position:absolute;left:4px;bottom:3px;color:#fff;font-size:.8125rem;text-shadow:0 0 3px #000,0 1px 3px #000}.dp-d i{position:absolute;right:3px;top:3px;min-width:18px;border-radius:9px;background:#000a;color:#fff;font:600 .6875rem/18px inherit;font-style:normal}
+.dp-empty{text-align:center;padding:12px 8px}.dp-empty .big-emoji{margin:0}
+.dp-big{min-height:160px;display:grid;place-items:center;border-radius:16px;overflow:hidden;background:light-dark(#0000000d,#ffffff12)}.dp-big img{max-width:100%;max-height:52vh;display:block}
+.dp-nav{margin:10px 0}.dp-nav span{text-align:center;font-weight:600}.dp-nav small{display:block;font-weight:400}
+.dp-two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.dp-two .btn{min-height:44px}
+.dp-cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dp-cmp .lbl{margin:0 0 6px;text-align:center}.dp-side{aspect-ratio:3/4;border-radius:14px;overflow:hidden;background:var(--line)}.dp-date{text-align:center;margin:6px 0 0;font-weight:600}.dp-apart{text-align:center;font-size:1.25rem;font-weight:700;margin:0 0 10px}

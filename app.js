@@ -19,6 +19,7 @@ import * as upd from './update.js';
 import * as bud from './buddy.js';
 import * as tog from './together.js';
 import * as rcp from './recipes.js';
+import * as dia from './diary.js';
 import * as safe from './safety.js';
 import { newBests, allBests } from './bests.js';
 import { numField, pickField, revealField, noteField, pinPad, bindHold } from './tap.js';
@@ -52,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '115';
+export const APP_VERSION = '116';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -93,6 +94,8 @@ async function boot() {
   const syncReady = sync.init(state.profile);
   db.get('kv', 'unread').then((u) => { if (u?.groups && !unreadAt) { unread = u.groups; paintUnread(); push.showUnread(unread); } }).catch(() => {}); syncReady.then(() => refreshUnread(true)).then(() => push.keepFresh()).catch(() => {});
   syncReady.then(() => rem.send(state.settings)).catch(() => {});
+  dia.onChange(() => { if (state.tab === 'history' && !$('#sheet').open && !document.activeElement?.matches?.('textarea,input')) renderHistory(); });
+  syncReady.then(() => dia.start()).catch(() => {});
   // being in a group shares active days (fixes phones where the old sharing flag was lost); share past days once
   syncReady.then(async () => {
     if (!state.profile || !(await myGroups()).length) return;
@@ -309,7 +312,7 @@ async function drawToday(run, at) {
   view.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => quickSheet()));
   bindFavs(view); $('#heart')?.addEventListener('click', () => heartTap(state.session));
   $('#q-new')?.addEventListener('click', () => makeQuick({ ...state.quick, easy: isEasy(state.quick), seed: (state.quick.seed || 0) + 1 }));
-  $('#hero-photo')?.addEventListener('click', () => photoSheet());
+  $('#hero-photo')?.addEventListener('click', async () => photoSheet(null, { own: !(sync.enabled() && (await myGroups()).length) }));
   $('#hero-rec')?.addEventListener('click', () => recoverySheet());
   view.querySelectorAll('[data-qk]').forEach((b) => b.addEventListener('click', () => quickLog(+b.dataset.qk)));
   bindInbox(renderToday); bindBuddy();
@@ -1259,8 +1262,11 @@ function drawChart(el, inKg, g1kg, g2) {
 const STRENGTH = 'Strength training', isOwnWorkout = (what) => what === STRENGTH || what === 'My workout';
 const ACTIVITIES = [STRENGTH, 'Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
-let histMonth = null, histSel = null;
+let histMonth = null, histSel = null, histPhotos = false;
+const histSeg = () => `<div class="seg" role="tablist">${[['', 'Calendar'], ['1', '📸 Photos']].map(([k, l]) => `<button role="tab" aria-selected="${!!k === histPhotos}" class="${!!k === histPhotos ? 'on' : ''}" data-hm="${k}">${l}</button>`).join('')}</div>`;
+const bindHistSeg = () => view.querySelectorAll('[data-hm]').forEach((b) => b.addEventListener('click', () => { histPhotos = !!b.dataset.hm; if (histPhotos) phMonth = null; renderHistory(); }));
 async function renderHistory() {
+  if (histPhotos) return renderPhotos();
   histSel ??= ymd();
   const sel = parseYmd(histSel);
   histMonth ??= new Date(sel.getFullYear(), sel.getMonth(), 1);
@@ -1288,11 +1294,13 @@ async function renderHistory() {
   }
   const monthName = m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const trainedThisMonth = Object.entries(by).filter(([k, x]) => k.startsWith(ymd(first).slice(0, 7)) && (x.s.length || x.day?.extra?.length)).length;
-  view.innerHTML = `<div class="cal-head"><button class="btn small" id="pm" aria-label="Previous month">‹</button><h2>${esc(monthName)}</h2><button class="btn small" id="nm" aria-label="Next month">›</button></div>
+  if (histPhotos || state.tab !== 'history') return; // another view was opened meanwhile
+  view.innerHTML = `${histSeg()}<div class="cal-head"><button class="btn small" id="pm" aria-label="Previous month">‹</button><h2>${esc(monthName)}</h2><button class="btn small" id="nm" aria-label="Next month">›</button></div>
     <p class="kv">${trainedThisMonth} active day${trainedThisMonth === 1 ? '' : 's'} this month</p>
     <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="cal-w">${d}</span>`).join('')}${cells.join('')}</div>
     <p class="legend big"><span><b class="sq tr"></b>Workout</span><span><b class="sq ex"></b>Walk or sport</span>${[['m-vd', 'Video'], ['m-nt', 'Note'], ['m-wt', 'Weigh-in'], ['m-hw', 'Apple Watch active']].filter(([c]) => cells.some((h) => h.includes(c))).map(([c, l]) => `<span><b class="${c}"></b>${l}</span>`).join('')}</p>
     <div id="dayv"></div>`;
+  bindHistSeg();
   $('#pm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderHistory(); });
   $('#nm').addEventListener('click', () => { histMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderHistory(); });
   view.querySelectorAll('.cal-d').forEach((b) => b.addEventListener('click', () => { histSel = b.dataset.d; renderHistory(); }));
@@ -1302,7 +1310,8 @@ const sessionDone = (s) => s.pain != null || s.notes || Object.values(s.log || {
 async function renderDay(d, x) {
   const dayRec = x.day || { kind: 'day', date: d, note: '', extra: [] };
   const wk = (await db.get('kv', weekNoteKey(d)).catch(() => null)) || { kind: 'week', week: weekKey(d), note: '' };
-  const kgThen = await weightOn(d);
+  const kgThen = await weightOn(d), photos = Object.fromEntries((await dia.list().catch(() => [])).map((p) => [p.key, p])), used = new Set();
+  const pic = (key, attr) => { if (photos[key]) { used.add(key); return dayPhoto(photos[key]); } return `<button class="linkish dp-add" ${attr}>📸 Add a photo</button>`; };
   const sess = x.s.map((s) => {
     const plan = PROGRAM?.days[s.day];
     const rows = Object.entries(s.log || {}).map(([id, sets]) => {
@@ -1312,14 +1321,15 @@ async function renderDay(d, x) {
       return `<li><b>${esc(EXERCISES[id]?.name || id)}</b>${done.length ? ': ' + done.map((t) => `${esc(wt(t.kg || 0))} × ${esc(t.reps || '?')}`).join(', ') : ''}${note ? `<br><span class="kv">${esc(note)}</span>` : ''}</li>`;
     }).join('');
     return `<div class="note"><b>${esc(s.quick?.name || (s.quick && sessionTitle(s)) || plan?.title || ({ rest: 'Daily routine', back: 'Daily routine' }[s.day] || 'Session ' + s.day))}</b>${s.pain != null ? ` · back pain ${esc(s.pain)}/10` : ''}
-      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}${favSource(s) ? `<button class="linkish fav-h" data-hfav="${esc(s.id)}">${favOf(s) ? '♥ In your favourites' : '♡ Save to do again'}</button>` : ''}`;
+      <ul class="loglist">${rows || '<li class="kv">No sets logged</li>'}</ul>${s.notes ? `<p class="kv" style="margin:4px 0 0">${esc(s.notes)}</p>` : ''}${sessionDone(s) && (plan?.items?.length || s.quick) ? calHtml({ what: 'session', mins: planMins(s), bodyKg: kgThen, worn: s.worn }) : ''}</div>${sessionDone(s) && (plan?.items?.length || s.quick) ? wornSlot(s.worn, `data-wsess="${esc(s.id)}"`) : ''}${favSource(s) ? `<button class="linkish fav-h" data-hfav="${esc(s.id)}">${favOf(s) ? '♥ In your favourites' : '♡ Save to do again'}</button>` : ''}${pic(dia.sessionKey(s.id), `data-dps="${esc(s.id)}"`)}`;
   }).join('');
   const vids = x.v.map((v) => `<button class="vrow" data-open="${v.id}"><span>${esc(EXERCISES[v.ex]?.name || 'Clip')}</span>${v.summary?.score != null ? `<span class="rep ${v.summary.score >= 80 ? 'good' : v.summary.score >= 60 ? 'check' : 'fix'}">${v.summary.score}</span>` : ''}</button>`).join('');
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
     ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>${calHtml({ ...e, bodyKg: kgThen })}
-      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}`).join('')}
+      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}${pic(e.photo, `data-dpx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}${pic(e.photo, `data-dpx="${i}"`)}`).join('')}
     ${sess}
+    ${Object.values(photos).filter((p) => p.date === d && !used.has(p.key)).map(dayPhoto).join('')}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps${x.hw.exercise_min > 0 ? ` · ${esc(x.hw.exercise_min)} exercise min` : ''}${x.hw.workouts > 0 ? ' · workout done' : ''}</p>` : ''}
     ${x.b ? `<p class="kv">Weigh-in: ${x.b.weight != null ? esc(wt(x.b.weight)) : ''}${x.b.waist != null ? ' · waist ' + esc(waist(x.b.waist)) : ''}</p>` : ''}
     ${vids ? `<h3 class="h3">Videos</h3>${vids}` : ''}
@@ -1336,7 +1346,10 @@ async function renderDay(d, x) {
   view.querySelectorAll('[data-addact]').forEach((b) => b.addEventListener('click', () => (b.dataset.addact === STRENGTH ? ptSheet(d, null, STRENGTH) : activitySheet(d, null, b.dataset.addact))));
   view.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => activitySheet(d, +b.dataset.aedit)));
   view.querySelectorAll('[data-xedit]').forEach((b) => b.addEventListener('click', () => ptSheet(d, +b.dataset.xedit)));
-  view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); }));
+  view.querySelectorAll('[data-xdel]').forEach((b) => b.addEventListener('click', async () => { const [was] = dayRec.extra.splice(+b.dataset.xdel, 1); await saveDay(); renderHistory(); if (photos[was?.photo]) toast('Removed. Its photo is still in your photo diary.'); }));
+  bindDayPhotos($('#dayv'), photos);
+  view.querySelectorAll('[data-dps]').forEach((b) => b.addEventListener('click', () => photoSheet(null, { own: true, target: sessionTarget(x.s.find((s) => s.id === b.dataset.dps)) })));
+  view.querySelectorAll('[data-dpx]').forEach((b) => b.addEventListener('click', () => photoSheet(null, { own: true, target: extraTarget(d, +b.dataset.dpx, dayRec.extra[+b.dataset.dpx]) })));
   view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => showResult(+b.dataset.open)));
   view.querySelectorAll('[data-wx]').forEach((b) => b.addEventListener('click', () => wornSheet(dayRec.extra[+b.dataset.wx].worn, async (w) => { dayRec.extra[+b.dataset.wx].worn = w; await saveDay(); })));
   view.querySelectorAll('[data-hfav]').forEach((b) => b.addEventListener('click', () => heartTap(x.s.find((s) => s.id === b.dataset.hfav))));
@@ -1526,7 +1539,7 @@ async function heroHtml(mood, goalCard = '') {
   const btn = brk && !doneToday ? '' : back && noPlan() ? '<button class="btn primary wide big" id="hero-walk">🚶 I walked for 10 minutes</button>'
     : back && !going ? '<button class="btn primary wide big" id="hero-ten">Start 10 easy minutes ▸</button>'
     : isDraft() ? `<button class="btn primary wide big" id="hero-go" data-go="${k in PROGRAM.days ? k : nextDay(new Date())}">Start my first workout ▸</button><p class="kv small pv-first">First, a few quick questions so it's safe for you.</p>`
-    : doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : '')
+    : doneToday ? (inGroups ? '<button class="btn primary wide big" id="hero-photo">📸 Share your workout photo</button>' : (await photoTarget()).title ? '<button class="btn primary wide big" id="hero-photo">📸 Add a photo of it</button>' : '')
     : ownCoach() && !(back && going) ? '<button class="btn primary wide big" data-pt>🏋️ Log my workout</button>'
     : going ? '<button class="btn primary wide big" id="hero-go" data-go="quick">Start ' + esc(state.quick.name || 'quick workout') + ' ▸</button>'
     : planned ? `<button class="btn primary wide big" id="hero-go" data-go="${k}">Start ${esc(planned.title)} ▸</button>` : '<button class="btn primary wide big" data-quick>⚡ Build a quick workout</button>';
@@ -1581,7 +1594,7 @@ async function activitySheet(date, at, what, start = {}) {
     await db.put('kv', rec, dayKey(date)); sync.day(rec); fun.buzz();
     if (!old) badgeCheckQuiet();
     if (await wornNext(date, old ? at : rec.extra.length - 1)) return;
-    closeSheet(true); toast(old ? 'Saved' : `${what} logged`); go(state.tab);
+    closeSheet(true); toast(old ? 'Saved' : `${what} logged`, old ? [] : [['📸 Add a photo', () => photoSheet(null, { own: true, target: extraTarget(date, rec.extra.length - 1, item) })]]); go(state.tab);
   });
 }
 let toastT = 0;
@@ -1601,14 +1614,14 @@ async function celebrate(s, day) {
     ${fresh.map((id) => { const b = fun.badge(id); return `<div class="badge new"><span>${b[1]}</span><b>${esc(b[2])}</b><small>${esc(b[3])}</small></div>`; }).join('')}
     ${bestsHtml(bests, groups, tags)}
     <div id="wornq"></div>
-    ${groups.length ? '<button class="btn primary wide" id="cel-photo">📸 Share a photo with your group</button>' : ''}
+    <button class="btn primary wide" id="cel-photo">📸 ${groups.length ? 'Share a photo with your group' : 'Add a photo'}</button>
     ${day && !s.guide?.cool && !(s.pain > 3) ? `<button class="btn wide rc-btn" id="cel-cool">🌿 Cool down · ${guideMins(guideFor('cool', day))} min</button>` : ''}
     <button class="btn wide rc-btn" id="cel-rec">🧊 Find recovery near me</button>
     ${!favSource(s) || favOf(s) ? '' : '<button class="btn wide" id="cel-fav" style="margin-top:8px">♡ Save to do again</button>'}
     <button class="btn wide" data-close style="margin-top:8px">Done</button></div>`);
   $('#cel-fav')?.addEventListener('click', async (e) => { const b = e.currentTarget; b.disabled = true; await addFav(s); b.textContent = '♥ Saved to your favourites'; if (state.tab === 'today') renderToday(); });
   bindBests(bests, groups);
-  $('#cel-photo')?.addEventListener('click', () => photoSheet());
+  $('#cel-photo').addEventListener('click', () => photoSheet(null, { own: !groups.length, target: sessionTarget(s) }));
   $('#cel-cool')?.addEventListener('click', () => { const back = sheetBack(); guideSheet('cool', { s, d: day, back: () => { back(); if (s.guide?.cool) $('#cel-cool')?.remove(); } }); });
   $('#cel-rec').addEventListener('click', () => recoverySheet(sheetBack()));
   wornAsk($('#wornq'), { what: 'session', mins: planMins(s) }, (w) => saveSessionWorn(s.id, w)); // not state.session: a finished day is locked and Home has moved on
@@ -1716,7 +1729,7 @@ async function photoGone(photo) {
 // Someone who shares a workout photo thinks the workout is in, but a photo alone lights up nothing. So ask, once it is posted.
 // d = the person's own day when they posted. Resolves once the answer, and the Undo message after it, have had their time.
 const PHOTO_WALK = 'Morning walk';
-function countPhoto(d, cap) {
+function countPhoto(d, cap, photo) {
   const walk = cap === PHOTO_WALK, name = walk ? 'walk' : 'workout';
   return new Promise((done) => {
     const box = $('#sheet'); let yes = false;
@@ -1728,30 +1741,36 @@ function countPhoto(d, cap) {
     box.addEventListener('close', shut);
     $('#cp-yes').addEventListener('click', async (e) => {
       e.currentTarget.disabled = yes = true; closeSheet(true);
-      await tapLog(d, walk ? { what: 'Walk', mins: 30, note: '' } : { what: 'My workout', pt: 1, areas: [], focus: '', mins: 60, effort: '', note: '' }, walk ? '🚶' : '💪');
+      await tapLog(d, { ...(walk ? { what: 'Walk', mins: 30, note: '' } : { what: 'My workout', pt: 1, areas: [], focus: '', mins: 60, effort: '', note: '' }), ...(photo ? { photo } : {}) }, walk ? '🚶' : '💪');
       badgeCheckQuiet(); if (state.tab === 'friends') renderFriends(); else if (state.tab === 'today') renderToday();
       setTimeout(done, 6200);
     });
   });
 }
+// own: for the photo diary first (no group is ticked). target: the workout it belongs to; without one, today's last workout that has no photo yet.
+// filed: it's in the diary already, so only share it
 async function photoSheet(only, start = {}) {
-  const groups = await myGroups(), tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', ...start }; let img = start.img || '', cap = start.cap || '', shown = false, sent = false, picked = start.picked || groups.map((g) => g.id).filter((id) => !only || id === only);
-  const keep = () => { const f = $('#phf'); if (!f) return; cap = f.cap?.value ?? cap; if (f.dish) s.dish = f.dish.value; if (f.how) s.how = f.how.value; picked = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value); };
+  const groups = sync.enabled() ? await myGroups() : [], tags = await groupTags(), s = { meal: false, dish: '', save: false, how: '', howImg: '', keep: true, own: false, filed: false, kept: '', ...start };
+  s.target ??= await photoTarget(); let img = start.img || '', cap = start.cap || '', shown = false, sent = false, picked = start.picked || (s.own ? [] : groups.map((g) => g.id).filter((id) => !only || id === only));
+  const keep = () => { const f = $('#phf'); if (!f) return; cap = f.cap?.value ?? cap; if (f.dish) s.dish = f.dish.value; if (f.how) s.how = f.how.value; if (f.keep) s.keep = f.keep.checked; picked = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value); };
   // closed with a photo chosen but not posted (Close, a tap outside, the back button): say so, and offer the way back
-  const lost = () => toast('Your photo wasn\'t posted.', [['Go back', () => photoSheet(only, { ...s, img, cap, picked })]]);
+  const lost = () => toast(s.kept ? 'Your photo is in your diary, but it wasn\'t shared.' : s.own ? 'Your photo wasn\'t saved.' : 'Your photo wasn\'t posted.', [['Go back', () => photoSheet(only, { ...s, img, cap, picked })]]);
   const closed = () => { const d = $('#sheet'); if (d.open) return; d.removeEventListener('close', closed); keep(); if (img && !sent) lost(); };
   $('#sheet').addEventListener('close', closed);
   const draw = () => {
     if (shown) keep(); shown = true;
-    const kinds = cooking() ? `<div class="pick-row ph-k" role="group" aria-label="What is it?">${[['', '💪 Workout or day out'], ['1', '🍲 Meal']].map(([k, l]) => `<button type="button" class="chip ${!!k === s.meal ? 'on' : ''}" data-meal="${k}" aria-pressed="${!!k === s.meal}">${l}</button>`).join('')}</div>` : '';
-    sheet(`<div class="sheet-head"><h2>Share a photo</h2><button class="btn small" data-close>Close</button></div>${kinds}
-      ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px">Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="${s.meal ? 'environment' : 'user'}" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
+    const kinds = cooking() && !s.own && !s.filed ? `<div class="pick-row ph-k" role="group" aria-label="What is it?">${[['', '💪 Workout or day out'], ['1', '🍲 Meal']].map(([k, l]) => `<button type="button" class="chip ${!!k === s.meal ? 'on' : ''}" data-meal="${k}" aria-pressed="${!!k === s.meal}">${l}</button>`).join('')}</div>` : '';
+    sheet(`<div class="sheet-head"><h2>${s.own ? 'Add a photo' : 'Share a photo'}</h2><button class="btn small" data-close>Close</button></div>${kinds}${s.own ? `<p class="kv dp-for">${esc([s.target.title, fmtDate(s.target.date)].filter(Boolean).join(' · '))}</p>` : ''}
+      ${img ? `<img class="ph-prev" src="${img}" alt=""><button type="button" class="btn small" id="ph-again" style="margin-bottom:10px" ${s.filed ? 'hidden' : ''}>Use a different photo</button>` : `<div class="ph-two"><label class="ph-pick">📷<span>Take a photo</span><input type="file" class="ph-in" accept="image/*" capture="${s.meal ? 'environment' : 'user'}" hidden></label><label class="ph-pick">🖼️<span>Choose from photos</span><input type="file" class="ph-in" accept="image/*" hidden></label></div>`}
       <form class="form" id="phf">${s.meal ? `<div>${rcp.dishHtml(s.dish, { esc })}</div>
       <label class="check"><input type="checkbox" id="ph-save" ${s.save ? 'checked' : ''}> <span><b>📖 Save it in Our recipes too</b></span></label>${s.save ? rcp.howHtml(s, howParts()) : ''}`
-    : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', PHOTO_WALK, 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
-      <p class="lbl">Share with</p>${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
-      <p class="kv small">Only the groups you tick see it, in their chat and in What's new. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. <a href="#" data-privacy>Privacy</a></p>
-      <div class="q-go"><p class="err" id="ph-err" role="alert"></p><button class="btn primary wide" ${img ? '' : 'disabled'}>Post</button></div></form>`);
+    : s.own ? '' : `<div><p class="lbl">Caption <small>optional</small></p>${pickField({ name: 'cap', label: 'Caption', val: cap, opts: ['Workout done!', PHOTO_WALK, 'Feeling strong', 'With the family'], own: 'Write my own', max: 120, optional: true })}</div>`}
+      ${s.meal || s.own || s.filed ? '' : `<label class="check"><input type="checkbox" name="keep" ${s.keep ? 'checked' : ''}> <span><b>📸 Keep it in my photo diary</b><br><small class="kv">Your groups don't see your diary.</small></span></label>`}
+      ${groups.length ? `<p class="lbl">${s.own ? 'Share it too? <small>optional</small>' : 'Share with'}</p>` : ''}${groups.length > 1 ? `<label class="check"><input type="checkbox" id="ph-all" ${picked.length === groups.length ? 'checked' : ''}> <span><b>All my groups</b></span></label>` : ''}${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" ${picked.includes(g.id) ? 'checked' : ''}> <span>${esc(tags[g.id] || g.name)}</span></label>`).join('')}
+      <p class="kv small">${s.own ? `It stays in your photo diary until you delete it, and your groups don't see it there.${groups.length ? ' If you tick a group, they see it' : ' '}` : 'Only the groups you tick see it'}${!s.own || groups.length ? `, in their chat and in What's new. Deleted after ${mediaDays()} days${s.meal ? ', but anyone in the group can save a meal in Our recipes, where it stays until it\'s taken out' : ''}. ` : ''}<a href="#" data-privacy>Privacy</a></p>
+      <div class="q-go"><p class="err" id="ph-err" role="alert"></p><button class="btn primary wide" ${img ? '' : 'disabled'}></button></div></form>`);
+    const keeps = () => s.own || (!s.meal && !s.filed && !!$('#phf')?.keep?.checked), name = () => { const b = $('#phf .q-go .primary'); if (!b.disabled || !img) b.textContent = !$('#phf').querySelector('[name=g]:checked') && keeps() ? 'Save' : s.own ? 'Save and share' : 'Post'; };
+    name(); $('#phf').addEventListener('change', () => setTimeout(name));
     $('#ph-again')?.addEventListener('click', () => { img = ''; draw(); });
     $('#sheet-body').querySelectorAll('[data-meal]').forEach((x) => x.addEventListener('click', () => { keep(); s.meal = !!x.dataset.meal; draw(); }));
     $('#ph-save')?.addEventListener('change', (e) => { s.save = e.target.checked; draw(); });
@@ -1762,22 +1781,106 @@ async function photoSheet(only, start = {}) {
     all?.addEventListener('change', () => boxes.forEach((x) => { x.checked = all.checked; }));
     boxes.forEach((x) => x.addEventListener('change', () => { if (all) all.checked = boxes.every((y) => y.checked); }));
     $('#phf').addEventListener('submit', async (e) => {
-      e.preventDefault(); keep(); const btn = e.target.querySelector('.primary'), bad = (t) => { $('#ph-err').textContent = t; }, dish = s.dish.trim();
-      if (!picked.length) return bad('Pick at least one group.');
+      e.preventDefault(); keep(); const btn = e.target.querySelector('.q-go .primary'), bad = (t) => { $('#ph-err').textContent = t; }, dish = s.dish.trim();
+      if (!picked.length && !keeps()) return bad('Pick at least one group.');
       if (s.meal && s.save && !dish) return bad('Give the recipe a name first.');
-      btn.disabled = true; btn.textContent = 'Posting…'; sent = true;
+      btn.disabled = true; btn.textContent = picked.length ? 'Posting…' : 'Saving…'; sent = true;
       try {
+        if (keeps() && !s.kept) s.kept = await keepPhoto(s.target, img); // first, so a bad line never loses it
+        const look = () => { if (state.tab === 'history' || state.tab === 'today') go(state.tab); };
+        if (!picked.length) { closeSheet(true); fun.buzz(); look(); return toast('📸 Saved in your photo diary', [['See it', () => openDiary(s.kept)]]); }
         const extra = s.meal ? { meal: true, ...(s.save ? { recipe: { title: dish, how: s.how.trim(), how_image: s.howImg, thumb: await thumbOf(img) } } : {}) } : {};
-        const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti();
-        const d = ymd(), ask = !s.meal && !(await myStats().catch(() => null))?.days.has(d) && !$('#sheet').open;
-        const asked = ask ? countPhoto(d, cap.trim()) : null;
+        const res = await sync.photoPost(picked, img, s.meal ? dish : cap.trim(), extra); closeSheet(true); fun.confetti(); if (s.own) look();
+        const d = ymd(), ask = !s.meal && !s.own && !s.filed && !(await myStats().catch(() => null))?.days.has(d) && !$('#sheet').open;
+        const asked = ask ? countPhoto(d, cap.trim(), s.kept) : null;
         photoToChats(res.photo, picked, img, s.meal ? `🍲 ${dish || 'My meal'}` : cap.trim(), !!extra.recipe || ask, asked);
         if (extra.recipe) toast(res.full ? 'Posted. Our recipes is full, so it wasn\'t saved there.' : '📖 Posted, and saved in Our recipes.');
         if (state.tab === 'friends') renderFriends();
-      } catch (er) { sent = false; if (!btn.isConnected || !$('#sheet').open) return lost(); bad(er.message); btn.disabled = false; btn.textContent = 'Post'; }
+      } catch (er) { sent = false; if (!btn.isConnected || !$('#sheet').open) return lost(); bad(s.kept ? `It's in your photo diary, but not shared yet: ${er.message}` : er.message); btn.disabled = false; btn.textContent = 'Try again'; }
     });
   };
   draw();
+}
+
+/* ---------- Photo diary: one photo per workout, to look back on (diary.js) ---------- */
+const diaryThumb = async (img) => shrinkImage(await dataBlob(img), { square: 168 }, 0.65);
+// Where a photo belongs. A workout from the plan has an id; anything else someone logged remembers its photo's key itself
+const sessionName = (s) => s.quick?.name || sessionTitle(s) || 'Workout';
+const sessionTarget = (s) => ({ date: s.date, key: dia.sessionKey(s.id), title: sessionName(s) });
+const extraTarget = (date, i, e) => ({ date, i, what: e.what, key: e.photo || '', title: e.pt ? sync.ptName(e) : e.what });
+async function dayWorkouts(date) {
+  const rec = await db.get('kv', dayKey(date)).catch(() => null), ss = (await db.all('sessions').catch(() => [])).filter((s) => s.date === date && sessionDone(s));
+  return [...ss.map(sessionTarget), ...(rec?.extra || []).map((e, i) => extraTarget(date, i, e))];
+}
+async function photoTarget(date = ymd()) {
+  const have = new Set((await dia.list().catch(() => [])).map((p) => p.key));
+  return (await dayWorkouts(date)).reverse().find((t) => !have.has(t.key)) || { date, key: '', title: '' };
+}
+async function keepPhoto(t, img) {
+  const key = t.key || dia.newKey();
+  await dia.save(key, t.date, img, await diaryThumb(img));
+  if (t.i != null && !t.key) { const k = dayKey(t.date), rec = await db.get('kv', k); if (rec?.extra?.[t.i]?.what === t.what) { rec.extra[t.i].photo = key; await db.put('kv', rec, k); } } // otherwise it is simply that day's photo
+  return key;
+}
+async function photoName(p) { return (await dayWorkouts(p.date)).find((t) => t.key === p.key)?.title || ''; }
+const thumbHtml = (p) => (p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : `<span class="dp-far" data-far="${esc(p.key)}">📷</span>`);
+const dayPhoto = (p) => `<button class="dp-th" data-dph="${esc(p.key)}" aria-label="Open the photo">${thumbHtml(p)}</button>`;
+const bindDayPhotos = (root) => { root.querySelectorAll('[data-dph]').forEach((b) => b.addEventListener('click', () => diaryView(b.dataset.dph))); fillFar(root); };
+// On a new phone the pictures come in when they're first looked at, a few at a time
+async function fillFar(root) {
+  const left = [...root.querySelectorAll('[data-far]')];
+  await Promise.all([0, 1, 2].map(async () => { for (let el; (el = left.shift());) { if (!el.isConnected) continue; try { await dia.image(el.dataset.far, diaryThumb); const p = (await dia.list()).find((x) => x.key === el.dataset.far); if (p?.thumb && el.isConnected) el.outerHTML = thumbHtml(p); } catch { /* offline: try again next time */ } } }));
+}
+function openDiary(key) { histPhotos = true; phMonth = null; go('history'); if (key) diaryView(key); }
+let phMonth = null, phRun = 0;
+async function renderPhotos() {
+  const run = ++phRun, photos = await dia.list().catch(() => []), acc = await account.get(), by = dia.byDay(photos), waiting = photos.filter((p) => !dia.safe(p)).length;
+  if (run !== phRun || !histPhotos || state.tab !== 'history') return;
+  const now = new Date(), latest = photos[0] && !photos.some((p) => p.date.startsWith(ymd().slice(0, 7))) ? parseYmd(photos[0].date) : now;
+  phMonth ??= new Date(latest.getFullYear(), latest.getMonth(), 1);
+  const m = phMonth, lead = (m.getDay() + 6) % 7, days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(), here = photos.filter((p) => p.date.startsWith(ymd(m).slice(0, 7))).length, cells = Array(lead).fill('<span></span>');
+  for (let d = 1; d <= days; d++) { const k = ymd(new Date(m.getFullYear(), m.getMonth(), d)), l = by[k]; cells.push(l ? `<button class="dp-d has" data-dph="${esc(l[0].key)}" aria-label="${esc(fmtDate(k))}, ${l.length} photo${l.length > 1 ? 's' : ''}">${thumbHtml(l[0])}<b>${d}</b>${l.length > 1 ? `<i>${l.length}</i>` : ''}</button>` : `<span class="dp-d ${k === ymd() ? 'today' : ''}">${d}</span>`); }
+  const safeNote = !sync.enabled() || !photos.length ? '' : !acc ? '<div class="note signin-note"><span><b>Only on this phone.</b> Create a sign-in and your photos are kept safe online too.</span><button class="btn small" id="dp-acc">Create</button></div>'
+    : waiting ? `<p class="kv">${waiting} photo${waiting > 1 ? 's are' : ' is'} only on this phone for now. ${esc(dia.problem ? dia.problem + '.' : navigator.onLine ? 'Saving online…' : 'It goes online when you have signal.')}</p>` : '';
+  view.innerHTML = `${histSeg()}${photos.length ? `<div class="cal-head"><button class="btn small" id="dpm" aria-label="Previous month">‹</button><h2>${esc(m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h2><button class="btn small" id="dnm" aria-label="Next month">›</button></div>
+    <p class="kv">${here ? `${here} photo${here > 1 ? 's' : ''} this month. Tap one to see it.` : 'No photos this month.'}</p>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="cal-w">${d}</span>`).join('')}${cells.join('')}</div>
+    ${Object.keys(by).length > 1 ? '<button class="btn wide" id="dp-cmp">👀 Then and now</button>' : ''}` : `<div class="dp-empty"><p class="big-emoji">📸</p><h2>Your photo diary</h2><p>Add a photo to each workout, and look back to see how far you've come. Your groups don't see it unless you share a photo.</p></div>`}
+    <button class="btn ${photos.length ? '' : 'primary'} wide" id="dp-new" style="margin-top:8px">📸 Add a photo today</button>
+    <p class="kv small" style="margin:10px 0">For an earlier workout, open its day in Calendar and tap “Add a photo”.</p>${safeNote}`;
+  bindHistSeg(); bindDayPhotos(view);
+  $('#dpm')?.addEventListener('click', () => { phMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderPhotos(); });
+  $('#dnm')?.addEventListener('click', () => { phMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderPhotos(); });
+  $('#dp-cmp')?.addEventListener('click', () => thenNow()); $('#dp-new').addEventListener('click', () => photoSheet(null, { own: true })); $('#dp-acc')?.addEventListener('click', () => drawCreateAccount());
+}
+// One photo, with the one before and after it a tap away
+async function diaryView(key) {
+  const photos = (await dia.list()).reverse(), at = photos.findIndex((p) => p.key === key), p = photos[at]; if (!p) return;
+  const name = await photoName(p), step = (n, sign, l) => `<button class="btn small" data-dgo="${esc(photos[at + n]?.key || '')}" ${photos[at + n] ? '' : 'disabled'} aria-label="${l}">${sign}</button>`;
+  sheet(`<div class="sheet-head"><h2>${esc(fmtDate(p.date))}</h2><button class="btn small" data-close>Close</button></div>
+    <div class="dp-big" id="dp-big"><p class="kv">Loading…</p></div>
+    <div class="cal-head dp-nav">${step(-1, '‹', 'Earlier photo')}<span>${esc(name)}<small class="kv">${at + 1} of ${photos.length}</small></span>${step(1, '›', 'Later photo')}</div>
+    <p class="err" id="dp-err" role="alert"></p>
+    ${sync.enabled() && (await myGroups()).length ? '<button class="btn wide" id="dp-share" disabled>Share with my groups</button>' : ''}
+    <div class="dp-two"><button class="btn" id="dp-swap">Change photo</button><button class="btn" id="dp-del">Delete photo</button></div>`);
+  const mine = $('#dp-big'); let img = '';
+  $('#sheet-body').querySelectorAll('[data-dgo]').forEach((b) => b.addEventListener('click', () => diaryView(b.dataset.dgo)));
+  $('#dp-share')?.addEventListener('click', () => photoSheet(null, { img, filed: true, keep: false }));
+  $('#dp-swap').addEventListener('click', () => photoSheet(null, { own: true, target: { date: p.date, key: p.key, title: name } }));
+  $('#dp-del').addEventListener('click', async (e) => {
+    const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }
+    await dia.remove(p.key); closeSheet(); if (state.tab === 'history') renderHistory(); toast('Photo deleted.');
+  });
+  try { img = await dia.image(p.key, diaryThumb); if (mine.isConnected) { mine.innerHTML = `<img src="${esc(img)}" alt="Photo from ${esc(fmtDate(p.date))}">`; $('#dp-share')?.removeAttribute('disabled'); } } catch (er) { if (mine.isConnected) mine.innerHTML = `<p class="kv">${esc(er.message)}</p>`; }
+}
+// Two photos side by side: the first and the latest to start with
+async function thenNow(a, b) {
+  const photos = (await dia.list()).reverse(); a ??= 0; b ??= photos.length - 1;
+  const side = (i, w) => `<div><p class="lbl">${w}</p><div class="dp-side" data-side="${i}">${photos[i].thumb ? `<img src="${esc(photos[i].thumb)}" alt="">` : ''}</div><p class="dp-date">${esc(parseYmd(photos[i].date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</p>
+    <div class="dp-two"><button class="btn small" data-cmp="${w}" data-by="-1" aria-label="${w}: earlier photo" ${i > (w === 'Now' ? a + 1 : 0) ? '' : 'disabled'}>‹</button><button class="btn small" data-cmp="${w}" data-by="1" aria-label="${w}: later photo" ${i < (w === 'Then' ? b - 1 : photos.length - 1) ? '' : 'disabled'}>›</button></div></div>`;
+  sheet(`<div class="sheet-head"><h2>Then and now</h2><button class="btn small" data-close>Close</button></div><p class="dp-apart">${esc(dia.apart(photos[a].date, photos[b].date))}</p><div class="dp-cmp">${side(a, 'Then')}${side(b, 'Now')}</div><p class="kv small">Tap the arrows to pick other photos.</p>`);
+  $('#sheet-body').querySelectorAll('[data-cmp]').forEach((x) => x.addEventListener('click', () => (x.dataset.cmp === 'Then' ? thenNow(a + +x.dataset.by, b) : thenNow(a, b + +x.dataset.by))));
+  for (const el of $('#sheet-body').querySelectorAll('[data-side]')) dia.image(photos[el.dataset.side].key, diaryThumb).then((img) => { if (el.isConnected) el.innerHTML = `<img src="${esc(img)}" alt="">`; }).catch((er) => { if (el.isConnected && !el.firstChild) el.textContent = er.message; });
 }
 
 /* ---------- Our recipes: each group's own book (recipes.js) ---------- */
@@ -2067,12 +2170,12 @@ async function ptSheet(date = ymd(), at = null, what = 'My workout') {
     fun.buzz(); fun.confetti();
     if (f.own?.checked) await setOwnCoach(true, true);
     badgeCheckQuiet(); if (state.tab === 'today') renderToday();
-    const share = sync.enabled() && (await myGroups()).length > 0;
-    if (await wornNext(date, rec.extra.length - 1, () => { if (state.tab === 'today') renderToday(); if (share) ptShareSheet(item); })) return;
-    if (share) ptShareSheet(item); else { closeSheet(true); toast('Workout logged 💪'); }
+    const share = sync.enabled() && (await myGroups()).length > 0, target = extraTarget(date, rec.extra.length - 1, item);
+    if (await wornNext(date, rec.extra.length - 1, () => { if (state.tab === 'today') renderToday(); if (share) ptShareSheet(item, target); })) return;
+    if (share) ptShareSheet(item, target); else { closeSheet(true); toast('Workout logged 💪', [['📸 Add a photo', () => photoSheet(null, { own: true, target })]]); }
   });
 }
-async function ptShareSheet(item) {
+async function ptShareSheet(item, target) {
   const said = [`Done my workout today${item.focus ? ': ' + item.focus.toLowerCase() : ''} 💪`, 'Workout done. Who\'s next? 😄', 'That was a tough one, but I did it!'];
   const groups = await myGroups(), tags = await groupTags();
   sheet(`<div class="sheet-head"><h2>💪 Session logged</h2><button class="btn small" data-close>Close</button></div>
@@ -2082,7 +2185,7 @@ async function ptShareSheet(item) {
     <p class="err" id="ptsh-err"></p><button class="btn primary wide">Send</button>
     <button type="button" class="btn wide" id="ptsh-photo" style="margin-top:8px">📸 Share a photo instead</button>
     <button type="button" class="btn wide ghost" data-close style="margin-top:8px">Not now</button></form>`);
-  $('#ptsh-photo').addEventListener('click', () => photoSheet());
+  $('#ptsh-photo').addEventListener('click', () => photoSheet(null, { target }));
   $('#ptsh').addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target, m = f.m.value.trim(), gs = [...f.querySelectorAll('[name=g]:checked')].map((x) => x.value);
     if (!m || !gs.length) return; const btn = f.querySelector('.primary'); btn.disabled = true;
@@ -4053,7 +4156,7 @@ function drawCreateAccount() {
     const no = newPinError(f); if (no) return (err.textContent = no);
     if (!f.ok.checked) return (err.textContent = 'Please tick the backup box to save a sign-in.');
     err.textContent = 'Saving…';
-    try { await account.signup(user, f.pin1.value, sync.myId()); done(); } catch (x) { err.textContent = x.message + '.'; }
+    try { await account.signup(user, f.pin1.value, sync.myId()); dia.sync().catch(() => {}); done(); } catch (x) { err.textContent = x.message + '.'; }
   });
 }
 function openSignin(name = '') {
@@ -4271,7 +4374,7 @@ function openPrivacy() {
   sheet(`<div class="sheet-head"><h2>Privacy and safety</h2><button class="btn small" data-close>Close</button></div>
     <h3>On your phone</h3><p>Your plan, workouts, weigh-ins, worn weights, notes and videos are saved on this phone. Videos never leave it.</p>
     <h3>Backup (only if you tick it)</h3><p>If you turn on backup or create a sign-in, your name, setup answers (including health answers), workouts, weigh-ins, worn weights and notes are copied to a private database run by the person who shared this app with you. They can see that data. Other people who use the app can't. The database is in Sydney, on a hosting service called Supabase, and a copy is put in a private Google Sheet of the same person every night. If your network blocks Supabase, the app reaches it through another service, Netlify. You can turn backup off any time in Settings.</p>
-    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps and finished workouts if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app's database (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
+    <h3>Groups</h3><p>A group sees only the display name you pick, which days you trained, the name of any activity you log, high-fives, and Apple Watch steps and finished workouts if you connect it. Never your body weight, measurements, notes or health answers. What you lift is only shared if you tap to tell your groups about a personal best. Each group is separate: members can't see your other groups or who is in them. Your phone's time zone is saved with your groups, so “active today” follows your own clock; the group never sees it. A plan you make, whether you can come, and your answer to the question of the day are seen by that group only; plans are deleted about a week after they happen, answers after about 3 days. If you do a buddy week with someone, your group sees both your steps and the dare; an invite is only seen by the two of you. When you say hi to someone, only they see it. If someone logs nothing for 3 days, the app may quietly ask one person in their group to say hi. If you take a break, only the dates are saved, never why: your groups get a chat message that you're on a break, unless you untick them when you start it, and nobody is asked to check on you. Your picture is seen only by your groups. Any member can share a group's code or invite link, and anyone with it can join, so share it privately. The group owner can remove people.</p><h3>Report and block</h3><p>If you block someone, the two of you stop seeing each other's messages, photos and activity in every group. They aren't told, and you can undo it in Settings. A report goes to the person who runs FitBurrow, not to your group: they see what you reported, with a copy of the photo or video until they decide, and both your names. The report itself is kept as a record. The person you report isn't told who sent it.</p><h3>Photos</h3><p>A photo you share is seen only by the groups you pick, in What's new and in their chat. Delete it in What's new and it goes from the chats too. It's stored privately in the app's database (never public) and deleted after ${mediaDays()} days, or sooner if you delete it.</p><h3>Photo diary</h3><p>Photos you add to your workouts stay until you delete them. They are on this phone and, if you have a sign-in, also in the app's private file storage in Sydney, so you still have them on a new phone. Your groups can't see your diary; they only see a photo you choose to share with them, and that copy is deleted after ${mediaDays()} days. The person who runs the app could open the files, but other people who use it can't. A photo you delete is gone from the safety copies within about 14 nights.</p><h3>Meals and recipes</h3><p>A meal photo is deleted like any other photo, but anyone in that group can save it in the group's Our recipes, with its name and your display name. A recipe is seen only by that group and stays until you, the person who saved it or the group owner takes it out, even if you leave the group. Delete my data removes your recipes.</p><h3>Group chat</h3><p>Each group has its own chat. Messages, photos and 10-second videos are seen only by that group, inside the app. Photos and videos are deleted after ${mediaDays()} days, messages after 30 days, and you can delete your own sooner. Videos are recorded in the app at a small size, so your original files are never uploaded. The app has no save, download or share button for photos and videos, and blocks long-press saving, but a phone can always take a screenshot, so only post what you're happy for your group to see.</p>
     <h3>Notifications (only if you turn them on)</h3><p>Your phone's notification address and time zone are saved with your groups, so we can tell you about new messages, high-fives and hellos. Each one is encrypted on its way through Apple, Google or your browser's maker, so they can't read it. If you set workout reminders, your days, time, breaks and the last day you trained are saved too, so a reminder only comes when it's useful. The start of a message can show on your lock screen; your phone's settings can hide that. Turn them off any time in Settings, and the address is deleted.</p>
     <h3>Voice to text</h3><p>Talking instead of typing is optional. FitBurrow never records or keeps your voice. On Android and computers, your browser turns the sound into words, and may send it to its maker (such as Google for Chrome) to do that. On iPhone, the microphone on your keyboard is Apple's: Settings → General → Keyboard shows whether it works on the phone or uses Apple's servers. Only the words you choose to send or save are kept, like anything you type.</p>
     <h3>Gear</h3><p>Links on the Gear page open the shop's own website. FitBurrow doesn't tell the shop who you are, and doesn't record what you tap or buy. The shop's own privacy rules apply there.</p>
@@ -4291,7 +4394,7 @@ async function deleteEverything() {
       catch (er) { $('#del-err').textContent = er.message + '. Nothing was deleted.'; btn.disabled = false; btn.textContent = 'Press and hold for 3 seconds to delete everything'; return; }
     }
     await push.showUnread({}); try { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* none */ }
-    await db.wipe(); try { localStorage.clear(); } catch { /* none */ }
+    await db.wipe(); await dia.wipe().catch(() => {}); try { localStorage.clear(); } catch { /* none */ }
     location.replace(location.pathname);
   });
 }

@@ -2,8 +2,8 @@
 // Wrong PINs never stop a sign-up: a crowd on one Wi-Fi mistypes a lot, and a sign-up can't be used to try someone's PIN (that needs their phone id, and locks after 5).
 // The totals only ever stop new sign-ups, groups and pictures, so nobody can switch chat, backups or sign-in off for other people.
 export const LIMITS = { mine: { signup: 120, group: 60, fail: 200, bytes: 150e6 }, all: { signup: 400, group: 400, bytes: 600e6 } };
-const READS = new Set(['group_board', 'group_inbox', 'chat_list', 'chat_unread', 'chat_photo', 'photo_get', 'group_mine', 'recipe_list', 'recipe_get', 'block_list']), BACKUP = 3e6, FIELD = 20000;
-const grows = (b, act) => ['signup', 'group_create', 'photo_post', 'recipe_save', 'set_avatar'].includes(act) || (act === 'chat_send' && !!b.media);
+const READS = new Set(['group_board', 'group_inbox', 'chat_list', 'chat_unread', 'chat_photo', 'photo_get', 'group_mine', 'recipe_list', 'recipe_get', 'block_list', 'diary_list', 'diary_get']), BACKUP = 3e6, FIELD = 20000;
+const grows = (b, act) => ['signup', 'group_create', 'photo_post', 'recipe_save', 'set_avatar', 'diary_add'].includes(act) || (act === 'chat_send' && !!b.media);
 const no = (error) => ({ push: [], report: null, changed: [], res: { ok: false, error } }), TODAY = 'Too many tries for today. Please try again tomorrow';
 // run(body) does the real work. hit(add, max) counts and returns { mine, all, full }. shared = many people behind one address (the old Google address)
 export async function limited(body, size, hit, run, shared = false) {

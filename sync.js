@@ -191,6 +191,8 @@ export const planOff = (group, plan, text) => gcall('plan_off', { group, plan, t
 export const deleteMe = () => gcall('delete_me');
 export const setAvatar = (avatar) => gcall('set_avatar', { avatar });
 export const photoPost = (groups, image, caption, extra = {}) => gcall('photo_post', { groups, image, caption, today: localDay(), ...extra });
+// Photo diary (diary.js)
+export const diaryCall = (action, o) => gcall(action, o);
 // Our recipes
 export const recipeList = (group) => gcall('recipe_list', { group });
 export const recipeGet = (group, recipe) => gcall('recipe_get', { group, recipe });

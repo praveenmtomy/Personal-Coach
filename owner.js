@@ -23,7 +23,7 @@ export async function ownerSheet({ sheet, esc, toast }) {
   try {
     await reports(); const u = await call('admin_users'), el = document.getElementById('ow-ppl'); if (!el) return;
     const week = u.people.filter((x) => Date.now() - Date.parse(x.last) < 7 * 864e5).length;
-    el.innerHTML = `<h2>People</h2><p class="kv">${u.people.length} people, ${week} active in the last 7 days, ${u.groups} groups</p>${u.people.map((x) => `<div class="ow-p"><b>${esc(x.name)}</b><small class="kv">${esc(x.groups || 'No group')} · last here ${ago(x.last)} · ${x.week} active ${x.week === 1 ? 'day' : 'days'} this week${x.user ? ` · signs in as <b>${esc(x.user)}</b>` : x.signin ? '' : ' · no sign-in yet'}</small>${x.user ? `<button class="btn small" data-pin="${esc(x.user)}">Forgot PIN</button>` : ''}</div>`).join('')}`;
+    el.innerHTML = `<h2>People</h2><p class="kv">${u.people.length} people, ${week} active in the last 7 days, ${u.groups} groups</p>${u.space ? `<p class="kv">Free space used: photos ${Math.ceil(u.space.files / 1e7)}% of 1 GB, everything else ${Math.ceil(u.space.db / 5e6)}% of 500 MB</p>` : ''}${u.people.map((x) => `<div class="ow-p"><b>${esc(x.name)}</b><small class="kv">${esc(x.groups || 'No group')} · last here ${ago(x.last)} · ${x.week} active ${x.week === 1 ? 'day' : 'days'} this week${x.user ? ` · signs in as <b>${esc(x.user)}</b>` : x.signin ? '' : ' · no sign-in yet'}</small>${x.user ? `<button class="btn small" data-pin="${esc(x.user)}">Forgot PIN</button>` : ''}</div>`).join('')}`;
     el.querySelectorAll('[data-pin]').forEach((x) => x.addEventListener('click', async () => {
       const user = x.dataset.pin, row = x.parentElement; x.disabled = true;
       try {

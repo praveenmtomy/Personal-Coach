@@ -1,6 +1,6 @@
 // FitBurrow's cloud server. Takes the same requests as the Google Sheet script, so the app only needs another address.
 import { handleGet, handlePost, handleTimer } from './core.js';
-import { backup, exportPart, restore } from './backup.js';
+import { backup, exportPart, fillFiles, restore } from './backup.js';
 import { limited } from './limits.js';
 import { newKeys, sendAll } from './push.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -15,13 +15,14 @@ async function rpc(name: string, args: unknown = {}) {
   if (!r.ok) throw new Error(`${name}: ${r.status} ${t.slice(0, 300)}`);
   return t ? JSON.parse(t) : null;
 }
-const db = { load: (p: unknown) => rpc('fb_load', { p }), save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats'), users: () => rpc('fb_users') };
-// The private bucket for the nightly copies
+// The private bucket for photos and the nightly copies
 const files = {
   async put(name: string, b: Uint8Array) { const r = await fetch(`${URL_}/storage/v1/object/backups/${name}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' }, body: b }); if (!r.ok) throw new Error(`put ${name}: ${r.status} ${(await r.text()).slice(0, 200)}`); await r.body?.cancel(); },
   async get(name: string) { const r = await fetch(`${URL_}/storage/v1/object/authenticated/backups/${name}`, { headers: auth, cache: 'no-store' }); if (!r.ok) throw new Error(`get ${name}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); },
   async del(names: string[]) { const r = await fetch(`${URL_}/storage/v1/object/backups`, { method: 'DELETE', headers: auth, body: JSON.stringify({ prefixes: names }) }); if (!r.ok) throw new Error('del: ' + r.status); await r.body?.cancel(); },
 };
+// Photos older than a night are files: the rules get them as if they came from the database
+const db = { load: async (p: unknown) => { const got = await rpc('fb_load', { p }); await fillFiles({ rpc, files, blobs: got.blobs }); return got; }, save: (p: unknown) => rpc('fb_save', { p }), stats: () => rpc('fb_stats'), users: async () => ({ ...(await rpc('fb_users')), space: await rpc('fb_space') }) };
 let secrets: Record<string, string> | null = null, read = 0;
 async function getSecrets(fresh = false) {
   if (secrets && !fresh && Date.now() - read < 30000) return secrets; // read again every half minute: the move from the Sheet brings its own keys
@@ -55,7 +56,7 @@ Deno.serve(async (req: Request) => {
     const url = new URL(req.url), s = await getSecrets(/\/(timer|backup|import|export)$/.test(url.pathname)), moving = Date.now() - Number(s.MOVING || 0) < 15 * 60e3;
     if (url.pathname.endsWith('/export')) { // the Sheet's own nightly copy, with the key it made itself during the move
       if (!s.EXPORT || s.EXPORT.length < 40 || !same(req.headers.get('x-export') || '', s.EXPORT)) return json({ ok: false, error: 'Not allowed' }, 403);
-      return json(await exportPart({ rpc, b: await req.json() }));
+      return json(await exportPart({ rpc, files, b: await req.json() }));
     }
     // "api" was the address of the test version. Once real data is here, a phone that still has the test must not write into it
     if (s.EXPORT && /^\/api(\/|$)/.test(url.pathname) && !/\/(timer|backup|restore|import)$/.test(url.pathname)) return json({ ok: false, error: 'This test is over. Please use the real FitBurrow. Thank you for helping!' });
