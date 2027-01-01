@@ -53,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '116';
+export const APP_VERSION = '117';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -187,7 +187,8 @@ function planDay(d = new Date()) {
 }
 const doneToday = () => Object.keys(state.locked).find((k) => state.locked[k] === ymd());
 const autoDay = () => (doneToday() ? null : planDay()) || 'rest'; // one plan workout a day is enough to suggest
-const demoImg = (id) => `<img src="demos/${id}.svg" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Demo coming soon'}))">`;
+let night = false; // set by setTheme; the demos have a day and a night copy
+const demoImg = (id) => `<img src="demos/${night ? 'dark/' : ''}${id}.svg" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Demo coming soon'}))">`;
 const dose = (it) => `${it.sets} × ${it.reps}${it.unit === 'reps' ? '' : ' ' + it.unit}${it.each ? ' each' : ''}`;
 
 // Today's plan days plus the quick workout, if one was built today
@@ -1429,13 +1430,16 @@ function installHtml() {
 
 /* ---------- Day / Night theme ---------- */
 const theme = () => { try { return localStorage.getItem('theme') || 'auto'; } catch { return 'auto'; } };
+const DARK = matchMedia('(prefers-color-scheme: dark)');
 function setTheme(t) {
   try { if (t === 'auto') localStorage.removeItem('theme'); else localStorage.setItem('theme', t); } catch { /* private mode */ }
   document.documentElement.style.colorScheme = t === 'auto' ? '' : t;
-  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = t === 'dark' || (t === 'auto' && DARK.matches);
+  if (dark !== night) { night = dark; document.querySelectorAll('img[src^="demos/"]').forEach((i) => { i.src = i.getAttribute('src').replace(/^demos\/(dark\/)?/, dark ? 'demos/dark/' : 'demos/'); }); }
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0c1a17' : '#f4f3ee');
 }
 setTheme(theme());
+DARK.addEventListener?.('change', () => setTheme(theme())); // the phone went from day to night
 
 /* ---------- Today hero: weekly ring, streak, one big button ---------- */
 const weeklyTarget = () => Math.max(2, Math.min(5, Object.keys(PROGRAM.days).length || state.profile?.days || 3));

@@ -2,8 +2,10 @@
 """Bump the app version and refresh the offline file list in sw.js.
 Usage: python3 tools/release.py 5"""
 import hashlib, os, re, sys
+import demos
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 v = sys.argv[1]
+demos.split()
 skip = {'.git', 'supabase', 'tools', 'README.md', '.nojekyll', 'sw.js'}
 files = []
 for d, dirs, fs in os.walk(root):

@@ -718,7 +718,7 @@ body.setup #rest,body.kb #rest{display:none}body.kb #toast{bottom:12px}
 .gd .gd-n{margin:8px 0 6px}.gd-demo{grid-template-rows:100%;height:clamp(110px,calc(42vh - 110px),290px);aspect-ratio:auto;margin:0 0 10px}#sheet-body .gd h3{margin:0;font-size:1.5rem;line-height:1.15}
 .gd .gd-cue{margin:4px auto 0;min-height:4.2em;max-width:34em;line-height:1.4}.gd-time b{display:block;font:600 3.5rem/1 var(--head);font-variant-numeric:tabular-nums;color:var(--teal-ink)}.gd.ready .gd-time b{color:var(--amber-ink)}
 .gd-time span{display:block;min-height:1.5em;font-weight:700}.gd-btns{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:8px;margin:8px 0 0}.gd-btns .btn{margin:0;padding:10px 6px;min-height:54px}.gd-btns .btn:disabled{opacity:.4}
-.gd-v{justify-content:center;margin:12px 0 0}
+.gd-v{justify-content:center;margin:12px 0 0}.gd .gd-h{margin:4px 0 0;font-size:.875rem}
 @media (max-width:22em){.gd-card{grid-template-columns:1fr auto}.gd-card .ex-thumb{display:none}}
 
 /* favourites */
