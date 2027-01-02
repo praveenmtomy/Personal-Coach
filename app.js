@@ -53,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '118';
+export const APP_VERSION = '119';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -4417,7 +4417,7 @@ $('#rec-hud').addEventListener('click', () => { rec.hud = !rec.hud; $('#rec').cl
 // iPhone: after a sheet closes over a page that got shorter, the menu can be left floating. A tiny scroll puts it back.
 function settleBars() {
   if (!matchMedia('(pointer:coarse)').matches) return;
-  setTimeout(() => { if ($('#sheet').open || document.body.classList.contains('kb')) return; const y = scrollY; scrollTo(scrollX, y + 1); scrollTo(scrollX, y); }, 160);
+  setTimeout(() => { if ($('#sheet').open || document.body.classList.contains('kb')) return; const y = scrollY; scrollTo(scrollX, y + 1); scrollTo(scrollX, y); heal(); }, 160);
 }
 
 // Typing in the chat: phones lay the keyboard over the page instead of making the page shorter, so the text box at the
@@ -4437,6 +4437,39 @@ function chatFit() {
   if (list) list.scrollTop = y + room - list.clientHeight; // the newest message you were looking at stays in view
 }
 
+// iPhone (iOS 26, WebKit bug 297779): after the keyboard closes, the page can stay pushed up by the keyboard's height, and everything
+// pinned to the screen goes with it: the menu sat mid-screen and the title was off the top. heal() scrolls a pixel and back, in
+// separate frames so that the phone really does it. Until that works, the pinned parts are moved back by the same amount (.adrift).
+let healT = 0, watching = false, touching = false;
+function drift() {
+  const vv = window.visualViewport;
+  if (!vv || vv.scale > 1.05 || document.body.classList.contains('kb') || document.documentElement.clientHeight - vv.height > 120) return 0; // zoomed in, or a keyboard is up
+  return vv.offsetTop > 2 ? Math.round(vv.offsetTop) : 0;
+}
+function pin() {
+  const d = drift();
+  document.body.classList.toggle('adrift', d > 0);
+  if (d) document.body.style.setProperty('--drift', d + 'px'); else document.body.style.removeProperty('--drift');
+  return d;
+}
+function heal(n = 0) {
+  clearTimeout(healT); watching = true;
+  if (!pin()) { if (n > 1) watching = false; else healT = setTimeout(heal, 350, n + 1); return; } // look again: the keyboard takes a moment to slide away
+  if (!touching) {
+    const by = scrollY > 0 ? -1 : 1;
+    scrollBy(0, by); requestAnimationFrame(() => requestAnimationFrame(() => scrollBy(0, -by)));
+  }
+  if (n < 6) healT = setTimeout(heal, 250 + n * 150, n + 1);
+}
+{
+  const touch = (e) => { touching = e.touches.length > 0; if (!touching && watching && drift()) { clearTimeout(healT); healT = setTimeout(heal, 300); } };
+  for (const t of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(t, touch, { passive: true });
+  const moved = () => { if (watching) pin(); };
+  window.visualViewport?.addEventListener('scroll', moved); window.visualViewport?.addEventListener('resize', moved); window.addEventListener('scroll', moved, { passive: true });
+  window.addEventListener('pageshow', () => heal());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) heal(); });
+}
+
 // iPhone keyboard fix: while typing, hide the tab bar (it would float above the keyboard), and when the
 // keyboard closes, nudge the page so iOS puts fixed and sticky bars back where they belong.
 {
@@ -4447,10 +4480,10 @@ function chatFit() {
     kbT = setTimeout(() => {
       if (typing(document.activeElement)) return;
       document.body.classList.remove('kb'); chatFit();
-      const y = window.scrollY; window.scrollTo(window.scrollX, y + 1); window.scrollTo(window.scrollX, y);
+      const y = window.scrollY; window.scrollTo(window.scrollX, y + 1); window.scrollTo(window.scrollX, y); heal();
     }, 120);
   };
-  document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); chatFit(); } });
+  document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); pin(); chatFit(); } });
   document.addEventListener('focusout', (e) => { if (typing(e.target)) settle(); }); // not for buttons: the nudge would stop a scroll that Start has just begun
   window.visualViewport?.addEventListener('resize', () => { chatFit(); if (!typing(document.activeElement)) settle(); });
   window.visualViewport?.addEventListener('scroll', chatFit);
