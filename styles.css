@@ -797,3 +797,6 @@ button.dp-d{border:0;padding:0;overflow:hidden}.dp-d.has b{position:absolute;lef
 .dp-nav{margin:10px 0}.dp-nav span{text-align:center;font-weight:600}.dp-nav small{display:block;font-weight:400}
 .dp-two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.dp-two .btn{min-height:44px}
 .dp-cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dp-cmp .lbl{margin:0 0 6px;text-align:center}.dp-side{aspect-ratio:3/4;border-radius:14px;overflow:hidden;background:var(--line)}.dp-date{text-align:center;margin:6px 0 0;font-weight:600}.dp-apart{text-align:center;font-size:1.25rem;font-weight:700;margin:0 0 10px}
+
+/* v119 iPhone left the page pushed up after the keyboard closed: move everything pinned to the screen back (heal in app.js) */
+.adrift :is(.top,.tabs,#rest,#toast,#sheet){translate:0 var(--drift)}.adrift #upd{translate:-50% var(--drift)}
