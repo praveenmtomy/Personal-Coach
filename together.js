@@ -1,6 +1,6 @@
 // Together today: the next plan ("Who's in?"), on a card in each group.
 // A plan is a moment (at) plus how far the planner's clock is from UTC (off), so people elsewhere see both times.
-export const WHAT = { walk: ['🚶', 'Walk'], run: ['🏃', 'Run'], tennis: ['🎾', 'Tennis'], swim: ['🏊', 'Swim'], coffee: ['☕', 'Coffee'] };
+export const WHAT = { walk: ['🚶', 'Walk'], run: ['🏃', 'Run'], tennis: ['🎾', 'Tennis'], golf: ['⛳', 'Golf'], swim: ['🏊', 'Swim'], coffee: ['☕', 'Coffee'] };
 export const WHERE = { park: ['The park', 'at the park'], mine: ['My place', ''], video: ['Video call', 'on a video call'], chat: ['Decide in chat', ''] };
 export const first = (n) => String(n || 'Someone').trim().split(/\s+/)[0];
 
