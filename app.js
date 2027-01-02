@@ -53,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '119';
+export const APP_VERSION = '120';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1261,7 +1261,7 @@ function drawChart(el, inKg, g1kg, g2) {
 /* ---------- History: calendar, notes and extra activities ---------- */
 // 'My workout' is the older name of a workout picked here, and still what the Log my workout button saves
 const STRENGTH = 'Strength training', isOwnWorkout = (what) => what === STRENGTH || what === 'My workout';
-const ACTIVITIES = [STRENGTH, 'Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
+const ACTIVITIES = [STRENGTH, 'Walk', 'Run', 'Pilates', 'Yoga', 'Tennis', 'Pickleball', 'Padel', 'Golf', 'Bootcamp or class', 'Sport or game', 'Bike', 'Swim', 'Dance', 'Other'];
 const dayKey = (d) => 'day:' + d, weekNoteKey = (d) => 'week:' + weekKey(d);
 let histMonth = null, histSel = null, histPhotos = false;
 const histSeg = () => `<div class="seg" role="tablist">${[['', 'Calendar'], ['1', '📸 Photos']].map(([k, l]) => `<button role="tab" aria-selected="${!!k === histPhotos}" class="${!!k === histPhotos ? 'on' : ''}" data-hm="${k}">${l}</button>`).join('')}</div>`;
@@ -1328,7 +1328,7 @@ async function renderDay(d, x) {
   $('#dayv').innerHTML = `<h2>${esc(parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${sess || x.day?.extra?.length || dayRec.extra?.length ? '<p class="active-day">✓ Active day</p>' : '<p class="kv">Nothing logged yet. Did you walk, play or train? Add it below and it counts.</p>'}
     ${dayRec.extra.map((e, i) => e.pt ? `<div class="note logmap ${areasIn(e).length ? '' : 'nomap'}">${areasIn(e).length ? bodyMap(areasIn(e), [], { labels: false }) : ''}<div><b>${esc(e.what)}</b>${e.focus ? `<p>${esc(e.focus)}</p>` : ''}<p class="kv">${esc(e.mins)} min${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p>${calHtml({ ...e, bodyKg: kgThen })}
-      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}${pic(e.photo, `data-dpx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(e.mins) + ' min' : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}${pic(e.photo, `data-dpx="${i}"`)}`).join('')}
+      <div class="row"><button class="btn small" data-xedit="${i}">${areasIn(e).length ? 'Change' : 'Add areas'}</button><button class="btn small" data-xdel="${i}">Remove</button></div></div></div>${wornSlot(e.worn, `data-wx="${i}"`)}${pic(e.photo, `data-dpx="${i}"`)}` : `<div class="xrow xact"><span><b>${esc(e.what)}</b>${e.mins ? ' · ' + esc(minsText(e.mins)) : ''}${e.effort ? ' · ' + esc(e.effort) : ''}${e.note ? `<br><span class="kv">${esc(e.note)}</span>` : ''}${calHtml({ ...e, bodyKg: kgThen })}</span><span class="row"><button class="btn small" data-aedit="${i}">Change</button><button class="btn small" data-xdel="${i}">Remove</button></span></div>${WORN_FOR.includes(e.what) || e.worn ? wornSlot(e.worn, `data-wx="${i}"`) : ''}${pic(e.photo, `data-dpx="${i}"`)}`).join('')}
     ${sess}
     ${Object.values(photos).filter((p) => p.date === d && !used.has(p.key)).map(dayPhoto).join('')}
     ${x.hw ? `<p class="kv">Apple Watch: ${Number(x.hw.steps || 0).toLocaleString()} steps${x.hw.exercise_min > 0 ? ` · ${esc(x.hw.exercise_min)} exercise min` : ''}${x.hw.workouts > 0 ? ' · workout done' : ''}</p>` : ''}
@@ -1553,7 +1553,7 @@ async function heroHtml(mood, goalCard = '') {
     <p class="hero-r">Rest days never break your streak.</p><button class="btn small" id="brk-new">☕ Take a break</button></div></section>`}${goalCard}${btn}${recover}<div id="worn-home"></div>
     <div class="quick"><p class="hero-k">${brk ? 'Moved a little anyway?' : 'Workout, walk or sport today?'}</p><p class="kv quick-s">Tap it. It counts as an active day.</p><div class="quick-row">${QUICK.map(([e, w, m], i) => `<button class="qk" data-qk="${i}"><span>${e}</span>${esc(w)}</button>`).join('')}</div></div>`;
 }
-const QUICK = [['🏋️', STRENGTH, 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
+const QUICK = [['🏋️', STRENGTH, 60], ['🚶', 'Walk', 30], ['🏃', 'Run', 30], ['🎾', 'Tennis', 60], ['🏓', 'Pickleball', 60], ['🎾', 'Padel', 60], ['⛳', 'Golf', 270], ['🚴', 'Bike', 30], ['🏊', 'Swim', 30], ['🤸', 'Pilates', 45], ['🧘', 'Yoga', 30], ['⚽', 'Sport', 60], ['💃', 'Dance', 30]];
 // Logs something in one tap, and offers to add details or take it back
 async function tapLog(d, item, icon) {
   const load = async () => (await db.get('kv', dayKey(d)).catch(() => null)) || { kind: 'day', date: d, note: '', extra: [] };
@@ -1562,7 +1562,7 @@ async function tapLog(d, item, icon) {
   await db.put('kv', rec, dayKey(d)); sync.day(rec); fun.buzz(); fun.confetti();
   const far = !item.pt && (await chalFor(item.what)).length > 0;
   const undo = async () => { const r = await load(); if (r.extra?.[idx]?.what !== item.what) return; r.extra.splice(idx, 1); await db.put('kv', r, dayKey(d)); sync.day(r); if (state.tab === 'friends') renderFriends(); else renderToday(); };
-  toast(far ? `${icon} ${name} logged. Add how far, so it counts in your challenge` : `${icon} ${name} logged · ${item.mins} min`, [[far ? 'Add how far' : 'Add details', () => (item.pt ? ptSheet(d, idx) : activitySheet(d, idx))], ['Undo', undo]]);
+  toast(far ? `${icon} ${name} logged. Add how far, so it counts in your challenge` : `${icon} ${name} logged · ${minsText(item.mins)}`, [[far ? 'Add how far' : 'Add details', () => (item.pt ? ptSheet(d, idx) : activitySheet(d, idx))], ['Undo', undo]]);
 }
 async function quickLog(i, short) {
   const [e, what, usual] = QUICK[i], mins = short || usual, d = ymd();
@@ -1579,17 +1579,18 @@ const NOTE = {
   day: [{ label: 'How was it?', opts: ['Slept well', 'Slept badly', 'Lots of energy', 'Low energy', 'Ate well', 'Sore'] }],
   week: [{ label: 'How did it go?', opts: ['Good week', 'Busy week', 'Hard week', 'Moved more', 'Need more sleep', 'Do more next week'] }],
 };
-const MINS = [10, 20, 30, 45, 60, 90];
-const minsField = (v) => { const list = MINS.includes(+v) || !v ? MINS : [...MINS, +v].sort((a, b) => a - b); return `<div class="mins"><p class="lbl">How long?</p>${pickField({ name: 'mins', label: 'How long', val: v || '', opts: list.map((m) => [m, `${m} min`]), own: '' })}</div>`; };
+const MINS = [10, 20, 30, 45, 60, 90], LONG_MINS = [30, 60, 90, 120, 180, 240, 270, 300]; // 18 holes of golf take 4.5 to 5 hours
+const minsText = (m) => (m >= 120 && m % 30 === 0 ? `${m / 60} hours` : `${m} min`);
+const minsField = (v, what) => { const all = ['Golf', 'Sport', 'Sport or game'].includes(what) ? LONG_MINS : MINS, list = all.includes(+v) || !v ? all : [...all, +v].sort((a, b) => a - b); return `<div class="mins"><p class="lbl">How long?</p>${pickField({ name: 'mins', label: 'How long', val: v || '', opts: list.map((m) => [m, minsText(m)]), own: '' })}</div>`; };
 // add or change a walk, sport or class: minutes, distance and how it felt, all by tapping
 async function activitySheet(date, at, what, start = {}) {
   const load = async () => (await db.get('kv', dayKey(date)).catch(() => null)) || { kind: 'day', date, note: '', extra: [] };
   const old = at == null ? null : (await load()).extra?.[at]; if (at != null && !old) return;
   what = old?.what || what; const q = QUICK.find((x) => x[1] === what);
   const asks = await chalFor(what), was = /^[\d.,]+ (km|m|miles?)(?=$|, | · )/.exec(old?.note || '')?.[0], far = cha.farOpts(what, [was, ...asks.map(cha.amtText)]);
-  const groups = [...(far ? [{ label: 'How far?', hint: asks.length ? 'your challenge needs it' : 'optional', opts: far, one: 1 }] : []), { label: 'How was it?', hint: 'tap any', opts: ['Felt good', 'Easy', 'Hard work', 'With family', 'With friends'] }];
+  const groups = [...(far ? [{ label: 'How far?', hint: asks.length ? 'your challenge needs it' : 'optional', opts: far, one: 1 }] : []), ...(what === 'Golf' ? [{ label: 'What did you play?', hint: 'optional', opts: ['9 holes', '18 holes', 'Driving range'], one: 1 }] : []), { label: 'How was it?', hint: 'tap any', opts: ['Felt good', 'Easy', 'Hard work', 'With family', 'With friends'] }];
   sheet(`<div class="sheet-head"><h2>${q ? q[0] + ' ' : ''}${esc(what)}</h2><button class="btn small" data-close>Close</button></div>
-    <form class="form" id="acts">${minsField(old?.mins || start.mins || q?.[2] || 30)}
+    <form class="form" id="acts">${minsField(old?.mins || start.mins || q?.[2] || 30, what)}
       ${noteField({ name: 'note', val: old?.note ?? start.note, groups, mic: voice.micBtn(), label: 'Activity note' })}
       <button class="btn primary wide">Save</button></form>`);
   $('#acts').addEventListener('submit', async (e) => {
