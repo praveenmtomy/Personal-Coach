@@ -67,21 +67,28 @@ export function guideSteps(kind, items, { place = '', injuries = [], short = fal
 /* ---------- The guide: one step at a time, moves on by itself ---------- */
 const VOICE = 'guideVoice';
 const canSpeak = 'speechSynthesis' in globalThis, voiceOn = () => { try { return canSpeak && localStorage.getItem(VOICE) === '1'; } catch { return false; } };
-function say(text) { if (!voiceOn()) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en'; speechSynthesis.speak(u); } catch { /* no voice on this phone */ } }
+const COUNT = 10; // the last seconds of every turn are counted out loud
+let talk = null, talkAt = 0, soon = 0; // talk is kept so the phone doesn't drop a line halfway
+function hush() { clearTimeout(soon); talk = null; try { if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); } catch { /* none */ } }
+function speak(text) { try { const u = talk = new SpeechSynthesisUtterance(text); talkAt = Date.now(); u.lang = /^en\b/i.test(navigator.language) ? navigator.language : 'en-US'; u.onend = u.onerror = () => { if (talk === u) talk = null; }; speechSynthesis.resume(); speechSynthesis.speak(u); } catch { /* no voice on this phone */ } }
+// A new line replaces the old one. A phone can lose a line that comes straight after a cancel, so it waits a moment; the first line is spoken at once, because it has to come from a tap.
+function say(text) { if (!voiceOn()) return; const busy = speechSynthesis.speaking || speechSynthesis.pending; hush(); if (busy) soon = setTimeout(() => speak(text), 120); else speak(text); }
+// A number never cuts into a line that is still being read, unless that line got stuck
+function count(n) { if (!voiceOn()) return; if (talk && Date.now() - talkAt < 15000) return; if (talk) say(String(n)); else speak(String(n)); }
 
 /* box: where to draw (a sheet that is already open); steps: from guideSteps; end(): called once, after the last step.
    Returns stop(), to call when the sheet closes. */
 export function play(box, steps, { img, end }) {
   // every side is its own turn on the clock
   const turns = steps.flatMap((s, i) => (s.side ? ['Left side', 'Right side'] : ['']).map((side, k) => ({ ...s, i, side, ready: k ? SWAP : READY })));
-  let at = -1, phase = 'ready', left = 0, endAt = 0, paused = false, over = false, wake = null, shown = null;
+  let at = -1, phase = 'ready', left = 0, endAt = 0, paused = false, over = false, wake = null, shown = null, said = 0;
   const el = (q) => box.querySelector(q);
   readySound();
   box.innerHTML = `<div class="gd"><div class="gd-dots" aria-hidden="true">${steps.map(() => '<i></i>').join('')}</div><p class="kv gd-n"></p>
     <div class="demo gd-demo"></div><h3></h3><p class="gd-cue"></p>
     <div class="gd-time"><b></b><span></span></div><p class="sr" role="status"></p>
     <div class="gd-btns"><button type="button" class="btn" data-gb>Back</button><button type="button" class="btn primary" data-gp></button><button type="button" class="btn" data-gn>Skip</button></div>
-    ${canSpeak ? '<label class="check gd-v"><input type="checkbox"> <span>Read the steps aloud</span></label>' : ''}</div>`;
+    ${canSpeak ? '<label class="check gd-v"><input type="checkbox"> <span>Read the steps and count down aloud</span></label><p class="kv gd-h" hidden>Can\'t hear it? Turn your volume up and silent mode off.</p>' : ''}</div>`;
   const stayOn = async () => { if (wake || over || paused || document.hidden) return; try { const w = await navigator.wakeLock?.request('screen'); if (!w) return; if (over || paused) return void w.release(); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); } catch { /* not allowed, e.g. low battery */ } };
   const letSleep = () => { wake?.release().catch(() => {}); wake = null; };
   const run = (secs) => { left = secs * 1000; endAt = Date.now() + left; };
@@ -101,12 +108,12 @@ export function play(box, steps, { img, end }) {
   function go(n) {
     if (n >= turns.length) return finish();
     at = Math.max(0, n); const t = turns[at], swap = t.ready === SWAP;
-    phase = 'ready'; run(t.ready); paused = !!t.wait;
+    phase = 'ready'; said = 0; run(t.ready); paused = !!t.wait;
     const line = swap ? `Swap sides. ${t.side}.` : `${t.name}. ${t.side ? t.side + '. ' : ''}${t.cue}`;
     el('.sr').textContent = line; say(line); paused ? letSleep() : stayOn(); paint();
   }
-  function pause(on) { if (paused === on || over) return; paused = on; if (on) { left = Math.max(0, endAt - Date.now()); letSleep(); } else { endAt = Date.now() + left; readySound(); stayOn(); } paint(); }
-  function stop() { if (over) return; over = true; clearInterval(tick); letSleep(); document.removeEventListener('visibilitychange', hide); if (canSpeak) speechSynthesis.cancel(); }
+  function pause(on) { if (paused === on || over) return; paused = on; if (on) { left = Math.max(0, endAt - Date.now()); letSleep(); if (canSpeak) hush(); } else { endAt = Date.now() + left; readySound(); stayOn(); } paint(); }
+  function stop() { if (over) return; over = true; clearInterval(tick); letSleep(); document.removeEventListener('visibilitychange', hide); if (canSpeak) hush(); }
   function finish() { stop(); beep(); buzz([30, 60, 30]); end(); }
   // the phone was locked or another app opened: wait for them
   const hide = () => { if (document.hidden) pause(true); };
@@ -117,13 +124,14 @@ export function play(box, steps, { img, end }) {
     if (left <= 0) {
       if (phase === 'ready') { phase = 'go'; run(turns[at].secs); beep(); buzz(); } else return go(at + 1);
     }
+    const s = Math.ceil(left / 1000); if (phase === 'go' && s <= COUNT && s !== said) { said = s; count(s); }
     paint();
   }, 200);
   document.addEventListener('visibilitychange', hide);
   el('[data-gb]').addEventListener('click', () => go(at - 1));
   el('[data-gn]').addEventListener('click', () => { const i = turns[at].i, n = turns.findIndex((t) => t.i > i); go(n < 0 ? turns.length : n); }); // both sides
   el('[data-gp]').addEventListener('click', () => { const t = turns[at]; if (paused && t.wait && phase === 'ready') { phase = 'go'; run(t.secs); left = t.secs * 1000; } pause(!paused); });
-  const v = el('.gd-v input'); if (v) { v.checked = voiceOn(); v.addEventListener('change', () => { try { localStorage.setItem(VOICE, v.checked ? '1' : '0'); } catch { /* none */ } v.checked ? say(turns[at].name) : speechSynthesis.cancel(); }); }
+  const v = el('.gd-v input'); if (v) { const help = () => { el('.gd-h').hidden = !v.checked; }; v.checked = voiceOn(); help(); v.addEventListener('change', () => { try { localStorage.setItem(VOICE, v.checked ? '1' : '0'); } catch { /* none */ } help(); v.checked ? say(turns[at].name) : hush(); }); }
   go(0);
   return stop;
 }
