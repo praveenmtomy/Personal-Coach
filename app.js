@@ -53,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '117';
+export const APP_VERSION = '118';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -1423,7 +1423,7 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt 
 function installHtml() {
   if (STANDALONE) return '';
   if (installEvt) return '<h2>Install</h2><button class="btn primary wide" id="inst">Add FitBurrow to your home screen</button>';
-  if (IOS) return '<h2>Install</h2><p class="kv">In Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens full screen like an app and works offline.</p>';
+  if (IOS) return '<h2>Install</h2><p class="kv">In Safari, tap the button with three lines or three dots next to the address, then <b>Share</b>, then <b>Add to Home Screen</b>. It then opens full screen like an app and works offline.</p>';
   if (ANDROID) return '<h2>Install</h2><p class="kv">In Chrome, tap the ⋮ menu, then <b>Add to Home screen</b> (or <b>Install app</b>). It then opens full screen like an app and works offline.</p>';
   return '';
 }
@@ -2597,6 +2597,9 @@ async function refreshInbox(force) {
 // v45: the app is now FitBurrow. iPhone never updates a Home Screen icon or name, so tell iPhone Home Screen users once how to get the new one.
 async function renameNote() {
   if (!(IOS && STANDALONE) || await db.get('kv', 'renameSeen').catch(() => null)) return '';
+  // v118: only for people from before the new name (17 Dec 2026). Someone new never had the old icon.
+  const p = state.profile, from = [p.agreedAt, p.community?.joinedAt, state.settings.startDate && parseYmd(state.settings.startDate).getTime()].filter(Boolean);
+  if (!from.length || Math.min(...from) >= Date.UTC(2026, 11, 18)) return '';
   const acc = account.enabled() ? await account.get().catch(() => null) : null;
   return `<div class="note rename"><p><b>🏡 Fitkin is now FitBurrow!</b> Your data stays the same. iPhone keeps the old icon until you add the app again.</p>
     <ol><li>${acc ? `You're signed in as <b>${esc(acc.user)}</b>. Tap <b>Back up now</b> first.` : '<b>Create a sign-in first</b> so nothing is lost.'}</li>
