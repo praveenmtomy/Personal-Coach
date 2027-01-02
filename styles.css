@@ -766,6 +766,7 @@ button.ch-q{min-height:44px;cursor:pointer}.ch-q b{display:block;font-size:.8125
 .ch-m.hit .ch-b{animation:chhit 1.6s ease-out}@keyframes chhit{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 3px transparent}}
 .ch-list{overflow-x:hidden}.ch-m{position:relative;touch-action:pan-y;transform:translateX(var(--x,0));transition:transform .18s ease-out}.ch-m.drag{transition:none}
 .ch-m.drag::before{content:'↩\fe0e';position:absolute;left:-44px;top:50%;width:34px;height:34px;margin-top:-17px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--line);color:var(--ink)}.ch-m.drag.far::before{background:var(--teal);color:#fff}
+.whos{margin:2px 0 8px}.who{display:flex;gap:8px;align-items:baseline;font-size:.9rem;padding:3px 0}.who span:nth-child(2){min-width:0;overflow-wrap:anywhere}.who .linkish{flex:none;margin:-10px 0 -10px auto;min-height:44px}
 .ch-rx{gap:6px;margin:6px 0}.ch-rx .rx{min-width:48px;padding:0 10px}.ch-b small .linkish{padding:0 2px}
 
 /* getting started, the plan preview and My plan */

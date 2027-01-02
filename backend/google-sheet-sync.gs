@@ -426,7 +426,7 @@ function chatAction(b, g, me, act, members) {
   };
   const hearts = (c) => {
     const pid = reactId(c), l = rowsOf('photo_reacts').filter((r) => String(r.photo_id) === pid && String(r.group_id) === gid && shown(r)); if (!l.length) return {};
-    return { reacts: reactCounts(l, pid, gid), did: l.filter((r) => String(r.person_id) === me).map((r) => String(r.emoji)) };
+    return { reacts: reactCounts(l, pid, gid), did: l.filter((r) => String(r.person_id) === me).map((r) => String(r.emoji)), by: reactNames(l, me, (p) => names[p]) };
   };
   const msgs = all.sort((x, y) => msOf(x.updated) - msOf(y.updated)).slice(-100).map((c) => {
     const pid = String(c.person_id), s = short[pid];
@@ -434,6 +434,10 @@ function chatAction(b, g, me, act, members) {
       media: kind(c), at: msOf(c.updated), ...(c.reply_to ? { re: quote(c) } : {}), ...hearts(c) };
   });
   return { ok: true, messages: msgs, media_days: PHOTO_DAYS, safety: 1, replies: 1 };
+}
+// Who chose which emoji, for the people in the group: { '👍': [{ name, mine }] }, first one first
+function reactNames(rows, me, nameOf) {
+  const o = {}; rows.slice().sort((x, y) => msOf(x.updated) - msOf(y.updated)).forEach((r) => { const p = String(r.person_id); (o[r.emoji] = o[r.emoji] || []).push({ name: nameOf(p) || 'Someone', mine: p === me }); }); return o;
 }
 function reactCounts(rows, photoId, gid) {
   const o = {}; rows.forEach((r) => { if (String(r.photo_id) === String(photoId) && String(r.group_id) === String(gid)) o[r.emoji] = (o[r.emoji] || 0) + 1; }); return o;
@@ -641,7 +645,9 @@ function groupAction(b) {
     }
     if (ctx) {
       const nameIn = (pid) => (members.filter((m) => String(m.group_id) === gid && String(m.person_id) === String(pid))[0] || {}).display_name || 'Someone';
-      rowsOf('photo_reacts').filter(shown).forEach((x) => { if (String(x.photo_id) === String(ph.id) && String(x.group_id) === gid) { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); } });
+      const rx = rowsOf('photo_reacts').filter((x) => shown(x) && String(x.photo_id) === String(ph.id) && String(x.group_id) === gid);
+      rx.forEach((x) => { r.reacts[x.emoji] = (r.reacts[x.emoji] || 0) + 1; if (String(x.person_id) === me) r.mine.push(x.emoji); });
+      r.by = reactNames(rx, me, nameIn);
       r.comments = rowsOf('photo_comments').filter((x) => String(x.photo_id) === String(ph.id) && String(x.group_id) === gid && inG(x.person_id) && shown(x))
         .map((x) => ({ key: keyOf('comment', x.id), name: nameIn(x.person_id), text: String(x.text).replace(/^'/, ''), mine: String(x.person_id) === me, at: x.updated instanceof Date ? x.updated.getTime() : 0 }));
     }

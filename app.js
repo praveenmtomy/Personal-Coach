@@ -53,7 +53,7 @@ function heightField({ val, min, max, lo, hi, start, ...rest }) {
 }
 const KG_LB = [['kg', 'kg', 'Kilograms'], ['lb', 'lb', 'Pounds']], CM_FT = [['cm', 'cm', 'Centimetres'], ['ft', 'ft', 'Feet and inches']];
 const view = $('#view');
-export const APP_VERSION = '120';
+export const APP_VERSION = '121';
 
 const state = { tab: 'today', day: null, open: null, settings: {}, session: null, profile: null, plan: null, locked: {} };
 let PROGRAM = null;
@@ -2249,16 +2249,16 @@ document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.prot'))
 // reply = the message being answered: { key, name, mine, text, media }
 async function chatSheet(g, onDone, reply = null) {
   const cached = await db.get('kv', 'chat:' + g.id).catch(() => null);
-  let msgs = cached?.messages || [], err = '', media = '', busy = false, cam = null, emo = '', emoWait = 0, emoLast = Promise.resolve(); const opened = new Map(); // photos already tapped open stay open
+  let msgs = cached?.messages || [], err = '', media = '', busy = false, cam = null, emo = '', whoOf = '', emoWait = 0, emoLast = Promise.resolve(); const opened = new Map(); // photos already tapped open stay open
   const seen = () => { chatSeenNow(g.id); return db.put('kv', Date.now(), 'chatSeen:' + g.id).catch(() => {}); };
   const when = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }); };
   const mediaBtn = (m) => m.media === 'expired' ? '<span class="kv">Photo or video expired</span>' : m.media ? `<button class="ch-ph" data-cph="${esc(m.key)}">${m.media === 'video' ? '🎬 Tap to play video' : '📷 Tap to see photo'}</button>` : '';
   const what = (q) => q.text || (q.media === 'video' ? '🎬 Video' : q.media ? '📷 Photo' : ''), icon = (q) => (q.text && q.media ? (q.media === 'video' ? '🎬 ' : '📷 ') : '');
   const quoteHtml = (q) => q.gone ? '<div class="ch-q gone">This message is no longer here</div>' : `<button type="button" class="ch-q" data-cgo="${esc(q.key)}" aria-label="Go to ${q.mine ? 'your' : `${esc(q.name)}'s`} message"><b>${q.mine ? 'You' : esc(q.name)}</b><span>${icon(q)}${esc(what(q))}</span></button>`;
-  // Emojis under a message: the ones given, or all of them after a tap on Emoji
+  // Emojis under a message. The ones given: a tap shows who gave them. After a tap on Emoji: all of them, and a tap gives yours or takes it back
   const emoHtml = (m) => {
-    const did = m.did || [], l = REACTS.filter((e) => emo === m.key || m.reacts?.[e]); if (!l.length || !sync.canReply()) return '';
-    return `<div class="reacts ch-rx">${l.map((e) => `<button type="button" class="rx ${did.includes(e) ? 'on' : ''}" data-crx="${e}" data-of="${esc(m.key)}" aria-pressed="${did.includes(e)}">${e}${m.reacts?.[e] ? `<small>${m.reacts[e]}</small>` : ''}</button>`).join('')}</div>`;
+    const did = m.did || [], pick = emo === m.key, open = !pick && whoOf === m.key, l = REACTS.filter((e) => pick || m.reacts?.[e]); if (!l.length || !sync.canReply()) return '';
+    return `<div class="reacts ch-rx">${l.map((e) => `<button type="button" class="rx ${did.includes(e) ? 'on' : ''}" data-of="${esc(m.key)}" ${pick ? `data-crx="${e}" aria-pressed="${did.includes(e)}"` : `data-cwho="${e}" aria-expanded="${open}" aria-label="${e} ${m.reacts[e]}, see who"`}>${e}${m.reacts?.[e] ? `<small>${m.reacts[e]}</small>` : ''}</button>`).join('')}</div>${open ? `<div class="whos" data-of="${esc(m.key)}">${whoHtml(m, true)}</div>` : ''}`;
   };
   const body = () => msgs.length ? msgs.map((m) => `<div class="ch-m ${m.mine ? 'me' : ''}" data-k="${esc(m.key)}">${m.mine ? '' : avatarHtml(m.avatar, m.name, 'sm')}<div class="ch-b">${m.mine ? '' : `<b>${esc(m.name)}</b>`}${m.re ? quoteHtml(m.re) : ''}
       ${m.local ? `<span class="kv">${m.media === 'video' ? '🎬' : '📷'} Sending…</span>` : mediaBtn(m)}${m.text ? `<p>${esc(m.text)}</p>` : ''}${emoHtml(m)}
@@ -2275,12 +2275,16 @@ async function chatSheet(g, onDone, reply = null) {
       try { const j = await sync.chatPhoto(g.id, x.dataset.cph); const el = protMedia(j.media); opened.set(x.dataset.cph, el); if (!x.isConnected) { paint(); return; } x.replaceWith(el); el.querySelector('.shield')?.click(); }
       catch (er) { x.textContent = er.message; }
     }));
-    list.querySelectorAll('[data-cem]').forEach((x) => x.addEventListener('click', () => { emo = emo === x.dataset.cem ? '' : x.dataset.cem; paint(); [...list.children].find((y) => y.dataset.k === emo)?.scrollIntoView({ block: 'nearest' }); }));
-    list.querySelectorAll('[data-crx]').forEach((x) => x.addEventListener('click', () => {
-      const m = msgs.find((y) => y.key === x.dataset.of), e = x.dataset.crx; if (!m) return; const on = !(m.did || []).includes(e);
+    list.querySelectorAll('[data-cem]').forEach((x) => x.addEventListener('click', () => { emo = emo === x.dataset.cem ? '' : x.dataset.cem; whoOf = ''; paint(); [...list.children].find((y) => y.dataset.k === emo)?.scrollIntoView({ block: 'nearest' }); }));
+    list.querySelectorAll('[data-cwho]').forEach((x) => x.addEventListener('click', () => { whoOf = whoOf === x.dataset.of ? '' : x.dataset.of; emo = ''; paint(); [...list.children].find((y) => y.dataset.k === whoOf)?.querySelector('.whos')?.scrollIntoView({ block: 'nearest' }); }));
+    const react = (key, e) => {
+      const m = msgs.find((y) => y.key === key); if (!m) return; const on = !(m.did || []).includes(e);
+      if (m.by) m.by = { ...m.by, [e]: on ? [...(m.by[e] || []), { name: 'You', mine: true }] : (m.by[e] || []).filter((y) => !y.mine) };
       m.did = on ? [...(m.did || []), e] : m.did.filter((y) => y !== e); m.reacts = { ...m.reacts, [e]: Math.max(0, (m.reacts?.[e] || 0) + (on ? 1 : -1)) }; emo = ''; fun.buzz(); paint();
       emoWait++; emoLast = emoLast.then(() => sync.chatReact(g.id, m.key, e, on)).catch((er) => toast(`Your emoji wasn't sent: ${er.message}`)).then(() => { if (!--emoWait) refresh(); });
-    }));
+    };
+    list.querySelectorAll('[data-crx]').forEach((x) => x.addEventListener('click', () => react(x.dataset.of, x.dataset.crx)));
+    list.querySelectorAll('[data-cundo]').forEach((x) => x.addEventListener('click', () => react(x.closest('.whos').dataset.of, x.dataset.cundo)));
     list.querySelectorAll('[data-cre]').forEach((x) => x.addEventListener('click', () => replyTo(x.dataset.cre)));
     list.querySelectorAll('[data-cgo]').forEach((x) => x.addEventListener('click', () => {
       const to = [...list.children].find((y) => y.dataset.k === x.dataset.cgo); if (!to) { toast('That message is further back than this chat shows.'); return; }
@@ -2445,6 +2449,14 @@ async function blockedSheet() {
 }
 const CHAT_PICKS = ['I\'m in 👍', 'Great work! 💪', 'Not this time', 'What time?'], CM_PICKS = ['Great work! 💪', 'Love this ❤️', 'Looking strong 🔥'];
 const REACTS = ['❤️', '👍', '👏', '🔥', '💪', '😂'];
+// Who chose which emoji, one line each. by = { '👍': [{ name, mine }] }; an answer saved before v121 only has counts. undo = adds a way to take back your own
+function whoHtml({ reacts, by, did = [] }, undo) {
+  return REACTS.filter((e) => reacts?.[e]).map((e) => {
+    const l = by?.[e], rest = reacts[e] - (did.includes(e) ? 1 : 0);
+    const n = [...(did.includes(e) ? ['You'] : []), ...(l ? l.filter((x) => !x.mine).map((x) => x.name) : rest > 0 ? [`${rest} ${did.includes(e) ? (rest === 1 ? 'other' : 'others') : rest === 1 ? 'person' : 'people'}`] : [])];
+    return `<div class="who"><span aria-hidden="true">${e}</span><span>${esc(n.join(', '))}</span>${undo && did.includes(e) ? `<button type="button" class="linkish" data-cundo="${e}" aria-label="Remove your ${e}">Remove mine</button>` : ''}</div>`;
+  }).join('');
+}
 const MEAL_PICKS = ['Looks delicious! 😋', 'Recipe please! 🙏', 'Save me some! 🍽️'];
 async function viewPhoto(key, mine, caption, name, group) {
   sheet(`<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div><p class="kv">Loading…</p>`, () => renderFriends());
@@ -2454,7 +2466,7 @@ async function viewPhoto(key, mine, caption, name, group) {
     const cm = (j.comments || []).map((c) => `<div class="cm ${c.mine ? 'me' : ''}"><b>${esc(c.name)}</b> ${esc(c.text)}${!c.mine && c.key && safe.on() ? ` <button class="linkish cm-more" data-cmmore="${esc(c.key)}" aria-label="More about ${esc(c.name)}'s comment">More</button>` : ''}</div>`).join('');
     $('#sheet-body').innerHTML = `<div class="sheet-head"><h2>${esc(name)}</h2><button class="btn small" data-close>Close</button></div>
       <div class="prot ph-view ph-bg" style="background-image:url(&quot;${j.image}&quot;)"></div>${caption ? `<p class="ph-cap">${esc(caption)}</p>` : ''}
-      <div class="reacts">${REACTS.map((e) => `<button class="rx ${(j.mine || []).includes(e) ? 'on' : ''}" data-rx="${e}" aria-pressed="${(j.mine || []).includes(e)}">${e}${j.reacts?.[e] ? `<small>${j.reacts[e]}</small>` : ''}</button>`).join('')}</div>
+      <div class="reacts">${REACTS.map((e) => `<button class="rx ${(j.mine || []).includes(e) ? 'on' : ''}" data-rx="${e}" aria-pressed="${(j.mine || []).includes(e)}">${e}${j.reacts?.[e] ? `<small>${j.reacts[e]}</small>` : ''}</button>`).join('')}</div>${Object.values(j.reacts || {}).some((n) => n) ? `<div class="whos">${whoHtml({ reacts: j.reacts, by: j.by, did: j.mine })}</div>` : ''}
       <div class="cms">${cm || '<p class="kv">No comments yet. Say something nice!</p>'}</div>
       <div class="qreply">${(j.meal ? MEAL_PICKS : CM_PICKS).map((x) => `<button type="button" class="chip" data-say="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form class="cm-f" id="cmf"><input name="t" maxlength="280" placeholder="Add a comment…" autocomplete="off" aria-label="Comment">${voice.micBtn(true)}<button class="btn primary small">Send</button></form>
